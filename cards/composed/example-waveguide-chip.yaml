@@ -33,6 +33,11 @@ design:
           unit: um2
           tag: E
           source: effective mode area class value
+        f_dir_mode:
+          value: symmetric
+          unit: enum
+          tag: A
+          source: 'single output port, linear dipole in a symmetric guide: f_dir = 1/2 (Lodahl, Mahmoodian & Stobbe, Rev. Mod. Phys. 87, 347 (2015)) [DR]'
         eta_coupler:
           value: 0.7
           unit: '1'

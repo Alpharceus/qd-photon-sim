@@ -729,34 +729,47 @@ PHC_CAVITY = _Struct(
 # phc_waveguide
 # --------------------------------------------------------------------------
 def _phc_waveguide(self, vals, em, T_K, NA):
-    # TODO f_dir (see .workers/wg/physics-brief.md 2.3): F_wg is the two-direction total; eta_coupler silently carries the
-    # single-ended factor today (hybrid_waveguide makes it explicit).
     v = _V(self, vals)
+    fdm = str(v("f_dir_mode"))
+    if fdm not in ("symmetric", "mirror", "chiral", "both_ends"):
+        raise ValueError(f"phc_waveguide.f_dir_mode must be symmetric | mirror | chiral | both_ends, got {fdm!r}")
+    if fdm == "chiral" and not -1.0 <= v.f("chiral_D") <= 1.0:
+        raise ValueError(f"phc_waveguide.chiral_D must be in [-1, 1], got {v.f('chiral_D')!r}")
+    # same semantics as hybrid_waveguide (hybrid_wg.f_dir); both_ends = both propagation directions counted as output [A]
+    fd, rate_fac = (1.0, 1.0) if fdm == "both_ends" else _hwg.f_dir(fdm, v.frac("mirror_R"), bool(v("mirror_phase_ok")), v.f("chiral_D"))
     F_bg = v.pos("F_bg")
     bd = v.f("beta_direct")
     notes = ["broadband (kappa = None): L = 1; F_wg is the guided-mode rate in units of Gamma0 [DR]",
              "beta = F_wg/(F_wg + F_bg) with F_bg the leaky / background rate (< 1 = inhibited) [DR]",
              "reuses waveguide.beta_factor (Lecamp 2007 with the (n_g/n) energy-normalised form) rather than "
              "purcell_mode_width, which needs a field profile",
-             "eta_out = eta_coupler x eta_prop; no NA dependence (guided output)"]
+             f"eta_out = f_dir x eta_coupler x eta_prop; no NA dependence (guided output); f_dir = {fd:.4g} ({fdm}): F_wg is the "
+             "two-direction total, f_dir is the share of it in the output direction(s) (Lodahl, Mahmoodian & Stobbe, RMP 87, 347 (2015)) [DR]"]
     if bd > 0:
         if not 0 < bd < 1:
             raise ValueError("phc_waveguide.beta_direct must be in (0, 1) when used")
         F = bd / (1.0 - bd) * F_bg
         notes.append(f"beta entered directly: F_wg = beta/(1 - beta) F_bg = {F:.3g}")
         inputs = {"F_P": _path("beta_direct")}
+        if rate_fac != 1.0:
+            notes.append("mirror rate factor NOT applied: an entered beta is a measured value that already contains the mirror [A]")
     else:
         F, _ = waveguide.beta_factor(v.pos("A_eff_um2"), em.lambda_nm, em.n_host, v.pos("n_g"), v.frac("pos_factor"))
         F *= v.frac("pol_factor") * dipole_projection(em)      # cos^2 dipole-mode overlap folded into F_wg (brief 3)
+        F *= rate_fac                                          # back-mirror LDOS (1 + |r|), mirror mode only; 1 otherwise
+        if rate_fac != 1.0:
+            notes.append(f"mirror: guided LDOS x (1 + |r|) = {rate_fac:.4g} on F_wg (as hybrid_waveguide) [DR]")
         if dipole_projection(em) < 1.0:
             notes.append(f"material dipole {em.dipole}: cos^2 projection {dipole_projection(em):.4g} on the in-plane TE mode folded "
                          "into F_wg [DR/A]")
         notes.append("pol_factor (cos^2 dipole-mode) is folded into F_wg; the response pol_factor is 1")
-        inputs = {"F_P": _path("A_eff_um2")}
-    inputs.update({"F_bg": _path("F_bg"), "eta_out": _path("eta_coupler")})
-    return StructureResponse(F_P=float(F), kappa_meV=None, E_mode_meV=None, g_meV=None, F_bg=F_bg, beta0=0.0,
-                             eta_out=v.frac("eta_coupler") * v.frac("eta_prop"), eta_out_fn=None,
-                             pol_factor=1.0, notes=tuple(notes), inputs=inputs)
+        inputs = {"F_P": "+".join([_path("A_eff_um2"), _path("f_dir_mode"), _path("mirror_R"), _path("mirror_phase_ok")])}
+    inputs.update({"F_bg": _path("F_bg"),
+                   "eta_out": "+".join([_path("f_dir_mode"), _path("mirror_R"), _path("mirror_phase_ok"), _path("chiral_D"),
+                                        _path("eta_coupler"), _path("eta_prop")])})
+    return StructureResponseX(F_P=float(F), kappa_meV=None, E_mode_meV=None, g_meV=None, F_bg=F_bg, beta0=0.0,
+                              eta_out=fd * v.frac("eta_coupler") * v.frac("eta_prop"), eta_out_fn=None,
+                              pol_factor=1.0, notes=tuple(notes), inputs=inputs, extra={"f_dir": float(fd), "f_dir_mode": fdm})
 
 
 PHC_WAVEGUIDE = _Struct(
@@ -773,6 +786,15 @@ PHC_WAVEGUIDE = _Struct(
         _p("eta_prop", "1", 0.95, 0.0, 1.0, tag="E", source="short-waveguide propagation [E]", help=r"Propagation transmission $\eta_{\mathrm{prop}}$ to the coupler."),
         _p("F_bg", "1", 1.0, 0.0, 10.0, help=r"Leaky / background decay rate $F_{\mathrm{bg}}$ in units of $\Gamma_0$ ($< 1$ inhibited)."),
         _p("pol_factor", "1", 1.0, 0.0, 1.0, help=r"Dipole-to-mode polarisation factor $\cos^2\theta_{\mathrm{pol}}$ (folded into $F_{\mathrm{wg}}$; ignored when $\beta_{\mathrm{wg}}$ is used)."),
+        _p("f_dir_mode", "enum", "symmetric", choices=("symmetric", "mirror", "chiral", "both_ends"), tag="A",
+           source="single output port, linear dipole in a symmetric guide: f_dir = 1/2 (Lodahl, Mahmoodian & Stobbe, Rev. Mod. Phys. 87, 347 (2015)) [DR]",
+           help=r"Direction factor $f_{\mathrm{dir}}$: symmetric ($1/2$), back mirror, chiral ($D$), or both ends read out ($1$)."),
+        _p("mirror_R", "1", 0.9, 0.0, 1.0, visible_if={"f_dir_mode": ["mirror"]}, tag="A", source="class value used only in mirror mode [A]",
+           help=r"Back-mirror power reflectivity $R_{\mathrm m}$ (mirror mode).", group="advanced"),
+        _p("mirror_phase_ok", "bool", True, visible_if={"f_dir_mode": ["mirror"]}, tag="A", source="dot on a field antinode of the mirror [A]",
+           help=r"Dot on an antinode of the back mirror (coherent: rate $\times (1 + |r|)$, $f_{\mathrm{dir}} = (1 + |r|)/2$).", group="advanced"),
+        _p("chiral_D", "1", 0.5, -1.0, 1.0, visible_if={"f_dir_mode": ["chiral"]}, tag="A", source="class value used only in chiral mode [A]",
+           help=r"Chiral directionality $D$, $f_{\mathrm{dir}} = (1 + D)/2$ (needs circular transitions).", group="advanced"),
     ),
     refs=(_REF_LECAMP,), eta_hint=(0.1, 0.8), viz="phc_waveguide", fn=_phc_waveguide)
 

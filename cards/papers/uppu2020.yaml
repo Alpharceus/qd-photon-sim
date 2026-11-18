@@ -29,6 +29,7 @@ device:
     params:
       beta_direct: {value: 0.92, unit: "1", tag: V, where: "text p.2, App D.2 (beta 0.92 +/- 0.02 from lifetime vs bulk)"}
       F_bg: {value: 0.2427, unit: "1", tag: A, source: "calibrated so Gamma_tot = 2.89/ns at beta 0.92: F_bg = (1-beta) x 2.89/ns x tau_bare(1.05 ns, registry class default [E]); the bulk lifetime is not stated in the paper"}
+      f_dir_mode: {value: both_ends, unit: enum, tag: V, where: "text p.2: \"The source efficiency specifying the 'on-chip' generation probability of indistinguishable single photons is ηS = 84% comprising of 92% coupling of the dipole to the waveguide (the β-factor), ...\" (uppu2020_arxiv.txt l.88-93): eta_S counts all guided emission (beta, both directions), so f_dir = 1; App/Fig 4: \"The bidirectional waveguides with grating outcouplers at each end\" (l.406-407)"}
       eta_coupler: {value: 1.0, unit: "1", tag: A, source: "eta_S is defined in the waveguide, before the grating (paper: grating 50 %, to-fibre 59 %); set to 1 so B_first_lens is the on-chip efficiency"}
       eta_prop: {value: 1.0, unit: "1", tag: A, source: "as eta_coupler: on-chip definition of eta_S (paper: 96 % over 10 um is a separate factor)"}
   drive:
@@ -99,6 +100,7 @@ reproduce:
 fits:
   - {param: structure.F_bg, fitted_to: [gamma_rate]}
 history:
+  - {date: 2026-11-18, by: "Sonnet 5.5 (coder) phc-fdir", reason: "phc_waveguide gained an explicit direction factor f_dir_mode (symmetric default 1/2); this card sets both_ends (f_dir = 1, eta_S counts both propagation directions, text p.2 and Fig 4 bidirectional waveguide)", note: "re-run: all ten items bit-identical to the ledger (eta_S 0.7529913352927622 etc.); eta_coupler = eta_prop = 1 so only f_dir moved eta_out, and it is 1"}
   - {date: 2026-11-04, by: "Sonnet 5.5 (coder) r4-redteam-fixes", reason: "r4 red-team item 10: setup.zpl_filter KEPT (eta_S is a product that contains the ZPL fraction, so Z on the brightness is like for like); where-text now quotes the paper; filter_applies_to g2_hom set", note: "re-run: all ten items bit-identical to the ledger (gamma_rate 2.889, eta_zpl 0.9088, eta_S 0.753 [0.6245, 0.8585], g2_raw 0.01173, hom_corr 1, hom_raw 0.978); zpl_filter has priority over the etalon window, so the engine change does not reach this card"}
   - {date: 2026-11-04, by: "Sonnet 5.5 (coder) r4-corrections-b", reason: "audit provenance (A009, A073, A020, A053): the err values 0.02/0.04 are percent-format in the paper ((92± 2)%, 84± 4%, (96±2)%, (93± 2)%), where-texts now quote them (checker false positives); the unsupported statement that the Fig 8 sideband width would fix the dot size is removed (Fig 8 prints no dot size); Ramsay attribution made specific", note: "text only; values, tolerances and expectations unchanged. g2 0.015 +- 0.005 is the card value; the model 0.0117 is a model output. T1 346 ps is not used in this card"}
   - {date: 2026-11-03, by: "sonnet r4-hom", reason: "r4 Fable review 2.3: hom_corr expect unavailable -> fail (clipped to 1.0 instead of NaN; the NaN rule is now 2 g2^2 + 1e-6)", change: "expect unavailable -> fail (hom_corr)"}
