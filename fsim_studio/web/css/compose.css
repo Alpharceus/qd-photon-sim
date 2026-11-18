@@ -342,10 +342,11 @@
 .chart-card.is-hint .chart-sub { color: var(--muted); }
 /* P2-12: a counter-intuitive trend says so */
 .trend-note { margin: 0; padding: 6px 10px; border-left: 2px solid var(--ink-2); font-size: var(--fs-cap); color: var(--ink-1); }
-/* P1-5: the per-row V/DR/E/A selector is folded: it shows on hover or keyboard focus of its row (the row's tag chip always shows) */
-.pf-item .pf-tagsel { opacity: 0; transition: opacity 120ms var(--ease-out); }
-.pf-item:hover .pf-tagsel, .pf-item:focus-within .pf-tagsel { opacity: 1; }
-@media (hover: none) { .pf-item .pf-tagsel { opacity: 1; } }
+/* P1-5: the per-row V/DR/E/A selector is folded: it shows on hover or keyboard focus of its row (the row's tag chip always shows).
+   Folded = visibility: hidden, so its buttons are out of the tab order until the row is hovered or one of its fields has focus. */
+.pf-item .pf-tagsel { opacity: 0; visibility: hidden; transition: opacity 120ms var(--ease-out), visibility 0s linear 120ms; }
+.pf-item:hover .pf-tagsel, .pf-item:focus-within .pf-tagsel { opacity: 1; visibility: visible; transition: opacity 120ms var(--ease-out), visibility 0s; }
+@media (hover: none) { .pf-item .pf-tagsel { opacity: 1; visibility: visible; } }
 
 /* P0-1: at <= 1100 px the board and shelf stack and the column scrolls as one page; nothing paints over anything */
 @media (max-width: 1100px) {

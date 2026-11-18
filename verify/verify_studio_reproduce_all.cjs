@@ -577,6 +577,7 @@ async function settle(page, ms = 400) { await page.waitForTimeout(ms); }
         if (await row.count()) {
           const param = await row.evaluate((e) => e.dataset.param);
           const vP = page.waitForResponse((r) => r.url().endsWith("/api/compose/validate") && r.request().method() === "POST", { timeout: 20000 });
+          await row.hover();  // the tag selector is visibility:hidden until the row is hovered or focused
           await row.locator('.pf-tagsel .tag[data-tag="E"]').click();
           await vP;
           const leaf = lastValidate.body.spec[axis].params[param];

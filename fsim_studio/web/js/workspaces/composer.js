@@ -39,7 +39,7 @@ const READOUTS = [
   { key: "g2_0", label: "g²(0)", tex: String.raw`g^{(2)}(0)`, unit: "", curve: "g2" },
   { key: "hom_I", label: "I_HOM", tex: String.raw`I_{\mathrm{HOM}}`, unit: "" },
   { key: "B_first_lens", label: "B, first lens", tex: String.raw`B_{\mathrm{lens}}`, unit: "" },
-  { key: "rate_detected_Hz", label: "Detected rate", unit: "photons/s" },
+  { key: "rate_detected_Hz", label: "Detected rate", unit: "counts/s" },
   { key: "F_P_eff", label: "F_P L", tex: String.raw`F_{\mathrm P}L`, unit: "" },
   { key: "tau_ps", label: "τ", tex: String.raw`\tau`, unit: "ps" },
 ];
@@ -278,12 +278,13 @@ async function revalidate() {
 function hybridActive() { return !!S?.spec && entry("structure")?.viz === HYBRID_VIZ; }
 function syncHybrid() { S?.hy?.sync(S.spec, hybridActive()); }
 
-/** Coupling ON / OFF (mount switch and the 3D HUD): set the leaf, show the stored result of that state at once, re-run (cached). */
+/** Coupling ON / OFF (mount switch and the 3D HUD): set the leaf, show the stored result of that state at once, re-run (cached).
+ *  A view switch, not an edit of the card: it does not mark the card edited. */
 async function setCoupling(on) {
   if (!S || !hybridActive() || couplingOf(S.spec) === (on ? 1 : 0)) return;
   S.spec = withCoupling(S.spec, on);
-  markEdited();
   renderMounts();
+  S.hy?.render();
   const stored = S.hy?.runOf(on ? 1 : 0);
   if (stored) { S.run = stored; S.runSpec = clone(S.spec); S.ctx.state.set({ run: stored }); renderResults(); }
   await revalidate();
@@ -682,7 +683,7 @@ function beamAlpha() {
   const rate = S.run?.scalars?.rate_detected_Hz;
   if (!(isNum(rate) && rate > 0)) return { a: 0.45, text: S.run ? "Beam at rest level: no detected rate on this path" : "Beam at rest level until the first run" };
   const k = Math.max(0, Math.min(1, (Math.log10(rate) - 3) / 5));
-  return { a: 0.45 + 0.55 * k, text: `Beam intensity follows log₁₀ detected rate: ${fmt(rate)} photons/s` };
+  return { a: 0.45 + 0.55 * k, text: `Beam intensity follows log₁₀ detected rate: ${fmt(rate)} counts/s` };
 }
 
 function drawBeam() {
@@ -949,6 +950,23 @@ function run() {
   job.promise.then((r) => {
     if (!S || S.job !== job) return;
     S.job = null;
+    // the coupling was switched while this run was in flight: its result is the OTHER state's. The pair keeps it; the
+    // readouts show the current state's stored result, else the current state runs (a cache hit when it has run before).
+    if (mode === "point" && hybridActive() && JSON.stringify(spec) !== JSON.stringify(S.spec)
+      && JSON.stringify(withCoupling(spec, couplingOf(S.spec) === 1)) === JSON.stringify(S.spec)) {
+      S.hy?.afterRun(spec, r.result);
+      const stored = S.hy?.runOf(couplingOf(S.spec));
+      if (!stored) {
+        run();
+        if (S && !S.job) { S.run = null; S.runSpec = null; setRunState("done", { elapsed: r.elapsed_s, cached: r.cached }); renderResults(); drawBeam(); }
+        return;
+      }
+      S.run = stored; S.runSpec = clone(S.spec); S.savedRun = null; S.ctx.state.set({ run: stored });
+      setRunState("done", { elapsed: r.elapsed_s, cached: true });
+      renderResults({ fresh: true });
+      drawBeam();
+      return;
+    }
     if (mode === "series") S.series = { ...r.result, spec_path: S.ser.path, obs: [...S.ser.obs] };
     else { S.run = r.result; S.runSpec = spec; S.savedRun = null; S.ctx.state.set({ run: r.result }); }
     if (mode === "point" && hybridActive() && JSON.stringify(spec) === JSON.stringify(S.spec)) S.hy?.afterRun(spec, r.result);
@@ -1099,7 +1117,7 @@ function renderShelf() {
   S.charts.hom.el.dataset.chart = "hom";
   S.pe = pulseEndPanel({ api: S.ctx.api, getSpec: () => S.spec });
   S.hy?.dispose();
-  S.hy = createHybrid({ api: S.ctx.api, name: () => S.card || "composed", onPair: () => syncEmission() });
+  S.hy = createHybrid({ api: S.ctx.api, name: () => S.card || "composed", onPair: () => syncEmission(), current: () => S?.spec });
   S.dom.notes = h("details.drawer.notes-drawer", h("summary", h("span.engrave", "Model notes"), h("span.drawer-count")), h("div.drawer-body"));
   return h("section.shelf", { "aria-label": "Instrument shelf" },
     S.dom.plaqueHost,
@@ -1404,7 +1422,7 @@ function curveRows() {
   const T = r?.curves?.T_hs;
   if (!T || T.length < 2) return null;
   const rows = [];
-  for (const [key, label, unit] of [["g2", "$g^{(2)}(0)$", ""], ["hom_I", "$I_{\\mathrm{HOM}}$", ""], ["B_first_lens", "$B_{\\mathrm{lens}}$, first lens", ""], ["rate_detected_Hz", "Detected rate", "photons/s"], ["tau_ps", "$\\tau$", "ps"]]) {
+  for (const [key, label, unit] of [["g2", "$g^{(2)}(0)$", ""], ["hom_I", "$I_{\\mathrm{HOM}}$", ""], ["B_first_lens", "$B_{\\mathrm{lens}}$, first lens", ""], ["rate_detected_Hz", "Detected rate", "counts/s"], ["tau_ps", "$\\tau$", "ps"]]) {
     const y = r.curves[key];
     const provKey = key === "g2" ? "g2_0" : key;
     const tag = normTag(r.provenance?.[provKey]?.tag) || normTag(r.tag_chain);

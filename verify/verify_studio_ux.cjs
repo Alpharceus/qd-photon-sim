@@ -8,7 +8,7 @@
 // the Designer (P0-1: nothing paints over it); the Composer shows the tag legend and its one-line "which builder" note;
 // after a run no element text on the Composer or the Designer reads like an internal switch id (/\w+\.\w+=(true|false)/);
 // after a Composer point run the 3D canvas changes between two captures 500 ms apart (emission animation running) and the
-// HUD counter's beta equals the beta readout tile to the displayed precision. With prefers-reduced-motion emulated, two
+// HUD counter's beta and the beta readout tile equal the API's run.scalars.beta (re-posted spec) to the displayed precision. With prefers-reduced-motion emulated, two
 // captures 500 ms apart are identical. Exits 0 iff every check passes; prints "N/N ux checks passed".
 const path = require("path");
 
@@ -95,6 +95,8 @@ async function main() {
       const ctx = await browser.newContext({ viewport: { width: w, height: hh } });
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(`${tag} pageerror: ${e.message}`));
+      let lastRunBody = null;      // the Composer's own POST /api/compose/run body (the HUD check re-posts it)
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/api/compose/run")) lastRunBody = r.postData(); });
 
       // ---- start page (P1-1)
       await page.goto(`${base}/`, { waitUntil: "load" });
@@ -152,8 +154,24 @@ async function main() {
         scale: document.querySelector(".ws-compose .v3-emission .v3-em-scale")?.textContent || "",
       }));
       const hv = num(hud.head.split("=")[1]), tv = num(hud.tile);
-      const digits = (String(hud.tile).match(/\.(\d+)/)?.[1]?.length) ?? 0;
-      check(`${tag} Composer: HUD counter beta equals the beta readout (to displayed precision)`, Number.isFinite(hv) && Number.isFinite(tv) && Math.abs(hv - tv) <= 0.5 * Math.pow(10, -digits) + 1e-12 && /of 100 photons/.test(hud.head), JSON.stringify(hud));
+      // the number the HUD should state, straight from the API: the same spec re-posted (a cache hit), beta else B_first_lens
+      const apiV = lastRunBody ? await page.evaluate(async (body) => {
+        const res = await fetch("/api/compose/run", { method: "POST", headers: { "Content-Type": "application/json", "X-FSIM-Studio": "1" }, body });
+        const j = await res.json();
+        let r = j.result;
+        for (let i = 0; !r && j.job_id && i < 600; i++) {
+          const jj = await (await fetch(`/api/jobs/${j.job_id}`)).json();
+          if (jj.state === "done") r = jj.result;
+          else if (jj.state === "error" || jj.state === "failed") break;
+          else await new Promise((r2) => setTimeout(r2, 500));
+        }
+        const s = r?.scalars || {};
+        return Number.isFinite(s.beta) ? s.beta : Number.isFinite(s.B_first_lens) ? s.B_first_lens : null;
+      }, lastRunBody).catch(() => null) : null;
+      const dp = (t) => (String(t).match(/\.(\d+)/)?.[1]?.length) ?? 0;
+      const hd = dp(hud.head.split("=")[1]?.split(":")[0]), td = dp(hud.tile);
+      const within = (shown, d) => Number.isFinite(shown) && Number.isFinite(apiV) && Math.abs(shown - apiV) <= 0.5 * Math.pow(10, -d) + 1e-12;
+      check(`${tag} Composer: HUD counter beta and the beta readout equal the API's run.scalars.beta (to displayed precision)`, within(hv, hd) && within(tv, td) && /of 100 photons/.test(hud.head), JSON.stringify({ ...hud, api: apiV }));
       check(`${tag} Composer: the HUD states the time scale ("1 ns = ...")`, /1 ns = /.test(hud.scale), hud.scale);
       const stale = await page.$eval(".ws-compose .readouts", (e) => e.classList.contains("is-stale"));
       check(`${tag} Composer: readouts are not dimmed once the run is done`, !stale);

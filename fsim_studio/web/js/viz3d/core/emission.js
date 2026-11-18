@@ -187,8 +187,11 @@ export class EmissionAnimator {
    *   result:  beta in [0, 1] (the split), tau_ps (glow decay), f_rep_MHz (pulse spacing; optional)
    */
   set(p = {}) {
+    // a background result that changes nothing (same payload), or only adds the chain stages, must not restart the run
+    if (this._sameRun(p)) return;
     const st = p.state || 'idle';
     this.p = { ...p };
+    this.chainBase = { inMode: 0, emitted: 0 };
     this.state = st;
     this.parts.length = 0;
     this.spr.count = 0;
@@ -265,6 +268,28 @@ export class EmissionAnimator {
     this.stage.requestRender();
   }
 
+  /** True when p is the playing result again (nothing to do) or the same result plus its chain stages (switched in place:
+   *  the photons already emitted keep their paths; the stage counters start from here). */
+  _sameRun(p) {
+    if (this.state !== 'result' || (p.state || 'idle') !== 'result' || this.done) return false;
+    const rest = (q) => JSON.stringify({ ...q, stages: undefined });
+    if (rest(p) !== rest(this.p)) return false;
+    const had = this.p.stages, has = p.stages;
+    if (JSON.stringify(had ?? null) === JSON.stringify(has ?? null)) return true;
+    if (had || this.reducedMotion || !this.geo.chain || !has || ![has.f_dir, has.eta_t, has.eta_prop].every(fin)) return false;
+    this.p = { ...p };
+    this.chainOn = true;
+    this.stg = { f_dir: clamp(has.f_dir, 0, 1), eta_t: clamp(has.eta_t, 0, 1), eta_prop: clamp(has.eta_prop, 0, 1), eta_chip: fin(has.eta_chip) ? has.eta_chip : null };
+    this.accD = 0.5; this.accT = 0.5; this.accP = 0.5;
+    this.nFwd = 0; this.nBwd = 0; this.nTaper = 0; this.nChip = 0;
+    this.chainBase = { inMode: this.inMode, emitted: this.emitted };
+    this.elStages.hidden = false;
+    this.el.dataset.chain = '1';
+    this._counter();
+    this.stage.requestRender();
+    return true;
+  }
+
   toggle() {
     if (this.done) { this.set(this.p); return; }
     this._paused = !this._paused;
@@ -293,7 +318,8 @@ export class EmissionAnimator {
     const t = this.stg, L = this.geo.chain.labels || {};
     const stat = this.reducedMotion;
     const exp = (x) => Math.round(x * N_RUN);
-    const nIn = stat ? exp(this.beta) : this.inMode;
+    const base = this.chainBase || { inMode: 0, emitted: 0 };     // stages that arrived mid-run count from their arrival
+    const nIn = stat ? exp(this.beta) : this.inMode - base.inMode;
     const nF = stat ? exp(this.beta * t.f_dir) : this.nFwd;
     const nT = stat ? exp(this.beta * t.f_dir * t.eta_t) : this.nTaper;
     const nC = stat ? exp(this.beta * t.f_dir * t.eta_t * t.eta_prop) : this.nChip;
@@ -303,7 +329,7 @@ export class EmissionAnimator {
       line('fdir', `f<sub>dir</sub> = ${fmt(t.f_dir)}: ${nF} forward, ${nIn - nF} backward (of ${nIn} ${L.beam || 'in the mode'})`),
       line('eta_t', `η<sub>t</sub> = ${fmt(t.eta_t)}: ${nT} ${L.taper || 'past the taper'}`),
       line('eta_prop', `η<sub>prop</sub> = ${fmt(t.eta_prop)}: ${nC} ${L.chip || 'at the end'}`),
-      line('chip', `on chip ${fmt(etaChip)} (η<sub>chip</sub> = f<sub>dir</sub> η<sub>t</sub> η<sub>prop</sub>) · ${nC} of ${stat ? N_RUN : this.emitted} emitted${stat ? ' (expected per 100, static frame)' : ''}`),
+      line('chip', `on chip ${fmt(etaChip)} (η<sub>chip</sub> = f<sub>dir</sub> η<sub>t</sub> η<sub>prop</sub>) · ${nC} of ${stat ? N_RUN : this.emitted - base.emitted} emitted${stat ? ' (expected per 100, static frame)' : ''}`),
     ].join('');
   }
 
@@ -483,5 +509,9 @@ export class EmissionAnimator {
     if (this._ticking) this._remove?.();
     this._ticking = false;
     this.el.remove();
+    this.group.removeFromParent();
+    for (const m of [this.flash, this.pulse, this.spr]) { m.geometry.dispose(); m.material.dispose(); }
+    this.spr.dispose?.();
+    this.parts.length = 0;
   }
 }

@@ -9,7 +9,8 @@
 //   - RUN finishes; the coupling ON / OFF pair fills both columns; switching the coupling OFF (mount switch) flips the
 //     active column, and the OFF column reads beta 0, B on chip 0 and a longer lifetime than ON; the 3D chip chain fades
 //     (built.patch, no rebuild) and switching back ON restores it;
-//   - the mode-profile panel shows two heatmaps whose n_eff equals POST /api/compose/mode_profile to the shown precision;
+//   - the mode-profile panel shows two heatmaps whose n_eff equals POST /api/compose/mode_profile to the shown precision,
+//     and the maps' n_eff equals the chain's (POST /api/compose/hybrid on.n_eff / on.n_eff_iiiv: the same window);
 //   - the numbers panel lists beta with an interval [lo, hi] from the F_bg class range;
 //   - the 3D canvas changes between two captures 500 ms apart (emission animation) and the HUD shows the chain stages.
 // Then, with prefers-reduced-motion emulated, two captures 500 ms apart are identical. The Start page lists the three
@@ -149,25 +150,29 @@ async function main() {
           const heat = [...document.querySelectorAll(".mp-cell .js-plotly-plot")].filter((p) => (p.data || []).some((t) => t.type === "heatmap")).length;
           return { shown, heat };
         });
-        let api = null;
-        try {
-          const r = await page.evaluate(async (nm) => {
-            const ex = (await (await fetch("/api/compose/examples")).json()).find((e) => e.name === nm);
-            const res = await fetch("/api/compose/mode_profile", { method: "POST", headers: { "Content-Type": "application/json", "X-FSIM-Studio": "1" }, body: JSON.stringify({ spec: ex.design.composed }) });
-            const j = await res.json();
-            if (j.result) return j.result;
-            for (let i = 0; i < 600; i++) {                     // not cached yet: follow the job
-              const jj = await (await fetch(`/api/jobs/${j.job_id}`)).json();
-              if (jj.state === "done") return jj.result;
-              if (jj.state === "error" || jj.state === "failed") return null;
-              await new Promise((r2) => setTimeout(r2, 500));
-            }
-            return null;
-          }, name);
-          api = r || null;
-        } catch (e) { api = null; }
-        const same = api && ["beam", "chip"].every((s) => mp.shown[s] === api.sections[s].n_eff.toFixed(4));
-        check(`${tag} mode-profile panel: two heatmaps, n_eff equal to the API's (4 decimals)`, mp.heat === 2 && same, JSON.stringify({ heat: mp.heat, shown: mp.shown, api: api && { beam: api.sections.beam.n_eff, chip: api.sections.chip.n_eff } }));
+        // the API's own numbers, followed through the job when not cached: the maps and the chain must agree with each other
+        const apiJob = (url, nm) => page.evaluate(async ([u, n]) => {
+          const ex = (await (await fetch("/api/compose/examples")).json()).find((e) => e.name === n);
+          const res = await fetch(u, { method: "POST", headers: { "Content-Type": "application/json", "X-FSIM-Studio": "1" }, body: JSON.stringify({ spec: ex.design.composed }) });
+          const j = await res.json();
+          if (j.result) return j.result;
+          for (let i = 0; i < 600; i++) {
+            const jj = await (await fetch(`/api/jobs/${j.job_id}`)).json();
+            if (jj.state === "done") return jj.result;
+            if (jj.state === "error" || jj.state === "failed") return null;
+            await new Promise((r2) => setTimeout(r2, 500));
+          }
+          return null;
+        }, [url, nm]).catch(() => null);
+        const api = await apiJob("/api/compose/mode_profile", name);
+        const chain = await apiJob("/api/compose/hybrid", name);
+        const shownOk = api && ["beam", "chip"].every((s) => mp.shown[s] === api.sections[s].n_eff.toFixed(4));
+        // the mode maps are solved on the chain's window (fit_margins): their n_eff IS the chain's (chip section: on.n_eff;
+        // III-V section: on.n_eff_iiiv), not a second solve on another window
+        const near = (x, y) => Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y));
+        const chainOk = api && chain?.on && near(api.sections.chip.n_eff, chain.on.n_eff) && near(api.sections.beam.n_eff, chain.on.n_eff_iiiv);
+        check(`${tag} mode-profile panel: two heatmaps, shown n_eff = the API's (4 decimals), and the maps' n_eff = the chain's (chip: on.n_eff, III-V: on.n_eff_iiiv)`, mp.heat === 2 && shownOk && chainOk,
+          JSON.stringify({ heat: mp.heat, shown: mp.shown, api: api && { beam: api.sections.beam.n_eff, chip: api.sections.chip.n_eff }, chain: chain?.on && { n_eff: chain.on.n_eff, n_eff_iiiv: chain.on.n_eff_iiiv } }));
 
         // coupling OFF: the pair flips, OFF reads beta 0, B on chip 0, longer tau; the 3D chain fades without a rebuild
         const patched0 = await page.evaluate((s) => Number(document.querySelector(`${s} .viewport-slot`)?.dataset.patched || 0), SCOPE);

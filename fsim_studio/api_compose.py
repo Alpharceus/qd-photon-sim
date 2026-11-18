@@ -566,7 +566,6 @@ def _widest(tags):
 def hybrid_job(spec):
     """Every stage of the hybrid_wg chain for the spec's geometry: the ON state and the OFF counterfactual, both from ONE
     StructureResponse (extra["on"], extra["off"]), plus the response notes and the widest tag of the geometry inputs."""
-    from fsim_studio import scene_compose as sc
     sent, sv, leaves, em, T_K, lam = _hybrid_parts(spec)
     try:
         resp = sent.response(sv, em, T_K, 0.75)
@@ -580,7 +579,6 @@ def hybrid_job(spec):
         out["incompatible"] = str(ex.get("incompatible") or (resp.notes or ["the chain did not resolve"])[0])
         return out
     out.update(on=ex["on"], off=ex["off"], platform=ex.get("platform"), geometry=ex.get("geometry"))
-    del sc
     return out
 
 
@@ -621,6 +619,8 @@ def mode_profile_job(spec):
     try:                                  # a geometry with no guided mode is a named reason, as in the structure response
         chip, beam, pol, res = st.hybrid_waveguide_geometry(st._V(sent, sv))
         res_eff = res or hybrid_wg.default_res(lam)
+        # the chain's window (hybrid_wg.chain -> fit_margins): the maps and n_eff are those of the solves the chain uses
+        chip = hybrid_wg.fit_margins(chip, beam, lam, pol, res_eff)[0]
         dip = (1.0, 0.0, 0.0) if pol == "TE" else (0.0, 1.0, 0.0)
         s3 = hybrid_wg.iiiv_section_mode(chip, beam, lam, pol, res, dip, n_host=em.n_host)
         sc = hybrid_wg.chip_section_mode(chip, beam, lam, pol, res)

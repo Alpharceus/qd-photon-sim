@@ -64,8 +64,8 @@ const RANKS = [
     good: "", poor: "", limit: "Everything above, then the detector efficiency." },
 ];
 
-export function createHybrid({ api, name = () => "composed", onPair = () => {} }) {
-  const H = { key: null, runs: { 1: null, 0: null }, chain: null, modes: null, jobs: [], seq: 0, open: false };
+export function createHybrid({ api, name = () => "composed", onPair = () => {}, current = () => null }) {
+  const H = { key: null, runs: { 1: null, 0: null }, chain: null, modes: null, jobs: [], inflight: {}, seq: 0, open: false };
   const el = h("section.hybrid", { hidden: true, "aria-label": "Waveguide coupling", dataset: { hybrid: "1" } });
   const pairHost = h("div.hy-pair-host");
   const numHost = h("div.hy-num-host");
@@ -80,7 +80,7 @@ export function createHybrid({ api, name = () => "composed", onPair = () => {} }
     charts[sec].el.dataset.chart = `mode-${sec}`;
   }
 
-  const cancelJobs = () => { for (const j of H.jobs) { try { j.cancel(); } catch { /* gone */ } } H.jobs = []; };
+  const cancelJobs = () => { for (const j of H.jobs) { try { j.cancel(); } catch { /* gone */ } } H.jobs = []; H.inflight = {}; };
 
   function reset(key) {
     cancelJobs();
@@ -111,29 +111,36 @@ export function createHybrid({ api, name = () => "composed", onPair = () => {} }
     }
     render(spec);
     const seq = H.seq;
-    const job = (url, body) => { const j = api.submitJob(url, body); H.jobs.push(j); return j.promise; };
+    // one job per (device, what) at a time: a second afterRun (the other state's run, a re-run) awaits the same promise
+    const job = (k, url, body) => {
+      if (!H.inflight[k]) { const j = api.submitJob(url, body); H.jobs.push(j); H.inflight[k] = j.promise; }
+      return H.inflight[k];
+    };
+    // the chain (both states from one response) and the cross-sections do not depend on the switch: always ask with the
+    // ON spec, so ON and OFF share one server cache entry
+    const onSpec = withCoupling(spec, true);
     try {
       const other = 1 - st;
       if (!H.runs[other]) {
-        const r = await job("/api/compose/run", { spec: withCoupling(spec, other === 1), mode: "point", name: name() });
+        const r = await job(`run:${other}`, "/api/compose/run", { spec: withCoupling(spec, other === 1), mode: "point", name: name() });
         if (seq !== H.seq) return;
-        H.runs[other] = r.result;
-        render(spec);
-        onPair();
+        if (!H.runs[other]) { H.runs[other] = r.result; render(spec); onPair(); }
       }
-      if (!H.chain) {
-        const r = await job("/api/compose/hybrid", { spec });
+      if (!H.chain && !H.invalid) {
+        const r = await job("chain", "/api/compose/hybrid", { spec: onSpec });
         if (seq !== H.seq) return;
-        H.chain = r.result;
-        if (H.chain?.incompatible) { H.invalid = H.chain.incompatible; H.chain = null; render(spec); return; }
-        render(spec);
-        onPair();
+        if (!H.chain && !H.invalid) {
+          H.chain = r.result;
+          if (H.chain?.incompatible) { H.invalid = H.chain.incompatible; H.chain = null; render(spec); return; }
+          render(spec);
+          onPair();
+        }
       }
+      if (H.invalid) return;
       if (!H.modes) {
-        const r = await job("/api/compose/mode_profile", { spec });
+        const r = await job("modes", "/api/compose/mode_profile", { spec: onSpec });
         if (seq !== H.seq) return;
-        H.modes = r.result;
-        render(spec);
+        if (!H.modes) { H.modes = r.result; render(spec); }
       }
     } catch (e) {
       if (seq !== H.seq || e?.body?.error?.kind === "cancelled") return;
@@ -168,19 +175,33 @@ export function createHybrid({ api, name = () => "composed", onPair = () => {} }
     renderModes();
   }
 
-  const tagOf = (run, key) => normTag(run?.provenance?.[key]?.tag) || normTag(run?.tag_chain);
+  // the engine's provenance key of the brightness is B_first_lens (B_lens is its scalar alias)
+  const provOf = (run, key) => key === "B_lens" ? (run?.provenance?.B_first_lens ?? run?.provenance?.B_lens) : run?.provenance?.[key];
+  const tagOf = (run, key) => normTag(provOf(run, key)?.tag) || normTag(run?.tag_chain);
+  /** eta_coupler_out < 1 (the chain's engine key): the light is taken off chip, so B is the number after the out-coupler. */
+  const offChip = () => { const x = H.chain?.on?.eta_coupler_out; return isNum(x) && x < 1; };
+  const bTex = () => offChip() ? String.raw`B_{\mathrm{chip,out}}` : String.raw`B_{\mathrm{chip}}`;
+  /** The engine's B_lens = n_ph eta_pol beta eta_out T_NA Z_filt (T_NA = 1 here; eta_out = eta_chip,out), factor by factor. */
+  const bSub = (s) => {
+    const c = H.chain?.on;
+    const parts = [`$n_{\\mathrm{ph}}$ ${fmt(s.n_ph)}`, `$\\eta_{\\mathrm{pol}}$ ${fmt(s.eta_pol)}`, `$\\beta$ ${fmt(s.beta)}`,
+      `$\\eta_{\\mathrm{chip,out}}$ ${fmt(s.eta_out)}`, `$Z_{\\mathrm{filt}}$ ${fmt(s.Z_filt)}`];
+    const split = c && isNum(c.eta_chip) && isNum(c.eta_coupler_out)
+      ? ` ($\\eta_{\\mathrm{chip,out}} = \\eta_{\\mathrm{chip}}\\,\\eta_{\\mathrm{coup,out}}$ = ${fmt(c.eta_chip)} × ${fmt(c.eta_coupler_out)})` : "";
+    return richText(`${parts.join(" · ")}${split}`);
+  };
   const val = (v, unit, tag, opts = {}) => h("span.hy-v", { dataset: { value: isNum(v) ? String(v) : "" } },
     h("span.hy-num", isNum(v) ? fmt(v, opts) : "n/a"), unit ? h("span.hy-unit", unit) : null, tag ? tagChip(tag, { size: "sm" }) : null);
   const pending = () => h("span.hy-pending", "computing");
 
   function renderPair(spec) {
-    const st = couplingOf(spec);
+    const st = couplingOf(current() || spec);
     const on = H.runs[1]?.scalars, off = H.runs[0]?.scalars;
     const ratio = H.chain?.off?.tau_ratio_off_on;
     const rows = [
       ["tau", tex(String.raw`\tau`), "ps", (s) => s.tau_ps, "tau_ps"],
       ["beta", tex(String.raw`\beta`), "", (s) => s.beta, "beta"],
-      ["B_chip", tex(String.raw`B_{\mathrm{chip}}`), "per pulse", (s) => s.B_lens, "B_lens"],
+      ["B_chip", offChip() ? h("span", tex(bTex()), h("span.hy-k", " after the out-coupler")) : tex(bTex()), "per pulse", (s) => s.B_lens, "B_lens"],
       ["g2", tex(String.raw`g^{(2)}(0)`), "", (s) => s.g2_0, "g2_0"],
       ["hom_I", tex(String.raw`I_{\mathrm{HOM}}`), "", (s) => s.hom_I, "hom_I"],
       ["hom_V_raw", tex(String.raw`V_{\mathrm{raw}}`), "", (s) => s.hom_V_raw, "hom_V_raw"],
@@ -230,8 +251,8 @@ export function createHybrid({ api, name = () => "composed", onPair = () => {} }
     const R = Object.fromEntries(RANKS.map((r) => [r.id, r]));
     const wait = pending();
     // 1 B on chip
-    items.push(rankRow(R.B_chip, s ? val(s.B_lens, "per pulse", tagOf(run, "B_lens")) : wait,
-      s ? richText(`$n_{\\mathrm{ph}}$ ${fmt(s.n_ph)} · $\\beta$ ${fmt(s.beta)} · $\\eta_{\\mathrm{chip}}$ ${fmt(s.eta_out)} (setup $\\eta_{\\mathrm{pol}}$ ${fmt(s.eta_pol)}, $T_{\\mathrm{NA}}$ ${fmt(s.T_NA)})`) : null));
+    const rB = offChip() ? { ...R.B_chip, tex: bTex(), what: "B after the out-coupler: probability that a trigger puts a photon past the off-chip coupler" } : R.B_chip;
+    items.push(rankRow(rB, s ? val(s.B_lens, "per pulse", tagOf(run, "B_lens")) : wait, s ? bSub(s) : null));
     // 2 HOM
     items.push(rankRow(R.hom, s ? h("span.hy-vs", val(s.hom_V_corr, "", tagOf(run, "hom_V_corr")), h("span.hy-k", "corrected"), val(s.hom_V_raw, "", tagOf(run, "hom_V_raw")), h("span.hy-k", "raw")) : pending()));
     // 3 g2
@@ -329,7 +350,7 @@ export function createHybrid({ api, name = () => "composed", onPair = () => {} }
   }
 
   return {
-    el, sync, afterRun, runOf, stages, render: () => render(),
+    el, sync, afterRun, runOf, stages, render: () => { if (H.key) render(); },
     get chain() { return H.chain; }, get modes() { return H.modes; },
     dispose() { cancelJobs(); for (const c of Object.values(charts)) c.dispose(); },
   };

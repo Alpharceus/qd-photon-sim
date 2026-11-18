@@ -40,8 +40,8 @@ const STEPS = [
   },
   {
     id: "loss", title: "7. Loss changes the brightness only",
-    text: String.raw`Every non-unitary part (scattering at the taper, propagation loss $\eta_{\mathrm{prop}} = 10^{-\alpha L/10}$, the off-chip coupler) is a beam splitter with a vacuum port. A loss $\eta$ maps $\langle n\rangle \to \eta\langle n\rangle$ and leaves the normalised correlations unchanged: $g^{(2)}(0)$ and the two-photon overlap $I$ are untouched; the raw $g^{(2)}$ and the raw visibility degrade only through the signal-to-background ratio.`,
-    eq: String.raw`a_{\mathrm{out}} = \sqrt{\eta}\,a_{\mathrm{in}} + i\sqrt{1-\eta}\,v,\qquad \eta_{\mathrm{chip}} = f_{\mathrm{dir}}\,\eta_{\mathrm t}\,\eta_{\mathrm{prop}},\qquad B_{\mathrm{chip}} = n_{\mathrm{ph}}\,\beta\,\eta_{\mathrm{chip}}`,
+    text: String.raw`Every non-unitary part (scattering at the taper, propagation loss $\eta_{\mathrm{prop}} = 10^{-\alpha L/10}$, the off-chip coupler) is a beam splitter with a vacuum port. A loss $\eta$ maps $\langle n\rangle \to \eta\langle n\rangle$ and leaves the normalised correlations unchanged: $g^{(2)}(0)$ and the two-photon overlap $I$ are untouched; the raw $g^{(2)}$ and the raw visibility degrade only through the signal-to-background ratio. The brightness carries the setup's polarisation factor $\eta_{\mathrm{pol}}$ and the phonon-sideband filter factor $Z_{\mathrm{filt}}$ as for every structure; with an out-coupler ($\eta_{\mathrm{coup,out}} < 1$) it is the brightness after the out-coupler, with $\eta_{\mathrm{coup,out}} = 1$ the on-chip number at the mesh input.`,
+    eq: String.raw`a_{\mathrm{out}} = \sqrt{\eta}\,a_{\mathrm{in}} + i\sqrt{1-\eta}\,v,\qquad \eta_{\mathrm{chip,out}} = \underbrace{f_{\mathrm{dir}}\,\eta_{\mathrm t}\,\eta_{\mathrm{prop}}}_{\eta_{\mathrm{chip}}}\,\eta_{\mathrm{coup,out}},\qquad B_{\mathrm{chip}} = n_{\mathrm{ph}}\,\eta_{\mathrm{pol}}\,\beta\,\eta_{\mathrm{chip,out}}\,Z_{\mathrm{filt}}`,
   },
   {
     id: "off", title: "8. Coupling OFF",
