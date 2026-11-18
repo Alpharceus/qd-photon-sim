@@ -617,7 +617,26 @@ from `cards/composed/*.yaml` (class examples built from registry kinds, not pape
 through `fsim_core.compose.tiers.fock_card_to_spec()`. 501 if that function is absent.
 
 ### GET /api/compose/scene?spec=<json>[&display=<json>]  and  POST /api/compose/scene `{spec, display?}`
-`fsim_studio.scene_compose.describe(spec, display)`; 501 while that module is absent.
+`fsim_studio.scene_compose.describe(spec, display)`; 501 while that module is absent. The `hybrid_waveguide` structure
+draws with the `hybrid_waveguide` builder: `geometry.rects` is the chip cross-section the mode solver paints (nm), plus
+`y_top_nm`, `dot_y_nm`, the registry leaves (coupling, platform, beam and chip sizes, taper, chip run, coupler) and the
+display defaults of the compressed lengths along the guide. Geometry only: no mode solve.
+
+### POST /api/compose/hybrid   body `{spec}` (structure `hybrid_waveguide`)
+Job `fsim_studio.api_compose:hybrid_job`; 202 `{job_id, ...}` or 200 `{cached: true, result}`; 422 for another
+structure kind. Result `{kind, lambda_nm, T_K, coupling, geometry_tag, F_bg_tag, notes, tag_floor, on, off, platform,
+geometry}`: `on` / `off` are `StructureResponse.extra["on"]` / `["off"]` of the hybrid_wg chain (every stage of the ON
+state: beta, beta_R, beta_F_bg_range, f_dir, eta_t, taper {lz_valid, kappa_L, notes, ...}, eta_prop, eta_chip,
+eta_chip_out, F_wg, n_eff, n_g, Gamma_LN_E2, Gamma_LN_EO, V_pi_L_Vcm, mode_count, ...; the OFF counterfactual: beta 0,
+F_wg 0, tau_ratio_off_on). `incompatible` (reason) replaces on / off when the beam absorbs at the dot wavelength.
+
+### POST /api/compose/mode_profile   body `{spec}` (structure `hybrid_waveguide`)
+Job `fsim_studio.api_compose:mode_profile_job` (cached like the others). Result `{kind, lambda_nm, pol, res_nm, tag,
+source, sections: {beam, chip}, hybridisation_warning}`; each section `{label, x_nm, y_nm, I (rows = y, |E|^2 = e_t^2 +
+e_z^2 normalised to 1, at most 128 x 96 points: display only), grid_nm, shown_every, outlines [{name, material, x0, x1,
+y0, y1} nm, clipped to the window], window_nm, n_eff, mode_count, ...}`; beam adds `n_g` (frozen-index), `A_eff_um2`,
+`beam_fraction`, `dot_xy_nm`; chip adds `n_g`, `n_g_frozen`, `Gamma_LN_E2`, `Gamma_LN_EO`, `n_LN_seen`. The numbers are
+those of `hybrid_wg.iiiv_section_mode` / `chip_section_mode` (the chain's own cached solves).
 
 ### GET /api/papers
 `[{id, cite, read_level, summary, kinds: {material, structure, drive}, classes: {C, M, T, P}, n_items,

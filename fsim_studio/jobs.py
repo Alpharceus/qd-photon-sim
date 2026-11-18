@@ -25,10 +25,11 @@ from .serialize import dumps, to_jsonable
 from .tags import chain_of
 
 STATIC_LABEL = "static (non-headline)"
-HEADLINE_LABEL = ("headline model (drive.finite_pulse=true, "
-                  "ret.tau_cap_scales_with_density=false)")
+# The switches are drive.finite_pulse=true and ret.tau_cap_scales_with_density=false (wg-ui-1 P1-8: the label shown in the
+# Studio names them in words; the raw switch ids live in this comment and in the Designer chip's tooltip).
+HEADLINE_LABEL = "headline model: finite-pulse drive, density-independent capture time"
 PRE_RETENTION_LABEL = "pre-retention"
-COMMANDED_DELIVERED_LABEL = "flux: commanded (collected_flux_pulsed_s) vs delivered (collected_flux_delivered_s)"
+COMMANDED_DELIVERED_LABEL = "flux: commanded vs delivered (after the hardware screens)"
 MID_LABEL = "all ranges at midpoint (not a prediction)"
 NON_HEADLINE_MODEL_LABEL = "non-headline model"
 FLOOR_LABEL = "structural floor set by b_res [A]"
@@ -44,6 +45,9 @@ ALLOWED_CALLS = ALLOWED_CALLS | frozenset({
 ALLOWED_CALLS = ALLOWED_CALLS | frozenset({
     "fsim_studio.api_compose:series_job", "fsim_studio.api_compose:reproduce_job",
     "fsim_studio.api_compose:pulse_end_job"})
+# wg-ui-2 hybrid waveguide views (api_compose.py): the chain stages and the mode-profile maps.
+ALLOWED_CALLS = ALLOWED_CALLS | frozenset({
+    "fsim_studio.api_compose:hybrid_job", "fsim_studio.api_compose:mode_profile_job"})
 MAX_T_POINTS = 400
 
 # Measured seconds per evaluate() on this machine (ideas/01-ux-architecture.md

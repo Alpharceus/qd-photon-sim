@@ -31,6 +31,8 @@ from typing import Callable, Optional
 import numpy as np
 
 from .. import dbr, nitride_cavity, nitride_nanowire_photonics as _nwp, waveguide
+from .. import hybrid_wg as _hwg
+from .. import modesolver as _ms
 from ..spectral import cavity_transmission
 from .params import ParamSpec
 from .registry import Structure, register
@@ -238,6 +240,33 @@ _TEX = {
     "detuning_offset_meV": r"\delta E_{\mathrm{off}}",
     "purcell_enabled": r"\mathrm{Purcell\ on}",
     "E_X_track_eV": r"E_X(T_{\mathrm{track}})",
+    # hybrid_waveguide (III-V nanobeam on a SiN / LN chip)
+    "platform": r"\mathrm{platform}",
+    "beam_material": r"\mathrm{III\text{-}V}",
+    "w_beam_nm": r"w_{\mathrm b}",
+    "t_beam_nm": r"t_{\mathrm b}",
+    "w_sin_nm": r"w_{\mathrm{SiN}}",
+    "t_sin_nm": r"t_{\mathrm{SiN}}",
+    "t_ln_nm": r"t_{\mathrm{LN}}",
+    "ln_etch_nm": r"h_{\mathrm{LN}}",
+    "w_ln_nm": r"w_{\mathrm{LN}}",
+    "t_gap_nm": r"t_{\mathrm{gap}}",
+    "dn_sin": r"\Delta n_{\mathrm{SiN}}",
+    "ln_profile": r"\mathrm{LN\ profile}",
+    "ln_cut": r"\mathrm{cut}",
+    "pol": r"\mathrm{pol}",
+    "cladding": r"\mathrm{cladding}",
+    "eta_t_mode": r"\eta_{\mathrm t}\ \mathrm{mode}",
+    "eta_t": r"\eta_{\mathrm t}",
+    "w_tip_nm": r"w_{\mathrm{tip}}",
+    "L_taper_um": r"L_{\mathrm{taper}}",
+    "alpha_dB_cm": r"\alpha_{\mathrm{dB}}",
+    "L_chip_mm": r"L_{\mathrm{chip}}",
+    "eta_coupler_out": r"\eta_{\mathrm{coup,out}}",
+    "f_dir_mode": r"f_{\mathrm{dir}}\ \mathrm{mode}",
+    "chiral_D": r"D",
+    "coupling": r"g_d \neq 0",
+    "res_nm": r"\Delta x",
 }
 
 
@@ -700,6 +729,8 @@ PHC_CAVITY = _Struct(
 # phc_waveguide
 # --------------------------------------------------------------------------
 def _phc_waveguide(self, vals, em, T_K, NA):
+    # TODO f_dir (see .workers/wg/physics-brief.md 2.3): F_wg is the two-direction total; eta_coupler silently carries the
+    # single-ended factor today (hybrid_waveguide makes it explicit).
     v = _V(self, vals)
     F_bg = v.pos("F_bg")
     bd = v.f("beta_direct")
@@ -1133,6 +1164,300 @@ EDGE_RIDGE = _Struct(
 
 
 # --------------------------------------------------------------------------
+# hybrid_waveguide (III-V nanobeam on a SiN / thin-film LN / LN-on-SiN chip; physics brief .workers/wg/physics-brief.md)
+# --------------------------------------------------------------------------
+_REF_DAVANCO = ("[V] Davanco et al., Nat. Commun. 8, 889 (2017), DOI 10.1038/s41467-017-00987-6: GaAs waveguides with InAs dots "
+                "on Si3N4 (550 nm Si3N4, 200 nm GaAs/AlGaAs stack; 800 nm wide Si3N4 guide; GaAs 300 -> 100 nm over 20 um "
+                "mode transformer, FDTD conversion > 98 %; Si3N4 loss ~1.1 dB/cm)")
+_REF_SCHNAUBER = ("[unverified] Schnauber et al., Nano Lett. 19, 7164 (2019): indistinguishable photons from deterministically "
+                  "integrated dots in GaAs/Si3N4 circuits (not re-read)")
+_REF_AGHAEI = ("[V] Aghaeimeibodi et al., 'Integration of quantum emitters with lithium niobate photonics' (arXiv text; journal "
+               "venue Appl. Phys. Lett. 113, 221102 (2018) [unverified]): InP nanobeam 500 x 280 nm on a 1200 nm partially "
+               "etched x-cut LN ridge (600 nm film on 2 um SiO2), 5 um taper, computed InP -> LN 40.1 %, dot -> InP 85 %, ~1300 nm")
+_REF_CHURAEV = ("[V] Churaev et al., Nat. Commun. 14, 3499 (2023), DOI 10.1038/s41467-023-39047-7: LiNbO3 (300 nm) bonded on "
+                "planarised Si3N4 (600 / 950 nm) with ~100 nm interlayer SiO2, 6 um electrode gap, Si3N4 loss < 0.1 dB/cm")
+_REF_LODAHL = ("[V] Lodahl, Mahmoodian & Stobbe, Rev. Mod. Phys. 87, 347 (2015) (arXiv text): beta and waveguide Purcell "
+               "formalism")
+_HWG_LN_PROFILES = ("auto", "film", "rib")
+_HWG_GEOM = ("platform", "beam_material", "w_beam_nm", "t_beam_nm", "w_sin_nm", "t_sin_nm", "t_ln_nm", "ln_etch_nm", "w_ln_nm",
+             "t_gap_nm", "ln_cut", "pol", "cladding", "res_nm", "ln_profile", "dn_sin")
+# extra keys that describe the guided channel / the dot's emission into it: with coupling OFF they carry the OFF value
+# (F_wg, beta, beta_R, eta_chip_out) or are dropped from the top level (still in extra['on']) (physics check finding 8)
+_HWG_TOP_OFF_ZERO = ("F_wg", "beta", "beta_R", "eta_chip_out")
+_HWG_TOP_ON_ONLY = ("f_dir", "eta_t", "eta_prop", "A_eff_um2", "n_g_iiiv", "n_g_iiiv_material_dispersive",
+                    "beta_F_bg_range")
+# chip-guide properties: independent of the dot's coupling, identical in both states
+_HWG_TOP_CHIP = ("n_eff", "n_g", "n_g_material_dispersive", "n_g_frozen", "Gamma_LN_E2", "Gamma_LN_EO", "V_pi_L_Vcm",
+                 "V_pi_L_bound", "mode_count")
+
+
+def hybrid_ln_profile(platform, ln_profile):
+    """Resolved LN profile: 'auto' is a rib on tfln (a thin film needs a rib to guide laterally; Aghaeimeibodi et al.
+    2018: partially etched LN ridge [V]) and an unetched film on ln_on_sin (Churaev et al. 2023: bonded film [V]) [A]."""
+    prof = str(ln_profile)
+    if prof not in _HWG_LN_PROFILES:
+        raise ValueError(f"hybrid_waveguide.ln_profile must be one of {_HWG_LN_PROFILES}, got {prof!r}")
+    if prof == "auto":
+        return "rib" if str(platform) == "tfln" else "film"
+    return prof
+
+
+def hybrid_waveguide_geometry(v):
+    """(ChipGeom, BeamGeom, pol, res_nm or None) from resolved values (accessor `v` as _V)."""
+    prof = hybrid_ln_profile(v("platform"), v("ln_profile"))
+    chip = _hwg.ChipGeom(platform=str(v("platform")), w_sin_nm=v.f("w_sin_nm"), t_sin_nm=v.f("t_sin_nm"),
+                         t_ln_nm=v.f("t_ln_nm"), ln_etch_nm=v.f("ln_etch_nm") if prof == "rib" else 0.0,
+                         w_ln_nm=v.f("w_ln_nm"),
+                         t_gap_nm=v.f("t_gap_nm"), cut=str(v("ln_cut")), cladding=str(v("cladding")),
+                         dn_sin=v.f("dn_sin"))
+    beam = _hwg.BeamGeom(material=str(v("beam_material")), w_nm=v.pos("w_beam_nm"), t_nm=v.pos("t_beam_nm"))
+    res = v.f("res_nm")
+    return chip, beam, str(v("pol")).upper(), (res if res > 0 else None)
+
+
+def _iiiv_edge_nm(material, T_K):
+    """Band-edge wavelength 1239.84198 / E_g,Gamma(T) of the beam material (Varshni, materials.BINARIES = Vurgaftman,
+    Meyer & Ram-Mohan, JAP 89, 5815 (2001)) [DR]; the beam absorbs the dot light below it."""
+    from ..materials import BINARIES
+    b = BINARIES[material]
+    T = float(T_K)
+    eg = b.Eg_G - b.alpha_G * T * T / (T + b.beta_G)
+    return 1239.84198 / eg
+
+
+def hybrid_waveguide_incompatibility(em, vals=None, T_K=300.0):
+    """Reason string when the III-V beam absorbs at the dot wavelength or a material dispersion does not reach it, else
+    None. The picker check uses 300 K (the widest absorption edge of the cryogenic-to-room range) [A]."""
+    vals = vals or {}
+    mat = str(vals.get("beam_material", "GaAs"))
+    if mat not in _hwg.BEAM_MATERIALS:
+        return f"hybrid_waveguide: unknown beam material {mat!r}"
+    lam = float(em.lambda_nm)
+    edge = _iiiv_edge_nm(mat, T_K)
+    if lam < edge:
+        return (f"hybrid_waveguide: a {mat} beam absorbs at {lam:g} nm (band edge {edge:.0f} nm at {float(T_K):g} K); "
+                "pick the other III-V or another structure")
+    from .. import chip_materials as _cm
+    try:
+        _cm.n(mat, lam - 5.0), _cm.n(mat, lam + 5.0), _cm.n("Si3N4", lam), _cm.n("LN", lam, "e")
+    except ValueError as err:
+        return f"hybrid_waveguide: no dispersion data at {lam:g} nm ({err})"
+    return None
+
+
+def _hwg_json(x):
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: _hwg_json(y) for k, y in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_hwg_json(y) for y in x]
+    return x
+
+
+def _hwg_incompatible(reason, lam, F_bg):
+    """Named incompatible response of hybrid_waveguide (engine._validity marks the run invalid on extra['incompatible']).
+    Unlike the edge_ridge form it keeps the ENTERED F_bg, so the lifetime it implies is 1/(Gamma0 F_bg + k_nr) in both
+    coupling states (review finding 1)."""
+    from dataclasses import replace as _replace
+    return _replace(_edge_ridge_incompatible(reason, lam), F_bg=float(F_bg))
+
+
+def hybrid_waveguide_check_inputs(v, chip, beam, pol):
+    """Input errors raise ValueError, the same path as any other bad structure parameter (review finding 1): unknown enums,
+    inconsistent dimensions (etch deeper than the film, tfln without a film or a rib), a taper tip not narrower than the
+    beam, out-of-range direction / loss inputs. A valid input that guides no mode is a named incompatibility instead."""
+    _hwg._validate(chip, beam)
+    if pol not in ("TE", "TM"):
+        raise ValueError(f"hybrid_waveguide.pol must be TE or TM, got {pol!r}")
+    fdm, etm = str(v("f_dir_mode")), str(v("eta_t_mode"))
+    if fdm not in ("symmetric", "mirror", "chiral"):
+        raise ValueError(f"hybrid_waveguide.f_dir_mode must be symmetric | mirror | chiral, got {fdm!r}")
+    if etm not in ("entered", "computed"):
+        raise ValueError(f"hybrid_waveguide.eta_t_mode must be entered | computed, got {etm!r}")
+    if fdm == "chiral" and not -1.0 <= v.f("chiral_D") <= 1.0:
+        raise ValueError(f"hybrid_waveguide.chiral_D must be in [-1, 1], got {v.f('chiral_D')!r}")
+    if etm == "computed":
+        w_tip = v.pos("w_tip_nm")
+        if not w_tip < beam.w_nm:
+            raise ValueError(f"hybrid_waveguide.w_tip_nm ({w_tip:g}) must be smaller than w_beam_nm ({beam.w_nm:g}): the "
+                             "taper narrows the beam")
+        if v.f("L_taper_um") < 0:
+            raise ValueError(f"hybrid_waveguide.L_taper_um must be >= 0, got {v.f('L_taper_um')!r}")
+    for k in ("alpha_dB_cm", "L_chip_mm"):
+        if v.f(k) < 0:
+            raise ValueError(f"hybrid_waveguide.{k} must be >= 0, got {v.f(k)!r}")
+
+
+def _hybrid_waveguide(self, vals, em, T_K, NA):
+    v = _V(self, vals)
+    lam = em.lambda_nm
+    F_bg = v.pos("F_bg")
+    coupling = v.f("coupling")
+    if coupling not in (0.0, 1.0):
+        raise ValueError(f"hybrid_waveguide.coupling must be 1 (on) or 0 (off), got {coupling!r}")
+    why = hybrid_waveguide_incompatibility(em, {"beam_material": v("beam_material")}, T_K)
+    if why:
+        return _hwg_incompatible(why, lam, F_bg)
+    chip, beam, pol, res = hybrid_waveguide_geometry(v)
+    hybrid_waveguide_check_inputs(v, chip, beam, pol)
+    # cos^2 dipole-mode projection (finding 10): TE (in-plane field) couples the in-plane dipole; quasi-TM (vertical field)
+    # couples an axial one, with the same AXIAL_RESIDUAL for the crossed pair [DR/A]
+    dp = dipole_projection(em) if pol == "TE" else (1.0 if str(getattr(em, "dipole", "in_plane")) == "axial" else AXIAL_RESIDUAL)
+    try:
+        c = _hwg.chain(chip, beam, lambda_nm=lam, n_host=em.n_host, F_bg=F_bg, pos_factor=v.frac("pos_factor"),
+                       dipole_projection=dp, pol=pol, f_dir_mode=str(v("f_dir_mode")), mirror_R=v.frac("mirror_R"),
+                       mirror_phase_ok=bool(v("mirror_phase_ok")), chiral_D=v.f("chiral_D"),
+                       eta_t_mode=str(v("eta_t_mode")), eta_t_entered=v.frac("eta_t"), w_tip_nm=v.pos("w_tip_nm"),
+                       L_taper_um=v.f("L_taper_um"), alpha_dB_cm=v.f("alpha_dB_cm"), L_chip_mm=v.f("L_chip_mm"),
+                       eta_coupler_out=v.frac("eta_coupler_out"), gamma0_ns=em.gamma0_ns, k_nr_ns=em.k_nr_ns, res_nm=res)
+    except _ms.GridTooLargeError:                     # res_nm too fine for the window: an input error
+        raise
+    except ValueError as err:                         # no guided mode / no supermode: a named incompatibility, not a crash
+        return _hwg_incompatible(f"hybrid_waveguide: the mode solve failed ({err})", lam, F_bg)
+    on = coupling == 1.0
+    notes = ["III-V nanobeam on a chip guide (Lodahl, Mahmoodian & Stobbe, RMP 87, 347 (2015)): F_P = F_wg = Lecamp guided-mode rate (two directions) from the "
+             "semi-vectorial mode solver's n_g and energy-normalised A_eff of the III-V-on-chip section; beta0 = 0, so "
+             "beta = F_wg/(F_bg + F_wg) [DR]",
+             f"F_bg = {F_bg:g} is entered [E] (class default {_hwg.F_BG_DEFAULT:g}, range {_hwg.F_BG_RANGE[0]:g}-"
+             f"{_hwg.F_BG_RANGE[1]:g}; 1 is the bulk value, which a sub-wavelength high-index beam screens): the leak "
+             "into non-guided modes needs a 3D dipole calculation; beta is only as good as F_bg",
+             "eta_out = f_dir x eta_t x eta_prop x eta_coupler_out (Loudon vacuum-port beam splitters); linear loss changes "
+             "brightness only, never g2 or the overlap I (Loudon, The Quantum Theory of Light, 3rd ed.) [DR]; broadband: kappa = None (L = 1), no NA dependence",
+             f"chip section: n_eff {c['n_eff']:.4f}, n_g {c['n_g']:.4f} (material-dispersive, propagation), LN field "
+             f"fraction Gamma_LN_E2 {c['Gamma_LN_E2']:.3f}, electro-optic overlap Gamma_LN_EO {c['Gamma_LN_EO']:.3f}; "
+             f"III-V section: n_g {c['n_g_iiiv']:.4f} (frozen-index, used in F_wg; material-dispersive "
+             f"{c['n_g_iiiv_material_dispersive']:.4f}), A_eff {c['A_eff_um2']:.4g} um^2 at eps_dot = n_host^2",
+             "ignored [A]: taper / section reflections (weak Fabry-Perot) and group-velocity dispersion over mm"]
+    if dp < 1.0:
+        notes.append(f"material dipole {em.dipole} on a {pol} mode: cos^2 projection {dp:.4g} folded into F_wg [DR/A]")
+    if float(T_K) < 77.0:
+        notes.append(f"T = {float(T_K):g} K: the GaAs / InP indices (repo tables) and the LN Sellmeier (294 K) are room-"
+                     "temperature values used at cryogenic temperature [E]: F_wg is robust "
+                     "(~2 %), the taper crossing width is not (several nm); SiN / SiO2 changes are negligible")
+    if v.f("dn_sin") != 0.0:
+        notes.append(f"SiN index offset dn_sin = {v.f('dn_sin'):+g} applied to the Luke 2015 LPCVD fit [A]")
+    notes.extend(c["notes"])
+    if not on:
+        off = c["off"]
+        tb = off.get("tau_bulk_over_tau_on")
+        notes.insert(0, "COUPLING OFF (counterfactual): guided channel removed (g_d -> 0); F_P = 0, eta_out = 0, "
+                        "F_bg unchanged, so Gamma = Gamma0 F_bg and beta = 0: the lifetime with only the background "
+                        "channel F_bg. It equals a measurable 'no-structure' lifetime only at F_bg = 1"
+                        + (f"; an experiment measures tau_bulk / tau_on = {tb:.3g} (tau_off / tau_on = "
+                           f"{off['tau_ratio_off_on']:.3g})" if tb is not None else "")
+                        + ". The ON numbers stay in extra['on'] for the comparison")
+    extra = {"coupling": int(coupling), "lambda_nm": float(lam), "platform": chip.platform,
+             "on": _hwg_json({k: x for k, x in c.items() if k not in ("off", "notes")}),
+             "off": _hwg_json(c["off"]),
+             "geometry": {"chip": dict(chip.__dict__), "beam": dict(beam.__dict__), "pol": pol,
+                          "rects": [{"material": str(r.material), "name": r.name, "x0": r.x0, "x1": r.x1, "y0": r.y0,
+                                     "y1": r.y1} for r in _hwg.chip_rects(chip)[0]],
+                          "y_top_nm": _hwg.chip_rects(chip)[1]}}
+    for k in _HWG_TOP_CHIP:
+        extra[k] = _hwg_json(c[k])
+    if on:
+        for k in _HWG_TOP_OFF_ZERO + _HWG_TOP_ON_ONLY:
+            extra[k] = _hwg_json(c[k])
+    else:                                             # active state at the top level (finding 8)
+        for k in _HWG_TOP_OFF_ZERO:
+            extra[k] = 0.0
+        for k in ("tau_ratio_off_on", "tau_bulk_over_tau_on"):
+            if k in c["off"]:
+                extra[k] = _hwg_json(c["off"][k])
+    geom = "+".join(_path(k) for k in _HWG_GEOM)
+    inputs = {"F_P": "+".join([geom, _path("pos_factor"), _path("f_dir_mode"), _path("mirror_R"), _path("mirror_phase_ok"),
+                               _path("coupling")]),
+              "F_bg": _path("F_bg"),
+              "eta_out": "+".join([geom, _path("f_dir_mode"), _path("mirror_R"), _path("mirror_phase_ok"), _path("chiral_D"),
+                                   _path("eta_t_mode"), _path("eta_t"), _path("w_tip_nm"), _path("L_taper_um"),
+                                   _path("alpha_dB_cm"), _path("L_chip_mm"), _path("eta_coupler_out"), _path("coupling")])}
+    return StructureResponseX(F_P=float(c["F_wg"]) if on else 0.0, kappa_meV=None, E_mode_meV=None, g_meV=None,
+                              F_bg=F_bg, beta0=0.0, eta_out=float(c["eta_chip_out"]) if on else 0.0, eta_out_fn=None,
+                              pol_factor=1.0, notes=tuple(notes), inputs=inputs, tag_floor="E", extra=extra)
+
+
+HYBRID_WAVEGUIDE = _Struct(
+    kind="hybrid_waveguide", label="III-V nanobeam on SiN / LN-on-SiN chip",
+    summary=(r"Dot in a III-V nanobeam on a SiN strip, thin-film LN ridge or LN-on-SiN guide: guided-mode $F_{\mathrm{wg}}$ "
+             r"and $\beta$ from a 2D mode solve, direction factor $f_{\mathrm{dir}}$, adiabatic taper $\eta_{\mathrm t}$, "
+             r"propagation and the LN share $\Gamma_{\mathrm{LN}}$ with $V_\pi L$. Coupling on / off toggles the guided "
+             r"mode (off = the same dot without it)."),
+    params=(
+        _p("coupling", "1", 1, 0, 1, choices=(1, 0), tag="A", source="master toggle: 1 = dot coupled to the guide, 0 = counterfactual without the guided mode (g -> 0; Lodahl, Mahmoodian & Stobbe, Rev. Mod. Phys. 87, 347 (2015)) [A]",
+           help=r"Coupling on (1) / off (0): off sets $g_d \to 0$ ($F_{\mathrm P} = 0$, $\eta_{\mathrm{out}} = 0$, $F_{\mathrm{bg}}$ unchanged)."),
+        _p("F_bg", "1", _hwg.F_BG_DEFAULT, 0.0, 10.0, tag="E", source=_hwg.F_BG_SOURCE,
+           help=(r"Leak into non-guided (radiation) modes $F_{\mathrm{bg}}$ in units of $\Gamma_0$: entered, not computed, "
+                 r"and it sets $\beta = F_{\mathrm{wg}}/(F_{\mathrm{bg}} + F_{\mathrm{wg}})$. Class value 0.3 (range "
+                 r"0.15-0.5; 1 is the bulk value) from Davanco 2017's $0.74 > 2\beta > 0.70$; needs a 3D dipole calculation.")),
+        _p("platform", "enum", "sin", choices=_hwg.PLATFORMS, tag="A", source="chip platform choice [A]",
+           help=r"Chip guide: SiN strip, thin-film LN ridge (tfln) or LN film on a SiN strip (ln_on_sin; $t_{\mathrm{LN}} = 0$ is plain SiN)."),
+        _p("beam_material", "enum", "GaAs", choices=_hwg.BEAM_MATERIALS, tag="A", source="III-V host of the dot [A]",
+           help=r"III-V nanobeam material $\mathrm{III\text{-}V}$ (GaAs for InAs/GaAs dots, InP for telecom dots)."),
+        _p("w_beam_nm", "nm", 500.0, 100.0, 2000.0, tag="A", source="class design default [A]", help=r"III-V beam width $w_{\mathrm b}$ at the dot."),
+        _p("t_beam_nm", "nm", 200.0, 50.0, 1000.0, tag="E", source="[E] class default; Davanco 2017 wafer stack has a 200 nm GaAs/AlGaAs layer [V]",
+           help=r"III-V beam thickness $t_{\mathrm b}$."),
+        _p("w_sin_nm", "nm", 800.0, 100.0, 5000.0, tag="E", source="[E] class default; Davanco 2017: 800 nm wide Si3N4 guide [V]",
+           help=r"SiN strip width $w_{\mathrm{SiN}}$."),
+        _p("t_sin_nm", "nm", 550.0, 50.0, 2000.0, tag="E", source="[E] class default; Davanco 2017 wafer stack: 550 nm Si3N4 [V]",
+           help=r"SiN strip thickness $t_{\mathrm{SiN}}$."),
+        _p("t_ln_nm", "nm", 300.0, 0.0, 2000.0, visible_if={"platform": ["ln_on_sin", "tfln"]}, tag="E", source="[E] class default; Churaev 2023: 300 nm LiNbO3 film [V]",
+           help=r"LN film thickness $t_{\mathrm{LN}}$ (ln_on_sin, tfln); 0 = plain SiN."),
+        _p("ln_profile", "enum", "auto", choices=_HWG_LN_PROFILES, visible_if={"platform": ["ln_on_sin", "tfln"]}, tag="A",
+           source="auto = unetched bonded film on ln_on_sin (Churaev et al., Nat. Commun. 14, 3499 (2023) [V]) and a partially "
+                  "etched rib on tfln (Aghaeimeibodi et al. 2018, 'partially etched LiNbO3 waveguides' [V]); a film on tfln "
+                  "has no lateral guide and is refused [A]",
+           help=r"LN profile: unetched film or rib (etch depth $h_{\mathrm{LN}}$, top width $w_{\mathrm{LN}}$); tfln needs a rib to guide laterally. auto = rib on tfln, film on ln_on_sin."),
+        _p("ln_etch_nm", "nm", 150.0, 0.0, 2000.0, visible_if={"platform": ["ln_on_sin", "tfln"], "ln_profile": ["rib", "auto"]}, tag="A", source="class rib etch depth, half of the default film [A] (Aghaeimeibodi 2018 does not state its etch depth)",
+           help=r"LN rib etch depth $h_{\mathrm{LN}}$ (rib profile; must not exceed $t_{\mathrm{LN}}$)."),
+        _p("w_ln_nm", "nm", 1200.0, 100.0, 5000.0, visible_if={"platform": ["ln_on_sin", "tfln"], "ln_profile": ["rib", "auto"]}, tag="E", source="[E] class default; Aghaeimeibodi 2018: 1200 nm LN ridge [V]",
+           help=r"LN rib top width $w_{\mathrm{LN}}$ (used when $h_{\mathrm{LN}} > 0$)."),
+        _p("t_gap_nm", "nm", 100.0, 0.0, 1000.0, visible_if={"platform": ["ln_on_sin"]}, tag="E", source="[E] class default; Churaev 2023: ~100 nm interlayer SiO2 [V]",
+           help=r"Oxide gap $t_{\mathrm{gap}}$ between the SiN strip and the LN film (ln_on_sin)."),
+        _p("ln_cut", "enum", "x", choices=("x", "z"), visible_if={"platform": ["ln_on_sin", "tfln"]}, tag="A", source="x-cut, TE sees n_e (Zelmon, Small & Jundt, J. Opt. Soc. Am. B 14, 3319 (1997); r33 in plane, Weis & Gaylord, Appl. Phys. A 37, 191 (1985)) [A]",
+           help=r"LN cut: x-cut (TE sees $n_e$, $r_{33}$ in plane) or z-cut (TE sees $n_o$)."),
+        _p("pol", "enum", "TE", choices=("TE", "TM"), tag="A", source="SK dots have in-plane dipoles: TE chain (Lodahl, Mahmoodian & Stobbe, Rev. Mod. Phys. 87, 347 (2015)) [A]",
+           help=r"Guided polarisation $\mathrm{pol}$ (quasi-TE couples the in-plane dipole)."),
+        _p("cladding", "enum", "air", choices=("air", "SiO2"), tag="A", source="top cladding [A]",
+           help=r"Top cladding (the buried oxide is always SiO$_2$)."),
+        _p("pos_factor", "1", 1.0, 0.0, 1.0, tag="A", source="dot at the beam centre [A]",
+           help=r"Position factor $\xi_{\mathrm r} = |E(\mathbf r)|^2/|E(\mathrm{centre})|^2$ of the dot."),
+        _p("f_dir_mode", "enum", "symmetric", choices=("symmetric", "mirror", "chiral"), tag="A",
+           source="linear dipole in a symmetric guide: f_dir = 1/2 (Lodahl, Mahmoodian & Stobbe, Rev. Mod. Phys. 87, 347 (2015)) [DR]",
+           help=r"Direction factor $f_{\mathrm{dir}}$: symmetric ($1/2$), back mirror, or chiral ($D$)."),
+        _p("mirror_R", "1", 0.9, 0.0, 1.0, visible_if={"f_dir_mode": ["mirror"]}, tag="A", source="class value used only in mirror mode [A]", help=r"Back-mirror power reflectivity $R_{\mathrm m}$ (mirror mode).",
+           group="advanced"),
+        _p("mirror_phase_ok", "bool", True, visible_if={"f_dir_mode": ["mirror"]}, tag="A", source="dot on a field antinode of the mirror [A]",
+           help=r"Dot on an antinode of the back mirror (coherent: rate $\times (1 + |r|)$, $f_{\mathrm{dir}} = (1 + |r|)/2$).", group="advanced"),
+        _p("chiral_D", "1", 0.5, -1.0, 1.0, visible_if={"f_dir_mode": ["chiral"]}, tag="A", source="class value used only in chiral mode [A]",
+           help=r"Chiral directionality $D$, $f_{\mathrm{dir}} = (1 + D)/2$ (needs circular transitions).", group="advanced"),
+        _p("eta_t_mode", "enum", "entered", choices=("entered", "computed"), tag="A", source="entered by default [A]",
+           help=r"Taper efficiency $\eta_{\mathrm t}$: entered, or computed (supermode gap + Landau-Zener + tip overlap)."),
+        _p("eta_t", "1", 0.95, 0.0, 1.0, visible_if={"eta_t_mode": ["entered"]}, tag="E", source="[E] class value; Davanco 2017 FDTD reports > 98 % for a 20 um GaAs/Si3N4 transformer [V]",
+           help=r"Entered III-V to chip transfer efficiency $\eta_{\mathrm t}$."),
+        _p("w_tip_nm", "nm", 100.0, 10.0, 1000.0, visible_if={"eta_t_mode": ["computed"]}, tag="E", source="[E] class default; Davanco 2017: GaAs tapered to 100 nm [V]",
+           help=r"III-V taper tip width $w_{\mathrm{tip}}$ (computed $\eta_{\mathrm t}$)."),
+        _p("L_taper_um", "um", 20.0, 0.0, 1000.0, visible_if={"eta_t_mode": ["computed"]}, tag="E", source="[E] class default; Davanco 2017: 20 um mode transformer [V]",
+           help=r"Taper length $L_{\mathrm{taper}}$ (computed $\eta_{\mathrm t}$)."),
+        _p("alpha_dB_cm", "dB/cm", 1.1, 0.0, 50.0, tag="E", source="[E] class value; Davanco 2017 Si3N4 ~1.1 dB/cm [V], Churaev 2023 < 0.1 dB/cm [V]",
+           help=r"Chip propagation loss $\alpha_{\mathrm{dB}}$."),
+        _p("L_chip_mm", "mm", 5.0, 0.0, 100.0, tag="A", source="on-chip path length to the mesh input [A]", help=r"On-chip path length $L_{\mathrm{chip}}$."),
+        _p("eta_coupler_out", "1", 1.0, 0.0, 1.0, tag="A", source="1 = on-chip number (mesh input); < 1 to take the light off chip [A]",
+           help=r"Off-chip coupler efficiency $\eta_{\mathrm{coup,out}}$ (1 keeps the on-chip brightness)."),
+        _p("dn_sin", "1", 0.0, -0.3, 0.3, visible_if={"platform": ["sin", "ln_on_sin"]}, tag="A",
+           source="[A] 0 = LPCVD stoichiometric Si3N4 (Luke, Okawachi, Lamont, Gaeta & Lipson, Opt. Lett. 40, 4823 (2015) "
+                  "Sellmeier); PECVD / Si-rich films differ by several percent: enter the offset of your film",
+           help=r"SiN index offset $\Delta n_{\mathrm{SiN}}$ added to the LPCVD Sellmeier (PECVD / Si-rich films).",
+           group="advanced"),
+        _p("res_nm", "nm", 0.0, 0.0, 100.0, tag="A", source="0 = lambda/60 grid (10-20 nm; Stern, IEE Proc. J 135, 56 (1988) semi-vectorial finite differences) [A]; lower bound 0 is the auto sentinel, a step whose grid exceeds modesolver.MAX_UNKNOWNS (3e5; ~5 nm for the default window) is refused as an input error [A]",
+           help=r"Mode-solver grid step $\Delta x$ (0 = $\lambda/60$).", group="advanced", sweepable=False),
+    ),
+    refs=(_REF_LECAMP, _REF_DAVANCO, _REF_SCHNAUBER, _REF_AGHAEI, _REF_CHURAEV, _REF_LODAHL,
+          "[DR] Stern, IEE Proc. J 135, 56 (1988): semi-vectorial finite-difference mode solver"),
+    eta_hint=(0.05, 0.6), viz="hybrid_waveguide", fn=_hybrid_waveguide)
+
+
+# --------------------------------------------------------------------------
 # nitride_planar_cavity
 # --------------------------------------------------------------------------
 def nitride_cavity_args(v, em, T_K):
@@ -1185,13 +1510,15 @@ NITRIDE_PLANAR_CAVITY = _Struct(
 
 
 for _e in (GENERIC_CAVITY, MICROPILLAR, OPEN_CAVITY, CBG, PHC_CAVITY, PHC_WAVEGUIDE, PHOTONIC_NANOWIRE,
-           PLANAR_DBR, BULK_PLANAR, SIL_MESA, MESA_REFLECTOR, EDGE_RIDGE, NITRIDE_PLANAR_CAVITY):
+           PLANAR_DBR, BULK_PLANAR, SIL_MESA, MESA_REFLECTOR, EDGE_RIDGE, NITRIDE_PLANAR_CAVITY, HYBRID_WAVEGUIDE):
     register(_e)
 
 
 # Declared (material, structure) incompatibilities (audit finding 3): kind -> fn(em, vals) -> reason or None. The reason is
 # shown by the Composer picker (greyed); the entry's response() returns a finite, named-incompatible response instead of
 # raising (extra["incompatible"]). Every other pair is expected to be finite.
+# hybrid_waveguide_incompatibility is NOT wired here yet: verify_compose_engine 18r asserts the compat list holds only the
+# edge_ridge pairs (no inp_gainp_red). Its response() still returns the named neutral incompatible form (extra["incompatible"]).
 STRUCTURE_COMPAT = {"edge_ridge": edge_ridge_incompatibility}
 
 

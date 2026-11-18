@@ -230,6 +230,7 @@ async function loadScene() {
   const seq = ++O.sceneSeq;
   const { slot, cap } = O.heroDom;
   cap.textContent = O.heroCard;
+  cap.title = O.heroCard;
   if (!O.scene) clear(slot).append(h("div.vp-placeholder", h("div.vp-plate", h("span.engrave", "3D model loading"), h("span.vp-sub", O.heroCard))));
   let spec;
   try { spec = await O.ctx.api.sceneSpec("device", { card: O.heroCard }); } catch (e) {
@@ -241,6 +242,7 @@ async function loadScene() {
   }
   if (!O || seq !== O.sceneSeq) return;
   cap.textContent = `${spec.title || O.heroCard} · ${spec.catalog_id || ""}`;
+  cap.title = cap.textContent;
   if (O.scene) { try { O.scene.update(spec); return; } catch { /* remount */ } }
   try {
     const mod = await import("../viz3d/index.js");

@@ -14,7 +14,7 @@ device:
       lambda_nm: {value: 872.4, unit: nm, tag: DR, where: "text p.1: X line 1.4212 eV; 1239.842/1.4212 = 872.4 nm (conversion ours)"}
       E_b_meV: {value: 2.3, unit: meV, tag: V, where: "text p.1: X 1.4212 eV, XX 1.4189 eV"}
       tau_bare_ns: {value: 0.4, unit: ns, tag: DR, where: "Supp sec 3: X lifetime T1 = 400(20) ps, used as the effective bare lifetime in the bulk_planar structure (no Purcell factor in the paper); calibrated, see fits"}
-      gamma_xx_ratio: {value: 1.818, unit: "1", tag: DR, where: "Supp sec 3: T1(X)/T1(XX) = 400 ps / 220 ps = 1.818 (XX is not Purcell enhanced in the model, so this is Gamma_XX/Gamma_X)"}
+      gamma_xx_ratio: {value: 1.818, unit: "1", tag: DR, where: "Supp sec 3: T1(X)/T1(XX) = 400 ps / 220 ps = 1.818 (the card has F_bg = 1, F_P = 0, so the compose XX rule ratio Gamma0 (F_bg + F_P L_XX) leaves this as Gamma_XX/Gamma_X)"}
       gamma_star_4K_ns: {range: [0.0, 3.1], unit: 1/ns, tag: E, source: "lower end lifetime-limited (0); upper end DR from Supp sec 5 X coherence time 357 ps (TPE, Gaussian g1 fit): 1/T2* = 1/357 - 1/(2*400) = 1.55 /ns, gamma*_repo = 2/T2* = 3.1 /ns. The Gaussian coherence-time convention makes the conversion approximate, so the paper value is an envelope bound, not a point input"}
   structure:
     kind: bulk_planar

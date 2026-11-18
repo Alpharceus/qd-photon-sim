@@ -6,7 +6,7 @@
 // spec.withheld and the chart card shows the reason.
 import { baseLayout, colors as themeColors, alpha, graticule } from "./theme.js";
 import { bandTraces, tcMarks, MID_LABEL } from "./envelope.js";
-import { tagDash, tagWidth, normTag } from "../ui/tagChip.js";
+import { tagWidth, normTag } from "../ui/tagChip.js";
 import { fmt, isNum } from "../ui/format.js";
 import { gatesNow } from "../api.js";
 
@@ -55,7 +55,7 @@ export function buildG2T(runs, { compare = false } = {}) {
       ys.push(...(res.curves.g2 || []));
       data.push({
         x, y: res.curves.g2, type: "scatter", mode: "lines", name,
-        line: { color, width: tagWidth(tag), dash: tagDash(tag) },
+        line: { color, width: tagWidth("V"), dash: "solid" },
         hovertemplate: `${compare ? `${name} ` : ""}g²(0) %{y:.4f} ${tagTxt}<extra></extra>`,
       });
     }
@@ -143,7 +143,7 @@ export function buildSecondary(key, runs, { compare = false } = {}) {
     } else {
       data.push({
         x, y: sub(res.curves[spec.curve]), type: "scatter", mode: "lines", name,
-        line: { color, width: tagWidth(tag), dash: tagDash(tag) }, showlegend: compare,
+        line: { color, width: tagWidth("V"), dash: "solid" }, showlegend: compare,
         hovertemplate: `${compare ? `${name} ` : ""}%{y:.4g}${spec.unit ? ` ${spec.unit}` : ""} ${tag ? `[${tag}]` : ""}<extra></extra>`,
       });
     }

@@ -31,6 +31,7 @@ const TOPICS = [
   { id: "phonon", label: "Phonon sidebands", sub: "ZPL weight and filter transmission, independent-boson model (explorer)", module: "phonon" },
   { id: "transport", label: "Injection and Stark", sub: "InP p-i-n loading and background, nitride Stark tuning (explorer)", module: "transport" },
   { id: "laser", label: "QD laser (Zhao)", sub: "Langevin laser: g² against pump statistics (explorer)", module: "laser" },
+  { id: "wg-coupling", label: "Dot-waveguide coupling", sub: "guided-mode rate, β, the taper and loss, in Scully-Zubairy notation", module: "wgcoupling" },
 ];
 const CASCADE_CARDS = ["edge-inp-gainp-design", "nitride-cavity-pulse-design", "nitride-cavity-set-design"];
 const BAND_CARDS = [

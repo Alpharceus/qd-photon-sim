@@ -878,3 +878,111 @@ def indistinguishability(L, dim, rho0, A, *, return_counts=False):
     N = np.real(b @ solve(-Lp, v0))
     I = float(2.0 * np.real(S) / N ** 2)
     return (I, float(N)) if return_counts else I
+
+
+def profile_indistinguishability(profile, L_tail, dim, A, *, rho0=None, tol=1e-6, max_doublings=5,
+                                 max_points=4097, return_info=False):
+    """HOM overlap I = Int Int |G1|^2 / N^2 of the field A emitted during a piecewise-constant window
+    profile = [(dt_ns, L_k), ...] (started in rho0, default |0><0|) and in the free decay under L_tail after it.
+
+    Definition (quantum regression theorem, whole stream, Grange et al., PRL 114, 193601 (2015) Eq. 2 with a
+    time-dependent generator):
+        G1(t, t') = Tr[A^+ T exp(Int_t^t' L(s) ds)(A rho(t))],  N = Int Tr[A^+ A rho(t)] dt,
+        I = Int Int |G1(t, t')|^2 dt dt' / N^2   (both times over [0, inf), |G1| symmetric).
+    Three regions as resonant_source.pulsed_indistinguishability [DR]: (a, a) both times inside the window
+    (non-uniform trapezoid on every cell split into m equal sub-steps, column-by-column accumulation), (a, c)
+    one inside, one after (Lyapunov solve on L_tail with the stationary mode projected out), (c, c) both after
+    (``indistinguishability`` from the state at the window end). The sub-step count m starts at
+    max(1, ceil(32 / cells)) and is doubled with Richardson extrapolation (h^2 rule) until the estimated error
+    of the un-extrapolated value is < tol |I|, ``max_doublings`` is reached, or the next grid would exceed
+    ``max_points`` nodes (the stopping rule, unchanged). return_info=True returns (I, dict(N, n_sub, n_points, conv_err,
+    conv_err_unextrapolated, converged)): conv_err is the error estimate of the RETURNED Richardson value, |I_R(m) -
+    I_R(m/2)| (difference of the last two extrapolations; the h^2 error of the un-extrapolated value when only one
+    extrapolation exists), and converged = conv_err < tol |I| (review finding 6: the un-extrapolated h^2 error alone
+    left the flag False for converged integrals)."""
+    cells = [(float(dt), np.asarray(Lk, dtype=complex)) for dt, Lk in profile if float(dt) > 0.0]
+    L_tail = np.asarray(L_tail, dtype=complex)
+    A = np.asarray(A, dtype=complex)
+    Ad = A.conj().T
+    n = L_tail.shape[0]
+    if rho0 is None:
+        rho0 = np.zeros((dim, dim), dtype=complex)
+        rho0[0, 0] = 1.0
+    if not cells:
+        I_c, N_c = indistinguishability(L_tail, dim, rho0, A, return_counts=True)
+        info = {"N": float(N_c), "n_sub": 0, "n_points": 0, "conv_err": 0.0, "converged": True}
+        return (float(I_c), info) if return_info else float(I_c)
+    P = _stationary_projector(L_tail)
+    Q = np.eye(n) - P
+    Lp = L_tail - P
+    SA = sprepost(A, np.eye(dim))                     # X -> A X
+    a = vec(A.conj())                                 # Tr[A^+ X] = a . vec(X)
+    b = vec((Ad @ A).T)
+    v0 = vec(rho0)
+    nc = len(cells)
+    ucache = {}
+
+    def evaluate(m):
+        Us, hs = [], []
+        for ic, (dt, Lk) in enumerate(cells):
+            h = dt / m
+            key = (ic, m)
+            if key not in ucache:
+                ucache[key] = expm(Lk * h)
+            Us.extend([ucache[key]] * m)
+            hs.extend([h] * m)
+        npts = len(Us) + 1
+        hs = np.asarray(hs)
+        wq = np.zeros(npts)
+        wq[:-1] += 0.5 * hs
+        wq[1:] += 0.5 * hs
+        R = np.empty((n, npts), dtype=complex)
+        v = v0.astype(complex)
+        R[:, 0] = v
+        for i, U in enumerate(Us):
+            v = U @ v
+            R[:, i + 1] = v
+        N_a = float(np.real(wq @ (b @ R)))
+        active = SA @ R                                # columns u_i = A rho_i, advanced in place to t_j
+        F_aa = 0.0
+        for j in range(npts):
+            if j > 0:
+                active[:, :j] = Us[j - 1] @ active[:, :j]
+            g = a @ active[:, :j + 1]
+            g2 = g.real ** 2 + g.imag ** 2
+            F_aa += wq[j] * (2.0 * float(wq[:j] @ g2[:j]) + wq[j] * float(g2[j]))
+        X = (active * wq[None, :]) @ active.conj().T   # sum_i wq_i w_i w_i^+, w_i = u_i at the window end
+        Y = solve_continuous_lyapunov(Lp, -(Q @ X @ Q.conj().T))
+        F_ac = float(np.real(a @ Y @ a.conj()))
+        rho_end = unvec(R[:, -1].copy(), dim)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            I_c, N_c = indistinguishability(L_tail, dim, rho_end, A, return_counts=True)
+        S_c = 0.5 * I_c * N_c ** 2 if N_c > 1e-14 else 0.0
+        Ntot = N_a + N_c
+        return (F_aa + 2.0 * F_ac + 2.0 * S_c) / Ntot ** 2, Ntot, npts
+
+    m = max(1, int(np.ceil(32.0 / nc)))
+    prev, Nprev, npts = evaluate(m)
+    out, Ntot, conv, err = prev, Nprev, False, float("nan")
+    out_prev, err_rich = None, float("nan")
+    for _ in range(max_doublings):
+        if nc * 2 * m + 1 > max_points:
+            break
+        m *= 2
+        cur, Ncur, npts = evaluate(m)
+        err = abs(cur - prev) / 3.0                    # estimated error of cur (h^2 rule)
+        out = cur + (cur - prev) / 3.0                 # Richardson extrapolation
+        Ntot = Ncur + (Ncur - Nprev) / 3.0
+        # error estimate of the RETURNED (extrapolated) value: the difference of the last two Richardson values; with only
+        # one extrapolation available, the h^2 error of the un-extrapolated value (an upper bound) [A]
+        err_rich = abs(out - out_prev) if out_prev is not None else err
+        if err < tol * max(abs(out), 1e-300):
+            conv = True
+            break
+        out_prev = out
+        prev, Nprev = cur, Ncur
+    conv_rich = bool(conv) or bool(np.isfinite(err_rich) and err_rich < tol * max(abs(out), 1e-300))
+    if return_info:
+        return float(out), {"N": float(Ntot), "n_sub": int(m), "n_points": int(npts), "conv_err": float(err_rich),
+                            "conv_err_unextrapolated": float(err), "converged": conv_rich}
+    return float(out)

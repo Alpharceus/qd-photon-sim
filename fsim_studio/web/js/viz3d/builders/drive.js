@@ -51,6 +51,7 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
   rig.name = 'drive-rig';
   stage.scene.add(rig);
   const probes = [];
+  const pumpPaths = [];          // [{src, end, rgb}]: where the emission animator (core/emission.js) sends its travelling pulse
   const info = { kind: d.kind, family: d.family, temporal: d.temporal, beams: 0, pulses: 0, hasGate: false, hasContacts: false };
 
   const rb = Math.min(Math.max(U * 0.012, 0.035), 0.14);               // beam radius (display)
@@ -144,6 +145,7 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
       note: (falseColour ? 'outside the visible: drawn in a stand-in colour, dashed' : 'drawn in the wavelength colour') + '; pulse size ~ sqrt(area), spacing not to time scale',
     });
     heads.push({ src, s, b, rgb, falseColour });
+    pumpPaths.push({ src: src.clone(), end: end.clone(), rgb });
     info.beams += 1;
   });
 
@@ -257,6 +259,7 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
       }
     }
     probes.push(a.clone().lerp(z, 0.36));
+    pumpPaths.unshift({ src: a.clone(), end: dot.clone(), rgb: [1.0, 0.82, 0.3] });
     info.hasContacts = true;
     const iTxt = e.I_uA != null ? `I = ${nice(e.I_uA, 3)} µA` : e.mu != null ? `μ = ${nice(e.mu, 3)} carriers per period` : String(e.mechanism);
     labels.add(rig, [dot.x - px, dot.y + ph / 2 + 0.05, dot.z], 'p contact', { tag: 'A', anchor: 'right', priority: 70 });
@@ -293,5 +296,5 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
   }
 
   rig.traverse((o) => { if (o.material?.isLineMaterial) o.material.needsUpdate = true; });
-  return { rig, probes, info, dot };
+  return { rig, probes, info, dot, pumpPaths };
 }

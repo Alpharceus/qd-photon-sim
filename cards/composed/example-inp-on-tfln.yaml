@@ -1,0 +1,151 @@
+# InP nanobeam on thin-film LN: Telecom InAs/InP dot (~1300 nm) in an InP nanobeam on a partially etched x-cut thin-film LiNbO3 ridge, computed 5 um taper. Class example in the Aghaeimeibodi 2018 geometry, not a reproduction (their Bragg reflector and grating coupler are not modelled).
+# Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
+meta:
+  id: example-inp-on-tfln
+  role: composed-example
+  label: InP nanobeam on thin-film LN
+  summary: Telecom InAs/InP dot (~1300 nm) in an InP nanobeam on a partially etched x-cut thin-film LiNbO3 ridge, computed 5 um taper. Class example in the Aghaeimeibodi 2018 geometry, not a reproduction (their Bragg reflector and grating coupler are not modelled).
+  note: class example / design built from registry kinds; not a paper reproduction
+design:
+  name: example-inp-on-tfln
+  platform: composed
+  composed:
+    schema: fsim-composed/1
+    solver: auto
+    T_K:
+      value: 4.2
+      unit: K
+      tag: A
+      source: operating temperature of the class example
+    material:
+      kind: inas_inp_cband
+      params:
+        lambda_nm:
+          value: 1300.0
+          unit: 'nm'
+          tag: V
+          source: "Aghaeimeibodi 2018: InAs/InP dot wavelength ~1300 nm"
+        n_host:
+          value: 3.2
+          unit: '1'
+          tag: E
+          source: "InP at 1310 nm from materials.MATERIAL_EXTRA (Pettit & Turner 1965 [E]); 300 K value used at 4.2 K [E]"
+    structure:
+      kind: hybrid_waveguide
+      params:
+        coupling:
+          value: 1
+          unit: '1'
+          tag: A
+          source: "coupling switch: 1 = dot coupled to the guided mode, 0 = counterfactual without it (g -> 0)"
+        platform:
+          value: tfln
+          unit: 'enum'
+          tag: A
+          source: "thin-film LN ridge platform (Aghaeimeibodi et al., Appl. Phys. Lett. 113, 221102 (2018) scheme)"
+        beam_material:
+          value: InP
+          unit: 'enum'
+          tag: A
+          source: "InP host of InAs/InP dots"
+        w_beam_nm:
+          value: 500.0
+          unit: 'nm'
+          tag: V
+          source: "Aghaeimeibodi 2018: InP nanobeam 500 nm wide"
+        t_beam_nm:
+          value: 280.0
+          unit: 'nm'
+          tag: V
+          source: "Aghaeimeibodi 2018: InP nanobeam 280 nm thick"
+        t_ln_nm:
+          value: 600.0
+          unit: 'nm'
+          tag: V
+          source: "Aghaeimeibodi 2018: 600 nm x-cut LiNbO3 film on 2 um SiO2"
+        ln_profile:
+          value: rib
+          unit: 'enum'
+          tag: V
+          source: "Aghaeimeibodi 2018: partially etched LiNbO3 waveguide"
+        ln_etch_nm:
+          value: 300.0
+          unit: 'nm'
+          tag: A
+          source: "partial etch depth not stated in the paper text"
+        w_ln_nm:
+          value: 1200.0
+          unit: 'nm'
+          tag: V
+          source: "Aghaeimeibodi 2018: 1200 nm wide partially etched LN waveguide"
+        ln_cut:
+          value: x
+          unit: 'enum'
+          tag: V
+          source: "Aghaeimeibodi 2018: X-cut LiNbO3"
+        cladding:
+          value: air
+          unit: 'enum'
+          tag: A
+          source: "air top cladding"
+        F_bg:
+          value: 0.3
+          unit: '1'
+          tag: E
+          source: "leak into non-guided modes, class value 0.3 (range 0.15-0.5) pending a 3D dipole calculation; Davanco 2017 '0.74 > 2beta > 0.70 total' (Nat. Commun. 8, 889, text l. 306-309) implies F_wg/F_bg 2.3-2.8; Lodahl 2015 sec. VI.B.2: emission to radiation modes 'can be strongly suppressed' in wavelength-scale wires (Rev. Mod. Phys. 87, 347)"
+        eta_t_mode:
+          value: computed
+          unit: 'enum'
+          tag: A
+          source: "supermode gap + Landau-Zener + tip overlap"
+        w_tip_nm:
+          value: 100.0
+          unit: 'nm'
+          tag: A
+          source: "tip width not stated in the paper text"
+        L_taper_um:
+          value: 5.0
+          unit: 'um'
+          tag: V
+          source: "Aghaeimeibodi 2018: 5 um adiabatic taper (computed InP -> LN 40.1 % in the paper)"
+        alpha_dB_cm:
+          value: 1.0
+          unit: 'dB/cm'
+          tag: A
+          source: "propagation loss not taken from the paper"
+        L_chip_mm:
+          value: 1.0
+          unit: 'mm'
+          tag: A
+          source: "on-chip path"
+        eta_coupler_out:
+          value: 1.0
+          unit: '1'
+          tag: A
+          source: "on-chip number (the paper's grating coupler, 26.7 % simulated, is not included)"
+    drive:
+      kind: resonant_pulse
+      params:
+        shape:
+          value: gauss
+          unit: ''
+          tag: A
+          source: class example, not a paper reproduction
+        fwhm_ps:
+          value: 10.0
+          unit: ps
+          tag: A
+          source: 10 ps intensity FWHM, class value
+        area_pi:
+          value: 1.0
+          unit: pi
+          tag: A
+          source: pi pulse
+    setup:
+      kind: lens_fibre_det
+      params:
+        eta_pol:
+          value: 1.0
+          unit: '1'
+          tag: A
+          source: "on-chip readout: one guided polarisation (Loudon vacuum-port chain: only the guided TE mode is read on chip)"

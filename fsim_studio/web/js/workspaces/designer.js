@@ -14,6 +14,8 @@ import { segmented, toast, skeleton, emptyState, errorState, popover, closePopov
 import { fieldRow } from "../ui/fieldRow.js";
 import { symbolNode, symbolFor } from "../ui/math.js";
 import { cleanMeta, fieldLabel, fieldUnit, humanValue, words } from "../ui/labels.js";
+import { autoScale } from "../ui/units.js";
+import { richPlain } from "../ui/math.js";
 import { fmt, fmtInterval, fmtSeconds, isNum, unitText, SCALAR_UNITS } from "../ui/format.js";
 import { chartCard } from "../charts/chartCard.js";
 import { buildG2T, buildSecondary, g2TableRows, SECONDARY } from "../charts/g2T.js";
@@ -260,7 +262,9 @@ function renderBoard() {
   const head = h("header.board-head",
     h("div.bh-titles",
       h("h1.board-title", S.draft ? S.draft.title : S.card.replace(/-design$/, "")),
-      h("p.board-desc", S.draft ? draftDesc() : info.design?.provenance?.device || cardDesc())),
+      h("p.board-desc", S.draft ? draftDesc() : info.design?.provenance?.device || cardDesc()),
+      h("p.ws-which", { title: "The Designer runs the fixed, validated platform cards (the top-bar roster); the Composer builds any combination from the registry." },
+        h("b", "Designer"), " = the validated platform cards. For any dot × structure × drive use the ", h("a", { href: "#/compose" }, "Composer"), ".")),
     h("div.bh-meta",
       plat ? h("span.chip.chip-plat", plat.label) : null,
       h("span.chip.chip-mono", d.platform),
@@ -336,9 +340,10 @@ function renderMount(b) {
     for (const p of b.show.filter((x) => S.meta[x] && getPath(S.design, x) !== undefined).slice(0, 2)) {
       const v = getPath(S.design, p);
       const m = S.meta[p];
+      const sc = typeof v === "number" ? autoScale(v, m.unit) : { value: v, unit: unitText(m.unit) };
       vals.append(h("div.mv", { title: `${p}: ${m.source || ""}` }, h("span.mv-k", m.label || symbolNode({ name: p.split(".").pop() })),
-        h("span.mv-line", h("span.mv-v", v === null ? "auto" : typeof v === "number" ? fmt(v) : String(v)),
-          h("span.mv-u", unitText(m.unit)), tagChip(m.tag, { size: "sm" }))));
+        h("span.mv-line", h("span.mv-v", v === null ? "auto" : typeof v === "number" ? fmt(sc.value) : String(v)),
+          h("span.mv-u", sc.unit), tagChip(m.tag, { size: "sm" }))));
     }
   }
   const btn = h("button.mount", {
@@ -388,7 +393,7 @@ function beamIntensity() {
   const s = (S.opOverride?.result || S.run)?.scalars || {};
   const { a, flux } = beamAlpha(s);
   if (flux != null) {
-    return { a, flux, text: `Beam intensity follows log₁₀ collected flux: ${fmt(flux)} s⁻¹` };
+    return { a, flux, text: `Beam intensity follows log₁₀ collected flux: ${fmt(flux)} photons/s` };
   }
   return { a: 0.45, flux: null, text: S.run ? "Beam at rest level: this path computes no collected flux" : "Beam at rest level until the first run" };
 }
@@ -772,6 +777,27 @@ function setRunState(st, info = {}) {
   }
   renderStatus();
   drawBeam();
+  syncEmission();
+}
+
+/**
+ * P1-9: the device scene's emission animator. RUN plays generic pulses as progress feedback; a finished run plays its own
+ * numbers: a beta when the run reports one, else the brightness per pulse as the collected share; the lifetime and the
+ * repetition rate when the run reports them (otherwise the HUD says the timing is schematic).
+ */
+function syncEmission() {
+  const sc = S?.scene;
+  if (!sc?.setEmission) return;
+  if (S.runState === "running") { sc.setEmission({ state: "running" }); return; }
+  const s = (S.opOverride?.result || S.run)?.scalars;
+  const useBeta = isNum(s?.beta);
+  const v = useBeta ? s.beta : s?.brightness_per_pulse;
+  if (!s || !isNum(v) || v < 0 || v > 1) { sc.setEmission({ state: "idle" }); return; }
+  const tau = isNum(s.tau_ps) ? s.tau_ps : isNum(s.tau_X_ns) ? s.tau_X_ns * 1000 : isNum(s.tau_ns) ? s.tau_ns * 1000 : null;
+  sc.setEmission({
+    state: "result", beta: v, betaSym: useBeta ? "β" : "B", betaWhat: useBeta ? "into the mode" : "collected per pulse", betaShort: useBeta ? "into the mode" : "collected",
+    tau_ps: tau, f_rep_MHz: isNum(s.rep_rate_hz) ? s.rep_rate_hz / 1e6 : null,
+  });
 }
 
 // ================================================================ SHELF
@@ -957,7 +983,21 @@ function renderStatus() {
     h("span.status-word", { dataset: { state: S.runState } }, statusIcon(), statusWord()),
     r ? h("span.status-mode", r.mode === "headline" ? "headline model" : r.mode === "envelope" ? `envelope, ${r.n_samples} samples` : "point run") : null,
     S.opOverride ? h("span.status-op", `operating point re-run at ${fmt(S.opOverride.T)} K`) : null,
-    labels.filter((l) => l !== "pre-retention" && !l.startsWith("all ranges")).map((l) => h("span.label-chip", l))]);
+    labels.filter((l) => l !== "pre-retention" && !l.startsWith("all ranges")).map((l) => labelChip(l))]);
+}
+
+// P1-8: run labels in words; a label that names model switches by id keeps the ids in its tooltip only.
+const LABEL_WORDS = {
+  "headline model (drive.finite_pulse=true, ret.tau_cap_scales_with_density=false)": "headline model: finite-pulse drive, density-independent capture time",
+};
+const LABEL_TIPS = {
+  "headline model: finite-pulse drive, density-independent capture time": "Headline = the model the RT-edge verdict is read from: drive.finite_pulse = true, ret.tau_cap_scales_with_density = false.",
+  "static (non-headline)": "Static loading model: not the finite-pulse headline model, so its g²(0) and brightness are not the verdict's.",
+  "flux: commanded vs delivered (after the hardware screens)": "Commanded = collected_flux_pulsed_s, delivered = collected_flux_delivered_s.",
+};
+function labelChip(l) {
+  const words = LABEL_WORDS[l] || l;
+  return h("span.label-chip", { title: LABEL_TIPS[words] || (words !== l ? l : "") }, words);
 }
 
 function statusWord() {
@@ -1046,10 +1086,10 @@ function renderReadouts(res, { pending = false, partial = false, markChange = fa
   const hasDelivered = "collected_flux_delivered_s" in s;
   R.flux_delivered.el.hidden = !hasDelivered;
   if (hasDelivered) {
-    R.flux_delivered.update({ value: s.collected_flux_delivered_s, unit: "s⁻¹", tag: tg(s.collected_flux_delivered_s, "collected_flux_delivered_s"), qualifier: iQ(s.collected_flux_delivered_s, midQ0, "collected_flux_delivered_s"), caption: "delivered photons after the hardware screens", reason: nanReason(s, "collected_flux_delivered_s", "delivered flux not computed"), markChange: m });
+    R.flux_delivered.update({ value: s.collected_flux_delivered_s, unit: "photons/s", tag: tg(s.collected_flux_delivered_s, "collected_flux_delivered_s"), qualifier: iQ(s.collected_flux_delivered_s, midQ0, "collected_flux_delivered_s"), caption: "delivered photons after the hardware screens", reason: nanReason(s, "collected_flux_delivered_s", "delivered flux not computed"), markChange: m });
   }
   R.flux.setLabel(hasDelivered ? "Collected flux, commanded" : "Collected flux");
-  R.flux.update({ value: s.collected_flux_pulsed_s, unit: "s⁻¹", tag: tg(s.collected_flux_pulsed_s, "collected_flux_pulsed_s"), qualifier: iQ(s.collected_flux_pulsed_s, midQ0, "collected_flux_pulsed_s"), caption: hasDelivered ? "idealized: commanded drive, before hardware screens" : (isNum(s.rep_rate_hz) ? `at ${fmt(s.rep_rate_hz)} Hz repetition` : ""), reason: nanReason(s, "collected_flux_pulsed_s", s.flux_measurable === false ? "no pulsed repetition rate on this path, so no collected flux" : "flux not computed"), markChange: m });
+  R.flux.update({ value: s.collected_flux_pulsed_s, unit: "photons/s", tag: tg(s.collected_flux_pulsed_s, "collected_flux_pulsed_s"), qualifier: iQ(s.collected_flux_pulsed_s, midQ0, "collected_flux_pulsed_s"), caption: hasDelivered ? "idealized: commanded drive, before hardware screens" : (isNum(s.rep_rate_hz) ? `at ${fmt(s.rep_rate_hz)} Hz repetition` : ""), reason: nanReason(s, "collected_flux_pulsed_s", s.flux_measurable === false ? "no pulsed repetition rate on this path, so no collected flux" : "flux not computed"), markChange: m });
 
   R.brightness.update({ value: s.brightness_per_pulse, tag: tg(s.brightness_per_pulse, "brightness_per_pulse", normTag(prov.brightness?.tag) ? widest([tag, prov.brightness.tag]) : tag), tagNote: prov.brightness?.note, qualifier: iQ(s.brightness_per_pulse, midQ0, "brightness_per_pulse"), caption: s.brightness_convention || "", reason: nanReason(s, "brightness_per_pulse", "brightness not computed"), markChange: m });
 
@@ -1215,7 +1255,7 @@ async function loadScene(T) {
     return;
   }
   if (!S || seq !== S.sceneSeq) return;
-  if (S.scene) { try { S.scene.update(spec); } catch (e) { console.warn("scene update failed", e); } return; }
+  if (S.scene) { try { S.scene.update(spec); syncEmission(); } catch (e) { console.warn("scene update failed", e); } return; }
   let mod = null;
   try { mod = await import("../viz3d/index.js"); } catch { mod = null; }
   if (!S || seq !== S.sceneSeq) return;
@@ -1223,6 +1263,7 @@ async function loadScene(T) {
   try {
     clear(slot);
     S.scene = mod.mountScene(slot, "device", spec, { theme });
+    syncEmission();
   } catch (e) {
     console.warn("3D mount failed", e);
     placeholder2D(spec, "3D view unavailable on this machine");
@@ -1578,7 +1619,7 @@ function renderAnimSheet() {
   const paths = animPaths();
   const unit = unitText(A.meta.unit);
   const sel = h("select.fr-select.anim-param", { "aria-label": "Parameter to animate", on: { change: (e) => openAnim(e.target.value) } },
-    paths.map((p) => h("option", { value: p, selected: p === A.param }, p)));
+    paths.map((p) => h("option", { value: p, selected: p === A.param, title: p }, richPlain(S.meta[p]?.label || fieldLabel(p.split(".").pop()) || p))));
   const num = (cls, v, label, step = "any") => h(`input.fr-num.${cls}`, { type: "number", step, value: String(v), "aria-label": label });
   A.dom.lo = num("anim-lo", A.lo, "From");
   A.dom.hi = num("anim-hi", A.hi, "To");

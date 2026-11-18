@@ -13,6 +13,7 @@ Run: python verify/verify_compose_equivalence.py   (exit code 0 iff no check fai
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import math
 import sys
@@ -317,7 +318,17 @@ if out is not None:
                       ("tpe", {"excitation": "tpe", "transition": "X"})):
         try:
             s_v = rs.source_from_card(card, **ov)
-            fom_v = rs.bs_figure_of_merit(s_v, 2)
+            s_ref = s_v
+            if label == "tpe":
+                # Reference XX rate follows the compose rule Gamma_XX = ratio Gamma0 (F_bg + F_P L_XX) with F_bg = 1 and the
+                # plain Lorentzian L_XX (the Fock spec's F_P is measured, no phonon dressing); xx-adjudication 2026-11-18.
+                _r = rs.source_rates(s_v)
+                _h = rs.lb.HBAR_MEV_NS * 1e3
+                _det = s_v.cav_detune_ueV + 1e3 * s_v.delta_xx_meV
+                _w = _h * (s_v.gamma_xx_ratio * _r["Gamma0"] + _r["Gamma"] + _r["gamma_star"])
+                _lxx = (s_v.kappa_ueV * (_w + s_v.kappa_ueV) / 4.0) / (_det ** 2 + ((_w + s_v.kappa_ueV) / 2.0) ** 2)
+                s_ref = dataclasses.replace(s_v, gamma_xx_ratio=s_v.gamma_xx_ratio * (1.0 + s_v.F_P * _lxx))
+            fom_v = rs.bs_figure_of_merit(s_ref, 2)
             sc_v = _engine.evaluate_spec(T.fock_card_to_spec(FOCK, ov))["scalars"]
             rr_v = rs.source_rates(s_v)
             eta_v = sc_v["rate_detected_Hz"] / (s_v.f_rep_MHz * 1e6)
@@ -327,7 +338,8 @@ if out is not None:
             ok = (math.isclose(sc_v["g2_0"], fom_v["g2"][0], rel_tol=1e-9)
                   and math.isclose(eta_v, fom_v["eta"], rel_tol=1e-9)
                   and math.isclose(sc_v["hom_I"], I_v, rel_tol=1e-9))
-            check(f"engine variant {label}: g2, eta, I == bs_figure_of_merit (rtol 1e-9)", ok,
+            check(f"engine variant {label}: g2, eta, I == bs_figure_of_merit (rtol 1e-9)"
+                  + (" [reference Gamma_XX = ratio Gamma0 (1 + F_P L_XX)]" if label == "tpe" else ""), ok,
                   f"g2 {sc_v['g2_0']} vs {fom_v['g2'][0]}; eta {eta_v} vs {fom_v['eta']}; I {sc_v['hom_I']} vs {I_v}")
         except Exception as e:                                           # noqa: BLE001
             check(f"engine variant {label} runs", False, f"{type(e).__name__}: {e}")

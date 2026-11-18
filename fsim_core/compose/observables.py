@@ -828,7 +828,8 @@ def _derive(c: Context) -> dict:
         try:
             from . import solvers as _sv
             ratio = float(em.gamma_xx_ratio)
-            gXX = ratio * float(getattr(rt, "Gamma0_ns", Gamma))
+            gXX = getattr(rt, "Gamma_XX_ns", None)        # ratio Gamma0 (F_bg + F_P L_XX) (rates.combine)
+            gXX = float(gXX) if gXX is not None else ratio * float(getattr(rt, "Gamma0_ns", Gamma))
             # r4 review D: a ladder plan (tau_res / q_T > 0) uses its OWN generator (blocked pairs wait and refill the emptied dot,
             # NR as the plan's N_R); the S3d scheme keeps the stand-alone estimator where surplus pairs vanish [A] (= the ladder
             # with tau_res -> 0 for blocked pairs, validated on wijitpatima)

@@ -170,6 +170,12 @@ def _validity(ctx) -> tuple:
     if why:
         valid = False
         reasons.append(f"incompatible material / structure pair: {why}")
+    # wg-engine-fix2 (review finding 1): a structure whose response is the named neutral incompatible form (e.g. a
+    # hybrid_waveguide geometry that guides no mode, or an absorbing beam) is never a valid zero-brightness device
+    sr_why = (getattr(ctx.sr, "extra", None) or {}).get("incompatible")
+    if sr_why and sr_why != why:
+        valid = False
+        reasons.append(f"structure cannot be built: {sr_why}")
     if rt.regime == "strong" and ctx.solver.name != "jc":
         valid = False
         reasons.append(_strong_coupling_reason(ctx))

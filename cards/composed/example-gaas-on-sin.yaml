@@ -1,0 +1,126 @@
+# GaAs nanobeam on SiN strip: InAs/GaAs dot in a GaAs nanobeam on a Si3N4 strip, computed adiabatic taper, on-chip output. Class example in the Davanco 2017 geometry class at 930 nm, not a reproduction (that paper works near 1100 nm).
+# Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
+meta:
+  id: example-gaas-on-sin
+  role: composed-example
+  label: GaAs nanobeam on SiN strip
+  summary: InAs/GaAs dot in a GaAs nanobeam on a Si3N4 strip, computed adiabatic taper, on-chip output. Class example in the Davanco 2017 geometry class at 930 nm, not a reproduction (that paper works near 1100 nm).
+  note: class example / design built from registry kinds; not a paper reproduction
+design:
+  name: example-gaas-on-sin
+  platform: composed
+  composed:
+    schema: fsim-composed/1
+    solver: auto
+    T_K:
+      value: 4.2
+      unit: K
+      tag: A
+      source: operating temperature of the class example
+    material:
+      kind: inas_gaas_sk
+      params: {}
+    structure:
+      kind: hybrid_waveguide
+      params:
+        coupling:
+          value: 1
+          unit: '1'
+          tag: A
+          source: "coupling switch: 1 = dot coupled to the guided mode, 0 = counterfactual without it (g -> 0)"
+        platform:
+          value: sin
+          unit: 'enum'
+          tag: A
+          source: "SiN strip platform (Davanco et al., Nat. Commun. 8, 889 (2017) scheme)"
+        beam_material:
+          value: GaAs
+          unit: 'enum'
+          tag: A
+          source: "GaAs host of InAs dots"
+        w_beam_nm:
+          value: 300.0
+          unit: 'nm'
+          tag: E
+          source: "class value; Davanco 2017 device: ~300 nm wide GaAs waveguide [V]"
+        t_beam_nm:
+          value: 200.0
+          unit: 'nm'
+          tag: E
+          source: "class value; Davanco 2017 wafer stack: 200 nm GaAs/AlGaAs [V]"
+        w_sin_nm:
+          value: 800.0
+          unit: 'nm'
+          tag: E
+          source: "class value; Davanco 2017: 800 nm wide Si3N4 waveguide [V]"
+        t_sin_nm:
+          value: 550.0
+          unit: 'nm'
+          tag: E
+          source: "class value; Davanco 2017 wafer stack: 550 nm Si3N4 [V]"
+        cladding:
+          value: air
+          unit: 'enum'
+          tag: A
+          source: "air top cladding"
+        F_bg:
+          value: 0.3
+          unit: '1'
+          tag: E
+          source: "leak into non-guided modes, class value 0.3 (range 0.15-0.5) pending a 3D dipole calculation; Davanco 2017 '0.74 > 2beta > 0.70 total' (Nat. Commun. 8, 889, text l. 306-309) implies F_wg/F_bg 2.3-2.8; Lodahl 2015 sec. VI.B.2: emission to radiation modes 'can be strongly suppressed' in wavelength-scale wires (Rev. Mod. Phys. 87, 347)"
+        eta_t_mode:
+          value: computed
+          unit: 'enum'
+          tag: A
+          source: "supermode gap + Landau-Zener + tip overlap"
+        w_tip_nm:
+          value: 100.0
+          unit: 'nm'
+          tag: E
+          source: "class value; Davanco 2017: GaAs tapered 300 -> 100 nm [V]"
+        L_taper_um:
+          value: 20.0
+          unit: 'um'
+          tag: E
+          source: "class value; Davanco 2017: 20 um mode transformer [V] (designed near 1100 nm; at 930 nm the coupling is weaker and the same Landau-Zener estimate needs ~40 um to reach 0.98)"
+        alpha_dB_cm:
+          value: 1.1
+          unit: 'dB/cm'
+          tag: E
+          source: "class value; Davanco 2017: Si3N4 loss ~1.1 dB/cm from a ring [V]"
+        L_chip_mm:
+          value: 5.0
+          unit: 'mm'
+          tag: A
+          source: "on-chip path to the mesh input"
+        eta_coupler_out:
+          value: 1.0
+          unit: '1'
+          tag: A
+          source: "on-chip number (mesh input)"
+    drive:
+      kind: resonant_pulse
+      params:
+        shape:
+          value: gauss
+          unit: ''
+          tag: A
+          source: class example, not a paper reproduction
+        fwhm_ps:
+          value: 10.0
+          unit: ps
+          tag: A
+          source: 10 ps intensity FWHM, class value
+        area_pi:
+          value: 1.0
+          unit: pi
+          tag: A
+          source: pi pulse
+    setup:
+      kind: lens_fibre_det
+      params:
+        eta_pol:
+          value: 1.0
+          unit: '1'
+          tag: A
+          source: "on-chip readout: one guided polarisation (Loudon vacuum-port chain: only the guided TE mode is read on chip)"

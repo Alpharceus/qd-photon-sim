@@ -157,8 +157,8 @@ async function b612Audit(page) {
   try {
     // ---------------------------------------------------------------- landing route + gates
     await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => location.hash === "#/overview", null, { timeout: 15000 }).catch(() => {});
-    check("landing: an empty hash opens #/overview", (await page.evaluate(() => location.hash)) === "#/overview");
+    await page.waitForFunction(() => location.hash === "#/start", null, { timeout: 15000 }).catch(() => {});
+    check("landing: an empty hash opens #/start (wg-ui-1: the Start page; the verdict board is #/overview)", (await page.evaluate(() => location.hash)) === "#/start");
     gates = await page.evaluate(async () => (await fetch("/api/gates")).json()).catch(() => null);
     check("gates: GET /api/gates serves the g2 ceiling and the flux floor", gates && typeof gates.g2_ceiling?.value === "number" && typeof gates.flux_floor?.value === "number", JSON.stringify(gates)?.slice(0, 120));
 

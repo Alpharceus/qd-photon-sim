@@ -34,6 +34,7 @@ const P = {
   compose: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><path d="M17 13.5v7M13.5 17h7"/>',
   papers: '<path d="M6.5 3.5h8l4 4v13h-12z"/><path d="M14.5 3.5v4h4"/><path d="M9.5 12h6M9.5 15.5h6"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  start: '<path d="M4 11.5L12 4.5l8 7"/><path d="M6.5 9.5v10h11v-10"/><path d="M10 19.5v-5h4v5"/>',
 };
 
 export function icon(name, { size = 20, label = null, cls = "" } = {}) {

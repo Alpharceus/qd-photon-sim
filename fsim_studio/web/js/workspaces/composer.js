@@ -5,7 +5,7 @@
 // status comes from GET /api/compose/registry; every number from /api/compose/*.
 import { h, clear, svgEl, debounce, reducedMotion } from "../ui/dom.js";
 import { icon } from "../ui/icons.js";
-import { tagChip, normTag, widest, tagDash, tagWidth } from "../ui/tagChip.js";
+import { tagChip, normTag, widest } from "../ui/tagChip.js";
 import { createReadout, paramLabelNode } from "../ui/readout.js";
 import { exportButtons } from "../ui/exporter.js";
 import { tex, symbolFor, symbolText, richPlain, richText, registryText } from "../ui/math.js";
@@ -18,6 +18,7 @@ import { renderParamForm, readLeaf } from "../ui/paramForm.js";
 import { openChipPicker } from "../ui/chipPicker.js";
 import { bandPanel } from "../ui/bandProfile.js";
 import { pulseEndPanel } from "../ui/pulseEnd.js";
+import { createHybrid, couplingOf, withCoupling, HYBRID_VIZ } from "./hybrid.js";
 
 // Chain order and display names. The registry key is only a lookup into the payload.
 const AXES = [
@@ -38,25 +39,40 @@ const READOUTS = [
   { key: "g2_0", label: "g²(0)", tex: String.raw`g^{(2)}(0)`, unit: "", curve: "g2" },
   { key: "hom_I", label: "I_HOM", tex: String.raw`I_{\mathrm{HOM}}`, unit: "" },
   { key: "B_first_lens", label: "B, first lens", tex: String.raw`B_{\mathrm{lens}}`, unit: "" },
-  { key: "rate_detected_Hz", label: "Detected rate", unit: "Hz" },
+  { key: "rate_detected_Hz", label: "Detected rate", unit: "photons/s" },
   { key: "F_P_eff", label: "F_P L", tex: String.raw`F_{\mathrm P}L`, unit: "" },
   { key: "tau_ps", label: "τ", tex: String.raw`\tau`, unit: "ps" },
 ];
 const DEFAULT_OBS = ["g2_0", "hom_I", "B_first_lens"];
 const DEFAULT_EXAMPLE = "example-pillar-resonant";
+// P1-10: the server's per-point estimate is calibrated by the last measured run (wall time / estimate, per run mode), kept per browser.
+const ETA_KEY = "fsim-studio:compose-eta-k";
+// P1-4: the three-step guide stays until the first successful run in this browser.
+const RAN_KEY = "fsim-studio:compose-ran";
 const TALL_MQ = "(min-width: 1101px) and (min-height: 1200px)";   // keep in step with the .hom-row rule in compose.css
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 let S = null;
 
+function readEtaK() { try { const o = JSON.parse(localStorage.getItem(ETA_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; } }
+function readRan() { try { return localStorage.getItem(RAN_KEY) === "1"; } catch { return false; } }
+/** Measured wall time over the server estimate, from the last run of this mode (1 before any run). */
+function etaFactor(mode) { const k = S?.etaK?.[mode]; return isNum(k) && k > 0 ? k : 1; }
+function noteMeasured(mode, elapsed, est, cached) {
+  if (cached || !(isNum(elapsed) && isNum(est) && est > 0)) return;
+  const k = Math.min(20, Math.max(0.2, elapsed / est));
+  S.etaK = { ...S.etaK, [mode]: k };
+  try { localStorage.setItem(ETA_KEY, JSON.stringify(S.etaK)); } catch { /* private window */ }
+}
+
 // ---------------------------------------------------------------- lifecycle
 export function mount(el, ctx) {
   S = {
     ctx, el, reg: null, spec: null, entries: {}, val: null, valSeq: 0, run: null, series: null,
-    mode: "point", tGrid: { lo: 4, hi: 100, n: 13 }, ser: { path: null, lo: 0, hi: 1, n: 21, obs: [] },
+    mode: "point", tGrid: { lo: T_SLIDER[0], hi: T_SLIDER[1], n: 13 }, ser: { path: null, lo: 0, hi: 1, n: 21, obs: [] },
     openAxis: null, forms: {}, charts: {}, readouts: {}, dom: {}, job: null, runState: "idle", timer: null,
     scene: null, sceneSeq: 0, card: null, edits: 0, lastError: null, disposers: [], tt0: 0,
-    vmView: "device", runSpec: null, savedRun: null,
+    vmView: "device", runSpec: null, savedRun: null, etaK: readEtaK(), ran: readRan(), hy: null,
   };
   el.classList.add("ws-compose");
   S.disposers.push(ctx.state.on("theme", (m) => S?.scene?.setTheme?.(m)));
@@ -79,6 +95,7 @@ export function unmount() {
   try { S.scene?.dispose?.(); } catch { /* gone */ }
   S.ro?.disconnect();
   S.pe?.dispose();
+  S.hy?.dispose();
   S.ctx.state.set({ run: null });
   S.el.classList.remove("ws-compose");
   S = null;
@@ -94,7 +111,15 @@ export async function update(args) {
   try {
     S.reg = await S.ctx.api.composeRegistry();
     indexRegistry();
-    if (card) {
+    try { S.examples = await S.ctx.api.getJSON("/api/compose/examples"); } catch { S.examples = S.examples || []; }
+    const ex = card ? (S.examples || []).find((e) => e.name === card) : null;
+    if (ex) {
+      // #/compose/<example name>: a class example from cards/composed (the Start page quick starts link here)
+      S.seed = null;
+      S.spec = normaliseSpec(ex.design.composed);
+      S.exampleName = ex.name;
+      for (const a of AXES) if (!S.entries[a.key].get(S.spec[a.key].kind)) throw new Error(`example ${card}: unknown ${a.label} kind "${S.spec[a.key].kind}"`);
+    } else if (card) {
       S.seed = null;
       const info = await S.ctx.api.getJSON(`/api/cards/${encodeURIComponent(card)}`);
       const composed = info?.design?.composed;
@@ -243,8 +268,27 @@ async function revalidate() {
   renderPlaque();
   syncRunbar();
   syncPulseEnd();
+  syncHybrid();
   drawBeam();
   sceneSoon();
+}
+
+// ---------------------------------------------------------------- hybrid waveguide (wg-ui-2)
+/** The structure draws with the hybrid waveguide viewer: the coupling switch and the hybrid shelf panels apply. */
+function hybridActive() { return !!S?.spec && entry("structure")?.viz === HYBRID_VIZ; }
+function syncHybrid() { S?.hy?.sync(S.spec, hybridActive()); }
+
+/** Coupling ON / OFF (mount switch and the 3D HUD): set the leaf, show the stored result of that state at once, re-run (cached). */
+async function setCoupling(on) {
+  if (!S || !hybridActive() || couplingOf(S.spec) === (on ? 1 : 0)) return;
+  S.spec = withCoupling(S.spec, on);
+  markEdited();
+  renderMounts();
+  const stored = S.hy?.runOf(on ? 1 : 0);
+  if (stored) { S.run = stored; S.runSpec = clone(S.spec); S.ctx.state.set({ run: stored }); renderResults(); }
+  await revalidate();
+  loadScene();
+  if (S && S.val?.ok && S.runState !== "running" && S.mode === "point") run();
 }
 
 /** The pulse-end panel belongs to pulsed coherent drives (the registry says which drive provides coherent_pulse). */
@@ -301,7 +345,7 @@ function placeHom() {
   if (!hom || !row) return;
   const tall = !!window.matchMedia?.(TALL_MQ).matches;
   if (tall && hom.parentNode !== row) row.append(hom);
-  else if (!tall && hom.parentNode === row) hom.parentNode.parentNode.querySelector(".shelf")?.insertBefore(hom, S.dom.notes);
+  else if (!tall && hom.parentNode === row) row.parentNode.querySelector(".shelf")?.insertBefore(hom, S.charts.series?.el || S.dom.notes);
 }
 
 function renderAll() {
@@ -327,6 +371,7 @@ function renderAll() {
   renderResults();
   syncRunbar();
   syncView();
+  syncHybrid();
   requestAnimationFrame(drawBeam);
 }
 
@@ -344,8 +389,10 @@ function renderBoard() {
       h("div.bh-titleline",
         h("h1.board-title", S.card ? S.card.replace(/-design$/, "") : "Composer"),
         S.dom.dirty = h("span.chip.chip-dirty", { hidden: true, title: "Edits are local until you save them as a card" }, "edited")),
+      h("p.ws-which", { title: "The Designer runs the fixed, validated platform cards (the top-bar roster); the Composer builds any combination from the registry." },
+        h("b", "Composer"), " = any dot × structure × drive. For the validated platform cards use the ", h("a", { href: "#/design" }, "Designer"), "."),
       seedStillShown() ? h("p.seed-note.compose-seed", { dataset: { paper: S.seed.paper || "", item: S.seed.item || "" } }, icon("info", { size: 14 }), richText(`from paper ${S.seed.paper || ""}: ${S.seed.note || "ranged inputs collapsed to their central values"}${S.seed.collapsed?.length ? ` (${S.seed.collapsed.length} collapsed)` : ""}${S.seed.ladder ? ". This item's value comes from the four-level ladder solver; the Composer runs the two-level engine, so its readouts at this argmax differ from the item value." : ""}`)) : null,
-      h("ol.board-desc.board-steps", { "aria-label": "How to compose a device" },
+      h("ol.board-desc.board-steps", { "aria-label": "How to compose a device", hidden: S.ran },
         h("li", h("b.bs-n", "1"), "Start from an example"),
         h("li", h("b.bs-n", "2"), "Click a mount's kind to swap it, its body to edit values"),
         h("li", h("b.bs-n", "3"), "RUN"))),
@@ -364,7 +411,7 @@ function renderBoard() {
   const startRow = (exs.length || tiers.length) ? h("div.start-row", { role: "group", "aria-label": "Start from" },
     h("span.start-k", "Start from:"),
     exs.length ? menuBtn("start-examples", curEx ? `Example: ${curEx.label}` : "Examples", "examples", "Replace the chain by a worked example device") : null,
-    tiers.length ? menuBtn("start-tiers", "Tiers", "tiers", "Replace the chain by a literature tier (or open its Designer card)") : null) : null;
+    tiers.length ? menuBtn("start-tiers", "Tiers", "tiers", "Tiers: literature device classes (preset chains). Replace the chain by one, or open its Designer card") : null) : null;
 
   S.dom.viewport = h("div.viewport-slot", { "aria-label": "Device model", role: "region" });
   S.dom.vmNote = h("span.vm-note", "");
@@ -519,6 +566,13 @@ function renderMounts() {
       bad.length ? h("span.mount-issue", icon("warn", { size: 13 }), `${bad.length} issue${bad.length === 1 ? "" : "s"}`) : null,
       h("span.mount-foot", h("span.mf-edit", `${open ? "Close" : "Edit"} ${e.params.length} field${e.params.length === 1 ? "" : "s"}`, icon("chevronRight", { size: 13 })),
         nEdit ? h("span.mf-n", `${nEdit} edited`) : null)));
+    if (a.key === "structure" && e.viz === HYBRID_VIZ && e.params.some((p) => p.name === "coupling")) {
+      const st = couplingOf(S.spec);
+      mount.querySelector(".mount-head").after(h("div.coupling-switch", { role: "group", "aria-label": "Waveguide coupling", dataset: { coupling: st ? "on" : "off" },
+        title: "Coupling ON: the dot couples to the guided mode. OFF: counterfactual, same dot with no guided-mode coupling (g → 0); lifetime with only the background channel F_bg." },
+      h("span.cs-k", "coupling"),
+      ...[[1, "ON"], [0, "OFF"]].map(([v, t]) => h("button.cs-btn", { type: "button", dataset: { value: String(v) }, "aria-pressed": String(st === v), on: { click: (ev) => { ev.stopPropagation(); setCoupling(v === 1); } } }, t))));
+    }
     host.replaceChildren(mount, h("span.post", { "aria-hidden": "true" }));
   }
   renderBand();
@@ -628,7 +682,7 @@ function beamAlpha() {
   const rate = S.run?.scalars?.rate_detected_Hz;
   if (!(isNum(rate) && rate > 0)) return { a: 0.45, text: S.run ? "Beam at rest level: no detected rate on this path" : "Beam at rest level until the first run" };
   const k = Math.max(0, Math.min(1, (Math.log10(rate) - 3) / 5));
-  return { a: 0.45 + 0.55 * k, text: `Beam intensity follows log₁₀ detected rate: ${fmt(rate)} Hz` };
+  return { a: 0.45 + 0.55 * k, text: `Beam intensity follows log₁₀ detected rate: ${fmt(rate)} photons/s` };
 }
 
 function drawBeam() {
@@ -846,10 +900,12 @@ function syncRunbar() {
   S.dom.eta.classList.toggle("is-incompatible", !!inc);
   S.dom.eta.title = inc ? `INCOMPATIBLE: ${inc}` : "";   // the run bar clamps the line to two rows; the tooltip and the plaque carry the full reason
   S.dom.runBtn.dataset.incompatible = inc ? "true" : "false";
+  const per = isNum(eta) ? eta * etaFactor(S.mode) : null;
+  const cal = isNum(S.etaK?.[S.mode]);
   S.dom.eta.textContent = !S.val ? "Validating"
     : inc ? `INCOMPATIBLE: ${inc}`
     : !ok ? "Not runnable until the issues on the plaque are resolved"
-    : isNum(eta) ? `${n} point${n === 1 ? "" : "s"}; estimated ${fmtSeconds(eta * n)} (${fmtSeconds(eta)} per point)` : `${n} point${n === 1 ? "" : "s"}`;
+    : isNum(per) ? `${n} point${n === 1 ? "" : "s"}; estimated ${fmtSeconds(per * n)} (${fmtSeconds(per)} per point${cal ? ", calibrated by your last run" : ""})` : `${n} point${n === 1 ? "" : "s"}`;
 }
 
 // ---------------------------------------------------------------- run
@@ -875,7 +931,11 @@ function run() {
   S.lastError = null;
   const name = S.card || "composed";
   const spec = clone(S.spec);
-  setRunState("running", { eta: (S.val.eta_s || 0) * pointsFor() });
+  const n = pointsFor();
+  const estRaw = (S.val.eta_s || 0) * n;
+  const est = estRaw * etaFactor(S.mode);
+  const xs = S.mode === "tsweep" ? tGridValues() : S.mode === "series" ? seriesValues() : null;
+  setRunState("running", { eta: est, n, xs, xUnit: S.mode === "tsweep" || S.ser.path === "T_K" ? "K" : "", xName: S.mode === "tsweep" ? "T" : (S.mode === "series" ? richPlain(pathRich(S.ser.path)) : "") });
   const hooks = { onProgress: (k, n) => { if (S?.job === job) setProgress(k, n); } };
   let job;
   const mode = S.mode;
@@ -891,6 +951,9 @@ function run() {
     S.job = null;
     if (mode === "series") S.series = { ...r.result, spec_path: S.ser.path, obs: [...S.ser.obs] };
     else { S.run = r.result; S.runSpec = spec; S.savedRun = null; S.ctx.state.set({ run: r.result }); }
+    if (mode === "point" && hybridActive() && JSON.stringify(spec) === JSON.stringify(S.spec)) S.hy?.afterRun(spec, r.result);
+    noteMeasured(mode, r.elapsed_s, estRaw, r.cached);
+    if (!S.ran) { S.ran = true; try { localStorage.setItem(RAN_KEY, "1"); } catch { /* private window */ } S.el.querySelector(".board-steps")?.setAttribute("hidden", ""); }
     setRunState("done", { elapsed: r.elapsed_s, cached: r.cached });
     renderResults({ fresh: true });
     drawBeam();
@@ -906,6 +969,11 @@ function run() {
   });
 }
 
+function tGridValues() {
+  const { lo, hi, n } = S.tGrid;
+  return Array.from({ length: n }, (_, i) => (n === 1 ? lo : lo + ((hi - lo) * i) / (n - 1)));
+}
+
 function cancelRun() {
   S.job?.cancel();
   S.job = null;
@@ -914,15 +982,18 @@ function cancelRun() {
 
 function setProgress(k, n) {
   const pct = n ? Math.round((100 * k) / n) : 0;
+  S.dom.runStatus.dataset.server = "1";
   S.dom.progress.hidden = false;
   S.dom.progress.classList.remove("is-indeterminate");
   S.dom.progress.firstChild.style.transform = `scaleX(${pct / 100})`;
   S.dom.progress.setAttribute("aria-valuenow", String(pct));
-  S.dom.runStatus.textContent = `Point ${k} of ${n}`;
+  const x = S.runInfo?.xs?.[Math.max(0, k - 1)];
+  S.dom.runStatus.textContent = `Point ${k} of ${n}${isNum(x) ? `, ${S.runInfo.xName ? `${S.runInfo.xName} ` : ""}${fmt(x)}${S.runInfo.xUnit ? ` ${S.runInfo.xUnit}` : ""}` : ""}`;
 }
 
 function setRunState(st, info = {}) {
   S.runState = st;
+  if (st === "running") S.runInfo = info;
   const running = st === "running";
   S.dom.cancelBtn.hidden = !running;
   S.dom.progress.hidden = !running;
@@ -935,13 +1006,19 @@ function setRunState(st, info = {}) {
     const tick = () => {
       if (!S) return;
       const el = (performance.now() - S.tt0) / 1000;
-      if (!S.dom.runStatus.textContent.startsWith("Point")) {
-        S.dom.runStatus.textContent = info.eta > 0 ? `Running, ${fmtSeconds(el)} of about ${fmtSeconds(info.eta)}` : `Running, ${fmtSeconds(el)}`;
+      if (!S.dom.runStatus.dataset.server) {
+        // no per-point events from the server: the point under way is estimated from the calibrated per-point time (said so)
+        const n = info.n || 1;
+        const k = n > 1 && info.eta > 0 ? Math.min(n, Math.floor((el / info.eta) * n) + 1) : 0;
+        const x = k ? info.xs?.[k - 1] : null;
+        const at = k ? `; point ≈${k} of ${n}${isNum(x) ? ` (${info.xName ? `${info.xName} ` : ""}≈${fmt(x)}${info.xUnit ? ` ${info.xUnit}` : ""})` : ""}, estimated` : "";
+        S.dom.runStatus.textContent = info.eta > 0 ? `Running, ${fmtSeconds(el)} of about ${fmtSeconds(info.eta)}${at}` : `Running, ${fmtSeconds(el)}`;
         const f = !(info.eta > 0) ? 0.5 : el > info.eta ? 0.9 + 0.09 * (1 - Math.exp(-(el - info.eta) / info.eta)) : 0.9 * el / info.eta;
         S.dom.progress.firstChild.style.transform = `scaleX(${f})`;
       }
     };
     S.dom.runStatus.textContent = "Submitting";
+    delete S.dom.runStatus.dataset.server;
     tick();
     S.timer = setInterval(tick, 250);
   } else if (st === "idle") {
@@ -956,6 +1033,38 @@ function setRunState(st, info = {}) {
   renderStatus();
   syncRunbar();
   drawBeam();
+  syncStale();
+  syncEmission();
+}
+
+/** P1-10: while a run is under way the shelf's numbers are the previous result: dimmed and tagged. */
+function syncStale() {
+  if (!S?.dom?.readouts) return;
+  const stale = S.runState === "running" && !!(S.run || S.series);
+  S.dom.readouts.classList.toggle("is-stale", stale);
+  S.el.querySelector(".shelf")?.classList.toggle("is-running", S.runState === "running");
+  if (S.dom.prevTag) S.dom.prevTag.hidden = !stale;
+}
+
+/**
+ * P1-9: the 3D scene's emission animator. RUN plays generic pulses as progress feedback; a result plays the run's own numbers:
+ * beta (else the first-lens efficiency) as the in-mode share, tau_ps as the glow decay, the drive's f_rep for the pulse spacing.
+ */
+function syncEmission() {
+  const sc = S?.scene;
+  if (!sc?.setEmission) return;
+  if (S.runState === "running") { sc.setEmission({ state: "running" }); return; }
+  const s = S.run?.scalars;
+  const useBeta = isNum(s?.beta);
+  const v = useBeta ? s.beta : s?.B_first_lens;
+  if (!s || !isNum(v)) { sc.setEmission({ state: "idle" }); return; }
+  const hy = hybridActive();
+  sc.setEmission({
+    state: "result", beta: v, betaSym: useBeta ? "β" : "η",
+    betaWhat: hy ? "into the beam mode" : useBeta ? "into the mode" : "collected at the first lens", betaShort: hy ? "into the beam mode" : useBeta ? "into the mode" : "collected",
+    tau_ps: s.tau_ps, f_rep_MHz: S.sceneSpec?.drive?.pulse?.f_rep_MHz,
+    stages: hy && v > 0 ? S.hy?.stages() : null,
+  });
 }
 
 // ================================================================ SHELF
@@ -965,6 +1074,11 @@ function renderShelf() {
   S.dom.alert = h("div.shelf-alert");
   S.dom.hint = h("p.shelf-hint", { hidden: true });
   S.dom.labels = h("div.shelf-labels");
+  S.dom.legend = tagLegend();
+  S.dom.prevTag = h("p.prev-tag", { hidden: true, role: "status" }, icon("info", { size: 13 }), "Previous result: the numbers below belong to the last finished run");
+  S.dom.trendNote = h("p.trend-note", { hidden: true, role: "note" });
+  // beta: one line under the six tiles (the 3D emission counter reads this number)
+  S.dom.betaLine = h("p.beta-line", { hidden: true, title: "Share of the dot's emission that enters the cavity or guided mode; the 3D view sends this share of its photons along the mode." });
   S.readouts = {};
   S.dom.readouts = h("div.readouts", { role: "group", "aria-label": "Key readouts" },
     READOUTS.map((r) => (S.readouts[r.key] = createReadout({ key: r.key, label: r.tex ? tex(r.tex) : r.label, labelText: r.label, onInspect: inspectKpi })).el));
@@ -984,12 +1098,14 @@ function renderShelf() {
   });
   S.charts.hom.el.dataset.chart = "hom";
   S.pe = pulseEndPanel({ api: S.ctx.api, getSpec: () => S.spec });
+  S.hy?.dispose();
+  S.hy = createHybrid({ api: S.ctx.api, name: () => S.card || "composed", onPair: () => syncEmission() });
   S.dom.notes = h("details.drawer.notes-drawer", h("summary", h("span.engrave", "Model notes"), h("span.drawer-count")), h("div.drawer-body"));
   return h("section.shelf", { "aria-label": "Instrument shelf" },
     S.dom.plaqueHost,
     h("div.shelf-bar", S.dom.status, (S.exporter = exportButtons(exportArgs)).el),
-    S.dom.alert, S.dom.hint, S.dom.labels, S.dom.readouts, S.pe.el,
-    S.charts.series.el, S.charts.tcurve.el, S.charts.hom.el, S.dom.notes);
+    S.dom.alert, S.dom.hint, S.dom.labels, S.dom.legend, S.dom.prevTag, S.dom.readouts, S.dom.betaLine, S.hy.el, S.pe.el,
+    S.charts.hom.el, S.charts.series.el, S.charts.tcurve.el, S.dom.trendNote, S.dom.notes);
 }
 
 /** What the Export buttons download: the series when the Series mode has one, else the run (point or T sweep). */
@@ -1039,6 +1155,13 @@ function inspectKpi(key, last) {
   });
 }
 
+/** P1-5: the provenance tags explained where they appear (one line under the shelf head). */
+function tagLegend() {
+  const it = (t, word) => h("span.tl-item", tagChip(t, { size: "sm" }), word);
+  return h("p.tag-legend", { title: "Every number carries one of these provenance tags. A result takes the widest tag among its inputs (A wider than E, wider than DR, wider than V)." },
+    it("V", "verified"), it("DR", "derived"), it("E", "estimate"), it("A", "assumption"), h("span.tl-rule", "the widest input tag wins"));
+}
+
 // ---------------------------------------------------------------- plaque
 // Before a run the validity is a status LINE (outline, icon + word); a filled plaque is a result.
 function renderPlaque() {
@@ -1061,9 +1184,9 @@ function renderPlaque() {
   clear(S.dom.plaqueHost).append(h("section.plaque", { class: `plaque-${status}${result ? "" : " plaque-line"}`, "aria-label": "Validity", dataset: { status, ok: String(ok), kind: result ? "result" : "check", incompatible: inc ? "true" : "false" } },
     h("div.plaque-top",
       h("div.plaque-word", icon(status === "pass" ? "check" : "cross", { size: 18 }), h("span", word)),
-      h("div.plaque-denom", h("span.k", "solver"), h("span.v", solver || "none"))),
+      h("div.plaque-denom", { title: "Solver: the numerical engine that evaluates this chain (chosen from the regime and the drive)." }, h("span.k", "solver"), h("span.v", solver || "none"))),
     h("div.plaque-reasons",
-      h("span.plaque-kv", h("span.k", "regime"), h("span.v", regime || "known after a run")),
+      h("span.plaque-kv", { title: "Regime: weak or strong dot-cavity coupling, as the solver classifies it. It decides which solver runs." }, h("span.k", "regime"), h("span.v", regime || "known after a run")),
       isNum(v.eta_s) ? h("span.plaque-kv", h("span.k", "estimate"), h("span.v", fmtSeconds(v.eta_s))) : null),
     reasons.length ? h("ul.plaque-issues", reasons.slice(0, 8).map((r) => h("li", { class: r.lvl }, icon(r.lvl === "error" ? "cross" : "warn", { size: 13 }), h("span.pi-k", r.k), h("span.pi-t", richText(displayNotation(r.t)))))) : null,
     notes.length ? h("ul.plaque-issues.pi-notes", notes.slice(0, 2).map((n) => h("li", icon("info", { size: 13 }), h("span.pi-t", richText(displayNotation(n)))))) : null,
@@ -1131,6 +1254,10 @@ function renderResults() {
       reason: s[`${ro.key}_invalid_reason`] || (s.invalid_reasons || [])[0] || `${ro.label} not computed for this spec`,   // the observable's own stated reason first (R2 F56)
     });
   }
+  const bv = r?.scalars?.beta;
+  S.dom.betaLine.hidden = !isNum(bv);
+  if (isNum(bv)) S.dom.betaLine.replaceChildren(tex(String.raw`\beta`), h("span.bl-eq", " = "), h("span.bl-v", fmt(bv)), " ",
+    tagChip(normTag(r.provenance?.beta?.tag) || normTag(r.tag_chain), { size: "sm" }), h("span.bl-cap", "share of emission into the mode"));
   const odd = READOUTS.length % 2;
   S.dom.readouts.classList.toggle("is-odd", !!odd);
   // charts
@@ -1144,6 +1271,15 @@ function renderResults() {
     title: r && (r.curves?.T_hs || []).length <= 1 ? "Single temperature" : "No T sweep yet",
     body: r && (r.curves?.T_hs || []).length <= 1 ? "Run a T sweep to draw the curves against temperature." : "Choose T sweep and RUN.", iconName: "chart" }));
   S.charts.hom.setEmpty(emptyState({ title: "No HOM curve", body: r ? (r.scalars?.series_unavailable?.hom_vs_dt || "This drive and solver return no photon-separation curve.") : "Runs of pulsed coherent drives fill this plot.", iconName: "chart" }));
+  // P2-2: a chart that does not apply to the current mode collapses to its one-line hint
+  const tPts = (r?.curves?.T_hs || []).length;
+  S.charts.series.el.classList.toggle("is-hint", !S.series && !(running && S.mode === "series"));
+  S.charts.tcurve.el.classList.toggle("is-hint", tPts <= 1 && !(running && S.mode === "tsweep"));
+  S.charts.hom.el.classList.toggle("is-hint", !homSeries());
+  if (!S.series) S.charts.series.setTitle("Series", "Choose Series, pick a parameter and observables, then RUN.");
+  if (tPts <= 1) S.charts.tcurve.setTitle("Against temperature", r ? "Single temperature: run a T sweep to draw the curves." : "Choose T sweep and RUN.");
+  if (!homSeries()) S.charts.hom.setTitle("HOM visibility against photon separation", r ? (r.scalars?.series_unavailable?.hom_vs_dt || "This drive and solver return no photon-separation curve.") : "Runs of pulsed coherent drives fill this plot.");
+  syncTrendNote();
   S.charts.series.render();
   S.charts.tcurve.render();
   S.charts.hom.render();
@@ -1152,6 +1288,23 @@ function renderResults() {
   S.dom.notes.hidden = !notes.length;
   S.dom.notes.querySelector(".drawer-count").textContent = notes.length ? `${notes.length}` : "";
   clear(S.dom.notes.querySelector(".drawer-body")).append(...notes.map((n) => h("p.pf-note", richText(n))));
+}
+
+/** P2-12: a g2 that falls as T rises (or turns over) is flagged in one line; the note states the trend, not a cause. */
+function syncTrendNote() {
+  const el = S?.dom?.trendNote;
+  if (!el) return;
+  const T = S.run?.curves?.T_hs, g = S.run?.curves?.g2;
+  let msg = "";
+  if (Array.isArray(T) && Array.isArray(g) && T.length > 2 && g.length === T.length) {
+    const pts = T.map((t, i) => [t, g[i]]).filter((p) => isNum(p[1]));
+    const d = pts.slice(1).map((p, i) => Math.sign(p[1] - pts[i][1])).filter((x) => x !== 0);
+    const ups = d.filter((x) => x > 0).length, downs = d.filter((x) => x < 0).length;
+    if (pts.length > 2 && downs && !ups) msg = `g²(0) falls as T rises in this sweep (${fmt(pts[0][1])} at ${fmt(pts[0][0])} K to ${fmt(pts[pts.length - 1][1])} at ${fmt(pts[pts.length - 1][0])} K), the reverse of the usual trend. This is what the model computes; the Model notes list the temperature terms it includes.`;
+    else if (pts.length > 2 && downs && ups) msg = "g²(0) is not monotonic in T in this sweep: it turns over between the end points. This is what the model computes; the Model notes list the temperature terms it includes.";
+  }
+  el.textContent = msg;
+  el.hidden = !msg;
 }
 
 function widestOf(tagMap) { return tagMap ? widest(Object.values(tagMap)) : null; }
@@ -1204,11 +1357,11 @@ function stacked(rows, { xTitle, xLog = false } = {}) {
     const id = i === 0 ? "y" : `y${i + 1}`;
     data.push({
       x: r.x, y: r.y.map((v) => (isNum(v) ? v : null)), type: "scatter", mode: "lines+markers", name: r.label, yaxis: id,
-      line: { color, width: tagWidth(tag), dash: tagDash(tag) }, marker: { size: 5, color },
+      line: { color, width: 2, dash: "solid" }, marker: { size: 6, color },
       connectgaps: false, hovertemplate: `${r.label} %{y:.4g} [${tag}]<extra></extra>`,
     });
     const top = 1 - i * (hh + gap);
-    layout[i === 0 ? "yaxis" : `yaxis${i + 1}`] = { domain: [top - hh, top], title: { text: r.label + (r.unit ? ` (${r.unit})` : ""), font: { size: 11 } }, zeroline: false, ticks: "outside", exponentformat: "e" };
+    layout[i === 0 ? "yaxis" : `yaxis${i + 1}`] = { domain: [top - hh, top], title: { text: `${r.label}${r.unit ? ` (${r.unit})` : ""} [${tag}]`, font: { size: 12.5 } }, zeroline: false, ticks: "outside", exponentformat: "power" };
   });
   return { data, layout, nrows: n };
 }
@@ -1251,7 +1404,7 @@ function curveRows() {
   const T = r?.curves?.T_hs;
   if (!T || T.length < 2) return null;
   const rows = [];
-  for (const [key, label, unit] of [["g2", "$g^{(2)}(0)$", ""], ["hom_I", "$I_{\\mathrm{HOM}}$", ""], ["B_first_lens", "$B_{\\mathrm{lens}}$, first lens", ""], ["rate_detected_Hz", "Detected rate", "Hz"], ["tau_ps", "$\\tau$", "ps"]]) {
+  for (const [key, label, unit] of [["g2", "$g^{(2)}(0)$", ""], ["hom_I", "$I_{\\mathrm{HOM}}$", ""], ["B_first_lens", "$B_{\\mathrm{lens}}$, first lens", ""], ["rate_detected_Hz", "Detected rate", "photons/s"], ["tau_ps", "$\\tau$", "ps"]]) {
     const y = r.curves[key];
     const provKey = key === "g2" ? "g2_0" : key;
     const tag = normTag(r.provenance?.[provKey]?.tag) || normTag(r.tag_chain);
@@ -1307,6 +1460,7 @@ async function loadScene() {
     return;
   }
   if (!S || seq !== S.sceneSeq) return;
+  S.sceneSpec = scene;
   const note = scene.catalog_id ? scene.catalog_id : "";
   S.dom.vmNote.textContent = note;
   S.dom.vmId.hidden = !note;
@@ -1321,16 +1475,17 @@ async function loadScene() {
   const key = JSON.stringify(scene);
   if (S.scene && S.sceneKey === key) return;
   S.sceneKey = key;
-  if (S.scene) { try { S.scene.update(scene); return; } catch (e) { console.warn("scene update failed", e); try { S.scene.dispose(); } catch { /* gone */ } S.scene = null; } }
+  if (S.scene) { try { S.scene.update(scene); syncEmission(); return; } catch (e) { console.warn("scene update failed", e); try { S.scene.dispose(); } catch { /* gone */ } S.scene = null; } }
   let mod = null;
   try { mod = await import("../viz3d/index.js"); } catch { mod = null; }
   if (!S || seq !== S.sceneSeq) return;
   if (!mod?.mountScene) { flatPlate(slot, scene); return; }
   try {
     clear(slot);
-    S.scene = mod.mountScene(slot, "device", scene, { theme: S.ctx.state.get("theme") });
+    S.scene = mod.mountScene(slot, "device", scene, { theme: S.ctx.state.get("theme"), actions: { setCoupling: (on) => setCoupling(on) } });
     // a builder the viewer does not know ends up as a message panel: show the flat plate instead
     if (slot.dataset.mode === "unavailable") { S.scene.dispose(); S.scene = null; flatPlate(slot, scene); }
+    else syncEmission();
   } catch (e) {
     console.warn("3D mount failed", e);
     S.scene = null;

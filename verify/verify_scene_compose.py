@@ -151,7 +151,9 @@ MAT = {"edge_ridge": "inp_gainp_red", "nitride_planar_cavity": "ingan_gan"}     
 
 # --- (a) every registered structure kind maps to a builder other than fallback2d
 kinds = list(_reg.kinds("structure"))
-check("coverage (a): the registry lists the 13 structure kinds", len(kinds) == 13, ",".join(kinds))
+_n_reg = len(_api.registry_payload_cached()["structures"])      # the count comes from the registry payload, not a constant
+check(f"coverage (a): the registry lists its {_n_reg} structure kinds (at least the 13 of R2-3D)",
+      len(kinds) == _n_reg and len(kinds) >= 13 and len(set(kinds)) == len(kinds), ",".join(kinds))
 missing = [k for k in kinds if (_reg.get("structure", k).viz if _reg.get("structure", k).viz in BUILDERS else KIND_BUILDER.get(k, FALLBACK)) == FALLBACK]
 check("coverage (a): every structure kind maps to a builder other than fallback2d", not missing, f"unmapped: {missing}")
 bad = []

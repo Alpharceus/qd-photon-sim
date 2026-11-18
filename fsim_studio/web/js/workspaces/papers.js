@@ -293,6 +293,8 @@ function renderCatalogue() {
     if (AXES.some((a) => P.filters[a.key])) {
       d.filters.append(h("button.btn.btn-quiet.pp-clear", { type: "button", on: { click: () => { for (const a of AXES) P.filters[a.key] = null; renderCatalogue(); } } }, icon("close", { size: 14 }), "Clear filters"));
     }
+    // each axis is a one-row scroller (papers.css): bring the chosen chip into its row's view
+    for (const b of d.filters.querySelectorAll('.pp-filter[aria-pressed="true"]')) { const row = b.parentElement; row.scrollLeft = Math.max(0, b.offsetLeft - row.offsetLeft - 8); }
   }
   clear(d.plaques);
   d.catN.textContent = P.list.length ? ` (${P.list.length})` : "";

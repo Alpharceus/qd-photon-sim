@@ -26,6 +26,9 @@ excluded:
   # (GaAs / InP / GaN ridge platforms from the materials tables) and phc_cavity now runs the incoherent, cw-resonant and electrical
   # drives (above_band, p_shell, cw_resonant, electrical_cw, electrical_pulsed) in the strong-coupling regime. What stays excluded is
   # listed below; each is refused or run-flagged invalid with a stated reason.
+  - structure: hybrid_waveguide
+    material: [cdse_znse, cspbbr3_colloidal, gaas_algaas_droplet, gan_aln, ingan_gan, inp_gainp_red]
+    reason: "the default GaAs nanobeam absorbs at the emitter wavelength (band edge ~816 nm at 4.2 K): the run is flagged invalid with the named 'absorbs' reason"
   - structure: edge_ridge
     material: [cdse_znse, cspbbr3_colloidal, gan_aln]
     reason: "edge_ridge has no ridge-waveguide stack with a tabulated index at 510-650 nm (II-VI ZnSe/ZnMgSSe, colloidal) and none at 290 nm (GaN/AlN needs Al-rich AlGaN claddings): refused with a named reason"

@@ -3,7 +3,7 @@
 `describe(spec) -> dict` turns a composed spec (schema "fsim-composed/1") into a SceneSpec-style
 descriptor ("fsim.scene/1", kind "device") that fsim_studio/web/js/viz3d draws with one of the
 builders micropillar | open_cavity | bullseye | phc_waveguide | phc_cavity | mesa | photonic_nanowire | planar_dbr |
-nitride_cavity | ridge_waveguide | lumped_cavity (R2-3D: every registered structure kind has one).  An unknown or
+nitride_cavity | ridge_waveguide | lumped_cavity | hybrid_waveguide (R2-3D: every registered structure kind has one).  An unknown or
 unsupported structure kind, or a spec that does not resolve, gives the fallback descriptor
 (variant/builder "fallback2d"): the front end then shows the existing 2D view.
 
@@ -37,7 +37,7 @@ from fsim_core.compose.spec import T_K_SPEC
 SCHEMA = "fsim.scene/1"
 FALLBACK = "fallback2d"
 BUILDERS = ("micropillar", "open_cavity", "bullseye", "phc_waveguide", "phc_cavity", "mesa",
-            "photonic_nanowire", "planar_dbr", "nitride_cavity", "ridge_waveguide", "lumped_cavity")
+            "photonic_nanowire", "planar_dbr", "nitride_cavity", "ridge_waveguide", "lumped_cavity", "hybrid_waveguide")
 
 # structure kind -> builder id (used when the registry entry's own `viz` is not a known builder).
 KIND_BUILDER = {
@@ -54,6 +54,7 @@ KIND_BUILDER = {
     "nitride_planar_cavity": "nitride_cavity",
     "edge_ridge": "ridge_waveguide",
     "generic_cavity": "lumped_cavity",
+    "hybrid_waveguide": "hybrid_waveguide",
 }
 
 # generic_cavity is a lumped model; a spec may ask for an ILLUSTRATIVE display geometry through
@@ -139,6 +140,16 @@ DISPLAY = {
     "lumped_cavity": {
         "gap_um": (1.0, "mirror gap of the schematic: NOT a model quantity"),
         "plate_um": (2.4, "mirror plate diameter of the schematic: NOT a model quantity"),
+    },
+    "hybrid_waveguide": {
+        "beam_back_um": (3.0, "III-V beam length drawn behind the dot (the model has no beam length: the guided rate is per unit length)"),
+        "beam_front_um": (4.0, "full-width III-V beam length drawn between the dot and the taper start"),
+        "taper_drawn_um": (6.0, "drawn taper length; the true taper length is in the label (lengths along the guide are compressed, the cross-section is true scale)"),
+        "chip_drawn_um": (7.0, "chip guide length drawn after the taper, before the break; the true chip length is in the label"),
+        "coupler_um": (2.0, "out-coupler (grating) length drawn at the chip end (illustrative)"),
+        "lateral_um": (2.6, "chip half-width drawn either side of the guide"),
+        "box_um": (1.0, "buried-oxide thickness drawn (the solver treats the oxide as semi-infinite)"),
+        "dot_r_nm": (14.0, "dot drawn radius (the registry has no dot size)"),
     },
     "mesa": {
         "mesa_d_um": (5.0, "mesa diameter (the registry mesa entries hold only efficiency tables)"),
@@ -752,6 +763,81 @@ def _lumped_cavity(vals, lam, S, resp):
     return layers, labels, ["F_P", "kappa_ueV", "Q_eff", "eta_out", "beta0", "lambda_nm"]
 
 
+_HWG_REG = ("coupling", "platform", "beam_material", "w_beam_nm", "t_beam_nm", "w_sin_nm", "t_sin_nm", "t_ln_nm", "ln_profile",
+            "ln_etch_nm", "w_ln_nm", "t_gap_nm", "ln_cut", "pol", "cladding", "eta_t_mode", "w_tip_nm", "L_taper_um",
+            "L_chip_mm", "alpha_dB_cm", "f_dir_mode", "mirror_R", "eta_coupler_out", "F_bg", "pos_factor")
+_HWG_ROLE = {"sin": "core", "ln": "core", "ox": "oxide"}
+
+
+def _material_em(spec, mblk):
+    """(em, T_K) of the spec's material at its central values (the same chain as _structure_resp)."""
+    ment = _registry.get("material", mblk.get("kind"))
+    T_K = 5.0
+    try:
+        T_K = float(central(resolve_leaf(spec.get("T_K"), T_K_SPEC, "T_K")))
+    except Exception:
+        pass
+    mv = {k: v[0] for k, v in _resolve_block("material", mblk, ment).items()}
+    return ment.build(mv, T_K), T_K
+
+
+def _hybrid_waveguide(spec, sent, vals, lam, S, mblk):
+    """III-V nanobeam on a SiN / LN chip: the cross-section the mode solver paints (hybrid_wg.chip_rects, true scale) and
+    the taper / chip guide / out-coupler along the guide (compressed, display defaults). Geometry only: no mode solve here
+    (the chain numbers come from the run and from POST /api/compose/hybrid)."""
+    from fsim_core import hybrid_wg
+    from fsim_core.compose import structures as _st
+    em, T_K = _material_em(spec, mblk)
+    why = _st.hybrid_waveguide_incompatibility(em, {"beam_material": vals["beam_material"][0]}, T_K)
+    if why:
+        raise _Incompatible(why)
+    for k in _HWG_REG:
+        val = vals[k][0]
+        S.reg(k, val if isinstance(val, (str, bool)) else float(val), vals[k][1], f"structure.{k}")
+    S.derived("lambda_nm", lam, ["material.lambda_nm"], "nm")
+    chip, beam, pol, _res = _st.hybrid_waveguide_geometry(_st._V(sent, {k: v[0] for k, v in vals.items()}))
+    rects, y_top = hybrid_wg.chip_rects(chip)
+    big = 1e5
+    S.geometry["rects"] = [{"material": str(r.material), "name": r.name, "x0": max(r.x0, -big), "x1": min(r.x1, big),
+                            "y0": max(r.y0, -big), "y1": min(r.y1, big), "infinite": (r.x1 - r.x0) > big}
+                           for r in rects]
+    S.src["rects"] = {"tag": "DR", "display_default": False, "kind": "derived", "unit": "nm",
+                      "from": [f"structure.{k}" for k in _HWG_REG[1:15]],
+                      "note": "the chip cross-section the mode solver paints (buried oxide, SiN strip, bonding oxide, LN film or "
+                              "rib); infinite layers are drawn to the lateral display width"}
+    S.derived("y_top_nm", float(y_top), ["rects"], "nm", "height of the surface the III-V beam sits on, above the buried oxide")
+    S.derived("dot_y_nm", float(y_top) + 0.5 * beam.t_nm, ["y_top_nm", "structure.t_beam_nm"], "nm",
+              "dot at the beam centre (the point where A_eff is evaluated)")
+    prof = _st.hybrid_ln_profile(chip.platform, vals["ln_profile"][0]) if hasattr(_st, "hybrid_ln_profile") else str(vals["ln_profile"][0])
+    S.geometry["ln_profile_resolved"] = prof
+    S.src["ln_profile_resolved"] = {"tag": "DR", "display_default": False, "kind": "derived", "unit": "",
+                                    "from": ["structure.platform", "structure.ln_profile"],
+                                    "note": "the LN profile the solve paints: 'auto' is a rib on tfln and a film on ln_on_sin"}
+    S.geometry["has_ln"] = bool(chip.platform == "tfln" or (chip.platform == "ln_on_sin" and chip.t_ln_nm > 0))
+    S.src["has_ln"] = {"tag": "DR", "display_default": False, "kind": "derived", "unit": "",
+                       "from": ["structure.platform", "structure.t_ln_nm"], "note": "an LN layer is in the cross-section"}
+    for k in DISPLAY["hybrid_waveguide"]:
+        S.disp("hybrid_waveguide", k)
+    plat = {"sin": "SiN strip", "tfln": "thin-film LN ridge", "ln_on_sin": "LN film on a SiN strip"}[chip.platform]
+    layers = [_layer("buried oxide (SiO2)", S.geometry["box_um"] * 1000.0, "oxide", "A",
+                     "display thickness; semi-infinite in the solve", material="SiO2")]
+    for r in rects[1:]:
+        mat = {"sin": "Si3N4", "ln": f"LiNbO3 ({chip.cut}-cut)", "ox": "SiO2"}.get(r.name, str(r.material))
+        key = {"sin": "t_sin_nm", "ln": "t_ln_nm", "ox": "t_gap_nm"}.get(r.name, "platform")
+        layers.append(_layer(mat, r.y1 - r.y0, _HWG_ROLE.get(r.name, "core"), vals[key][1].tag,
+                             "chip cross-section of the mode solve", material=mat))
+    layers.append(_layer(f"{beam.material} nanobeam", beam.t_nm, "active", vals["t_beam_nm"][1].tag,
+                         "III-V beam on the chip surface", material=beam.material))
+    labels = [f"{beam.material} nanobeam {beam.w_nm:g} x {beam.t_nm:g} nm on a {plat}; the cross-section is true scale",
+              "lengths along the guide are compressed: beam, taper and chip lengths are display defaults [A]; the true taper "
+              "and chip lengths are in the labels",
+              r"photons: the animation sends a share $\beta$ into the beam mode, $f_{\mathrm{dir}}$ of it forward, "
+              r"$\eta_{\mathrm t}$ through the taper and $\eta_{\mathrm{prop}}$ to the out-coupler; every share is the "
+              "run's own number",
+              "coupling off (counterfactual): the same dot with no guided-mode coupling; the chip chain is drawn greyed"]
+    return layers, labels, ["w_beam_nm", "t_beam_nm", "L_taper_um", "L_chip_mm", "lambda_nm"]
+
+
 def _illustrative_micropillar(spec, mblk, lam, S, vals, resp):
     """generic_cavity drawn as a micropillar (paper card meta.display_as): the registry micropillar defaults, all [A]."""
     ment = _registry.get("structure", "micropillar")
@@ -963,6 +1049,8 @@ def describe(spec, display=None) -> dict:
             layers, labels, keys = _ridge_waveguide(vals, lam, S, _structure_resp(spec, sent, sblk, mblk))
         elif builder == "lumped_cavity":
             layers, labels, keys = _lumped_cavity(vals, lam, S, _structure_resp(spec, sent, sblk, mblk))
+        elif builder == "hybrid_waveguide":
+            layers, labels, keys = _hybrid_waveguide(spec, sent, vals, lam, S, mblk)
         else:
             layers, labels, keys = _mesa(skind, vals, lam, S)
         if set(S.over) - S.used:

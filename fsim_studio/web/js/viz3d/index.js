@@ -8,7 +8,7 @@
 // SceneSpec JSON from GET /api/scene/<kind> (schema: fsim_studio/scene.py).
 // opts: {theme: 'dark'|'light', reducedMotion?: bool (default: the
 // prefers-reduced-motion media query), forceFallback?: bool, bloom?: bool,
-// onReady?: fn(api)}.  The container gets data-ready="1" after the first
+// onReady?: fn(api), actions?: {setCoupling(on)} (handed to the builders: HUD controls bound to the host's spec)}.  The container gets data-ready="1" after the first
 // frame and data-mode="webgl"|"fallback".  WebGL2 missing or a lost context
 // switches to the SVG fallback drawn from the same spec.
 import WebGL from 'three/addons/capabilities/WebGL.js';
@@ -72,10 +72,12 @@ import { buildPhotonicNanowire } from './builders/photonicNanowire.js';
 import { buildPlanarDbr } from './builders/planarDbr.js';
 import { buildRidgeWaveguide } from './builders/ridgeWaveguide.js';
 import { buildLumpedCavity } from './builders/lumpedCavity.js';
+import { buildHybridWaveguide } from './builders/hybridWaveguide.js';
 import { renderFallback } from './fallback2d.js';
 import * as THREE from 'three';
 import { addFloor, solidBox } from './builders/floor.js';
 import { addDrive } from './builders/drive.js';
+import { EmissionAnimator, emissionGeometry } from './core/emission.js';
 
 const KINDS = ['device', 'band', 'cascade', 'surface', 'lattice'];
 
@@ -93,7 +95,7 @@ const COMPOSED = {
   micropillar: buildMicropillar, open_cavity: buildOpenCavity, bullseye: buildBullseye,
   phc_waveguide: buildPhcWaveguide, phc_cavity: buildPhcCavity, mesa: buildMesa,
   photonic_nanowire: buildPhotonicNanowire, planar_dbr: buildPlanarDbr, nitride_cavity: buildPlanarDbr,
-  ridge_waveguide: buildRidgeWaveguide, lumped_cavity: buildLumpedCavity,
+  ridge_waveguide: buildRidgeWaveguide, lumped_cavity: buildLumpedCavity, hybrid_waveguide: buildHybridWaveguide,
 };
 
 function pickBuilder(kind, spec) {
@@ -168,10 +170,12 @@ export function mountScene(el, kind, spec, opts = {}) {
 
   let state = null;   // {stage, hud, labels, built, scalebar} or {fallback}
   let current = spec;
+  let emissionParams = null;   // the last setEmission() call: re-applied when the scene is rebuilt
 
   const teardown = () => {
     if (!state) return;
     el.removeEventListener('keydown', state.onKey);
+    state.emission?.dispose();
     state.stage?.dispose();
     state.labels?.dispose();
     state.hud?.dispose();
@@ -216,7 +220,7 @@ export function mountScene(el, kind, spec, opts = {}) {
     const badges = new Set(axesBadges(s));
     let built;
     try {
-      built = builder(s, { stage, hud, labels, badges, reducedMotion, kind });
+      built = builder(s, { stage, hud, labels, badges, reducedMotion, kind, actions: opts.actions || null });
     } catch (err) {
       stage.dispose(); hud.dispose(); labels.dispose();
       throw err;
@@ -233,6 +237,13 @@ export function mountScene(el, kind, spec, opts = {}) {
     let drive = null;
     if (kind === 'device' && s.card === 'composed' && s.drive) {
       try { drive = addDrive(s, { stage, labels, devBox, anchor: stage.dotAnchor }); } catch (err) { console.warn('drive layer skipped', err); }
+    }
+    // emission animator (P1-9): every device builder, through the generic hook in core/emission.js
+    let emission = null;
+    if (kind === 'device') {
+      try {
+        emission = new EmissionAnimator(stage, hud, emissionGeometry(stage, built, devBox), { reducedMotion, pumpPaths: drive?.pumpPaths || [] });
+      } catch (err) { console.warn('emission animator skipped', err); }
     }
     stage.contextLost = () => useFallback(current, 'WebGL context lost');
     hud.setReadouts(s.scalars, built.readoutKeys);
@@ -253,7 +264,7 @@ export function mountScene(el, kind, spec, opts = {}) {
     hud.setKey(pins);
     stage.afterCss = () => {
       labels.layout(el, [hud.head, hud.right, hud.controls, hud.notes, hud.banner,
-        el.querySelector('.v3-timeline'), el.querySelector('.v3-bigread'),
+        el.querySelector('.v3-timeline'), el.querySelector('.v3-bigread'), el.querySelector('.v3-emission:not([hidden])'),
         el.querySelector('.v3-inset[style*="block"]')], 30);
       hud.syncKey();
     };
@@ -407,8 +418,9 @@ export function mountScene(el, kind, spec, opts = {}) {
     };
     el.addEventListener('keydown', onKey);
 
-    state = { stage, hud, labels, built, scalebar, onKey, goBookmark, devBox, drive };
+    state = { stage, hud, labels, built, scalebar, onKey, goBookmark, devBox, drive, emission };
     el.dataset.mode = 'webgl';
+    if (emissionParams) applyEmission(emissionParams);
     stage.render();
     requestAnimationFrame(() => {
       if (!state || state.stage !== stage) return;
@@ -418,8 +430,25 @@ export function mountScene(el, kind, spec, opts = {}) {
     });
   };
 
+  // The drive rig's frozen pulse row hides while the animator runs its travelling pulse.
+  const applyEmission = (p) => {
+    const em = state?.emission;
+    if (!em) return false;
+    em.set(p);
+    const on = p.state && p.state !== 'idle';
+    state.drive?.rig.traverse((o) => { if (o.name === 'drive-pulse') o.visible = !on; });
+    el.dataset.emission = em.state;
+    return true;
+  };
+
   const api = {
-    update(next) { current = next; build(next); },
+    // A builder may accept a descriptor in place (built.patch(next) -> true: e.g. the hybrid waveguide's coupling crossfade).
+    update(next) {
+      if (state?.built?.patch && next && !next.job && state.built.patch(next)) { current = next; el.dataset.patched = String(Number(el.dataset.patched || 0) + 1); return; }
+      current = next; build(next);
+    },
+    // Emission animator (core/emission.js): {state: 'idle'|'running'|'result', beta, betaSym, betaWhat, betaShort, tau_ps, f_rep_MHz}.
+    setEmission(p = {}) { emissionParams = p.state && p.state !== 'idle' ? { ...p } : null; return applyEmission(p); },
     setTheme(mode) { el.dataset.theme = mode === 'light' ? 'light' : 'dark'; state?.stage?.requestRender(); },
     bookmark(n) { state?.goBookmark?.(n); },
     // Playhead hooks: cheap, non-rebuilding. Return false when there is nothing to scale
@@ -456,6 +485,7 @@ export function mountScene(el, kind, spec, opts = {}) {
       return { n: t.length, ratio: t.length ? t.reduce((x, y) => x + (y.base ? y.m[y.k] / y.base : 1), 0) / t.length : null };
     },
     _info() { return state?.built?.testInfo ? state.built.testInfo() : null; },
+    _emission() { return state?.emission ? state.emission.info() : null; },
     // drive layer: counts and the screen position (px in the view) of the lit probe points (pulse / beam / current path)
     _drive() {
       if (!state?.drive) return null;

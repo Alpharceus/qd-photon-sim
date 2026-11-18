@@ -15,6 +15,11 @@ Routes (registered by register(app) from server.create_app):
   GET  /api/compose/tier/fock         fsim_core.compose.tiers.fock_card_to_spec() as a composed design
   GET|POST /api/compose/scene         fsim_studio.scene_compose.describe(spec) (501 while the module is absent)
   PUT|GET /api/compose/saved-run/<card>  the last run stored beside a saved composed card (<card>.run.json), with its spec hash
+  POST /api/compose/hybrid            {spec} (structure hybrid_waveguide) -> job (hybrid_job), cached: every stage of the
+                                      hybrid_wg chain for the ON state and the OFF counterfactual (StructureResponse.extra)
+  POST /api/compose/mode_profile      {spec} (structure hybrid_waveguide) -> job (mode_profile_job), cached: |E|^2 maps of
+                                      the III-V-on-chip section and of the chip section (fsim_core.modesolver.solve through
+                                      the hybrid_wg cached solves) with the material outlines and n_eff, n_g, A_eff, Gamma_LN
   GET  /api/papers                    catalogue (fsim_core.compose.papers.list_papers)
   GET  /api/papers/<id>               card JSON + resolved device
   POST /api/papers/<id>/reproduce     job (reproduce_job), cache key = card sha256 + fsim_core hash
@@ -24,6 +29,7 @@ Routes (registered by register(app) from server.create_app):
 
 Job functions (exact entries in jobs.ALLOWED_CALLS):
   fsim_studio.api_compose:series_job      fsim_studio.api_compose:reproduce_job      fsim_studio.api_compose:pulse_end_job
+  fsim_studio.api_compose:hybrid_job      fsim_studio.api_compose:mode_profile_job
 """
 from __future__ import annotations
 
@@ -48,6 +54,10 @@ EXAMPLES_DIR = CARDS / "composed"
 SERIES_FN = "fsim_studio.api_compose:series_job"
 REPRODUCE_FN = "fsim_studio.api_compose:reproduce_job"
 PULSE_END_FN = "fsim_studio.api_compose:pulse_end_job"
+HYBRID_FN = "fsim_studio.api_compose:hybrid_job"
+MODE_PROFILE_FN = "fsim_studio.api_compose:mode_profile_job"
+HYBRID_KIND = "hybrid_waveguide"
+MODE_MAP_MAX = (128, 96)          # (nx, ny) cap of a returned |E|^2 map: display only, the integrals use the full grid
 CENTRAL_NOTE = "ranged leaves replaced by their declared central value (lin midpoint, log geometric mean); not a prediction"
 
 SAVED_RUN_MAX_BYTES = 4_000_000
@@ -528,6 +538,113 @@ def pulse_end_job(spec, phonons=True, radiative=True):
     return optimum.pulse_end_occupation(spec, bool(phonons), bool(radiative))
 
 
+# ------------------------------------------------------------------ hybrid waveguide (wg-ui-2)
+_TAG_ORDER = {"V": 0, "DR": 1, "E": 2, "A": 3}
+_HWG_GEOM_KEYS = ("platform", "beam_material", "w_beam_nm", "t_beam_nm", "w_sin_nm", "t_sin_nm", "t_ln_nm", "ln_profile",
+                  "ln_etch_nm", "w_ln_nm", "t_gap_nm", "ln_cut", "pol", "cladding", "dn_sin", "res_nm")
+
+
+def _hybrid_parts(spec):
+    """(sent, structure values, Leaf map, em, T_K, lambda_nm) of a hybrid_waveguide spec at its central values."""
+    from fsim_studio import scene_compose as sc
+    from fsim_core.compose import registry
+    registry.ensure_loaded()
+    sblk, mblk = spec.get("structure") or {}, spec.get("material") or {}
+    if sblk.get("kind") != HYBRID_KIND:
+        raise ValueError(f"structure kind must be {HYBRID_KIND}, got {sblk.get('kind')!r}")
+    sent = registry.get("structure", HYBRID_KIND)
+    vals = sc._resolve_block("structure", sblk, sent)
+    em, T_K = sc._material_em(spec, mblk)
+    return sent, {k: v[0] for k, v in vals.items()}, {k: v[1] for k, v in vals.items()}, em, T_K, float(em.lambda_nm)
+
+
+def _widest(tags):
+    tags = [t for t in tags if t in _TAG_ORDER]
+    return max(tags, key=_TAG_ORDER.get) if tags else "A"
+
+
+def hybrid_job(spec):
+    """Every stage of the hybrid_wg chain for the spec's geometry: the ON state and the OFF counterfactual, both from ONE
+    StructureResponse (extra["on"], extra["off"]), plus the response notes and the widest tag of the geometry inputs."""
+    from fsim_studio import scene_compose as sc
+    sent, sv, leaves, em, T_K, lam = _hybrid_parts(spec)
+    try:
+        resp = sent.response(sv, em, T_K, 0.75)
+    except ValueError as err:             # an input the structure refuses (e.g. a taper tip wider than the beam): its own reason
+        return {"kind": HYBRID_KIND, "lambda_nm": lam, "T_K": T_K, "coupling": int(float(sv["coupling"])), "incompatible": str(err)}
+    ex = dict(getattr(resp, "extra", {}) or {})
+    out = {"kind": HYBRID_KIND, "lambda_nm": lam, "T_K": T_K, "coupling": int(float(sv["coupling"])),
+           "geometry_tag": _widest([leaves[k].tag for k in _HWG_GEOM_KEYS if k in leaves]),
+           "F_bg_tag": leaves["F_bg"].tag, "notes": list(resp.notes or ()), "tag_floor": getattr(resp, "tag_floor", None)}
+    if ex.get("incompatible") or "on" not in ex:
+        out["incompatible"] = str(ex.get("incompatible") or (resp.notes or ["the chain did not resolve"])[0])
+        return out
+    out.update(on=ex["on"], off=ex["off"], platform=ex.get("platform"), geometry=ex.get("geometry"))
+    del sc
+    return out
+
+
+def _downsample(a, cap):
+    import numpy as np
+    sx = max(1, int(np.ceil(a.shape[0] / cap[0])))
+    sy = max(1, int(np.ceil(a.shape[1] / cap[1])))
+    return a[::sx, ::sy], sx, sy
+
+
+def _mode_map(m, rects, window, label, extra):
+    """|E|^2 = e_t^2 + e_z^2 (max 1) on a capped grid, with the painted rectangles clipped to the window (nm)."""
+    import numpy as np
+    I = m.e_t ** 2 + m.e_z ** 2
+    I = I / float(I.max())
+    Id, sx, sy = _downsample(I, MODE_MAP_MAX)
+    x0, x1, y0, y1 = window
+    outl = []
+    for r in rects:
+        a0, a1, b0, b1 = max(r.x0, x0), min(r.x1, x1), max(r.y0, y0), min(r.y1, y1)
+        if a1 > a0 and b1 > b0:
+            outl.append({"name": r.name, "material": str(r.material), "x0": a0, "x1": a1, "y0": b0, "y1": b1})
+    return {"label": label, "x_nm": [float(v) for v in m.grid.x[::sx]], "y_nm": [float(v) for v in m.grid.y[::sy]],
+            "I": [[round(float(v), 4) for v in row] for row in np.asarray(Id).T],      # rows = y, columns = x (Plotly z)
+            "grid_nm": [float(m.grid.dx), float(m.grid.dy)], "shown_every": [sx, sy], "outlines": outl,
+            "window_nm": [float(v) for v in window], "n_eff": float(m.n_eff), **extra}
+
+
+def mode_profile_job(spec):
+    """|E|^2 maps of the III-V-on-chip section (where the dot emits) and of the chip section (where the photon travels),
+    from fsim_core.modesolver.solve through the cached hybrid_wg solves, with the section numbers of the chain."""
+    from fsim_core import hybrid_wg
+    from fsim_core.compose import structures as st
+    sent, sv, leaves, em, T_K, lam = _hybrid_parts(spec)
+    why = st.hybrid_waveguide_incompatibility(em, {"beam_material": sv["beam_material"]}, T_K)
+    if why:
+        return {"kind": HYBRID_KIND, "incompatible": why}
+    try:                                  # a geometry with no guided mode is a named reason, as in the structure response
+        chip, beam, pol, res = st.hybrid_waveguide_geometry(st._V(sent, sv))
+        res_eff = res or hybrid_wg.default_res(lam)
+        dip = (1.0, 0.0, 0.0) if pol == "TE" else (0.0, 1.0, 0.0)
+        s3 = hybrid_wg.iiiv_section_mode(chip, beam, lam, pol, res, dip, n_host=em.n_host)
+        sc = hybrid_wg.chip_section_mode(chip, beam, lam, pol, res)
+        m3, _ = hybrid_wg._fund(chip, beam, lam, pol, res_eff, True)
+        mc, _ = hybrid_wg._fund(chip, beam, lam, pol, res_eff, False)
+    except ValueError as err:
+        return {"kind": HYBRID_KIND, "incompatible": f"the mode solve failed: {err}"}
+    sec3 = hybrid_wg.section(chip, beam, lam, True)
+    secc = hybrid_wg.section(chip, beam, lam, False)
+    tag = _widest([leaves[k].tag for k in _HWG_GEOM_KEYS if k in leaves])
+    fin = lambda x: None if x is None or not math.isfinite(float(x)) else float(x)   # noqa: E731
+    beam_map = _mode_map(m3, sec3.rects, sec3.window, "III-V beam on the chip (the dot emits here)", {
+        "n_g": fin(s3["n_g"]), "n_g_material_dispersive": fin(s3["n_g_material_dispersive"]), "A_eff_um2": fin(s3["A_eff_um2"]),
+        "beam_fraction": fin(s3["beam_fraction"]), "mode_count": int(s3["mode_count"]), "dot_xy_nm": list(s3["dot_xy_nm"])})
+    chip_map = _mode_map(mc, secc.rects, secc.window, "chip guide (the photon travels here)", {
+        "n_g": fin(sc["n_g"]), "n_g_frozen": fin(sc["n_g_frozen"]), "Gamma_LN_E2": fin(sc["Gamma_LN_E2"]),
+        "Gamma_LN_EO": fin(sc["Gamma_LN_EO"]), "mode_count": int(sc["mode_count"]),
+        "mode_count_capped": bool(sc["mode_count_capped"]), "n_LN_seen": fin(sc["n_LN_seen"])})
+    return {"kind": HYBRID_KIND, "lambda_nm": lam, "pol": pol, "res_nm": float(res_eff), "tag": tag,
+            "source": "semi-vectorial finite-difference mode solve (Stern, IEE Proc. J 135, 56 (1988)) of the entered geometry",
+            "sections": {"beam": beam_map, "chip": chip_map},
+            "hybridisation_warning": sc.get("hybridisation_warning")}
+
+
 def _model_series(paper, spec) -> list:
     """The engine's model curve for every paper series entry (central point of every other leaf)."""
     from fsim_core.compose import engine
@@ -716,6 +833,22 @@ def register(app):
     def compose_scene_post():
         body = _body()
         return _scene(body.get("spec"), body.get("display"))
+
+    def _hybrid_submit(fn, label, eta):
+        body = _body()
+        spec, _res = _valid_spec(body)
+        if (spec.get("structure") or {}).get("kind") != HYBRID_KIND:
+            raise ComposeError(f"this view needs the {HYBRID_KIND} structure", 422)
+        resp = _submit(fn, {"spec": spec}, eta, label)
+        return _out(resp, 200 if resp.get("cached") else 202)
+
+    @app.post("/api/compose/hybrid")
+    def compose_hybrid():
+        return _hybrid_submit(HYBRID_FN, "hybrid", 6.0)
+
+    @app.post("/api/compose/mode_profile")
+    def compose_mode_profile():
+        return _hybrid_submit(MODE_PROFILE_FN, "mode-profile", 6.0)
 
     @app.get("/api/compose/examples")
     def compose_examples():

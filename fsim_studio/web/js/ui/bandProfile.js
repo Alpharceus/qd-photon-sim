@@ -94,6 +94,17 @@ export function bandPanel(entry, getLeaf) {
     "aria-label": `Band-edge profile of ${entry.label}: ${band.dot} in ${band.barrier}, E_g ${fmt(Eg)} eV, offsets dE_c ${fmt(dEc * 1000)} meV and dE_v ${fmt(dEv * 1000)} meV, transition ${fmt(EX)} eV` });
   const line = (x1, y1, x2, y2, cls) => svg.append(svgEl("path", { d: `M ${x1} ${y1} L ${x2} ${y2}`, class: cls }));
   const text = (x, y, s, cls = "bp-t", anchor = "start") => { const t = svgEl("text", { x, y, class: cls, "text-anchor": anchor }); t.textContent = s; svg.append(t); return t; };
+  // P2-5: symbol labels typeset in the SVG itself: a base, a true subscript (smaller, lowered), then the rest of the line.
+  // The text content reads the same as before ("ΔEc = ...", "Eg,barrier = ...").
+  const symText = (x, y, base, sub, rest, cls = "bp-t", anchor = "start") => {
+    const t = svgEl("text", { x, y, class: `${cls} bp-sym`, "text-anchor": anchor });
+    const b = svgEl("tspan", { class: "bp-sym-base" }); b.textContent = base;
+    const s = svgEl("tspan", { class: "bp-sub", dy: "3.5", "font-size": "0.78em" }); s.textContent = sub;
+    const r = svgEl("tspan", { dy: "-3.5" }); r.textContent = rest;
+    t.append(b, s, r);
+    svg.append(t);
+    return t;
+  };
 
   // axes: energy ticks on the left (relative to the dot valence-band edge), growth axis in nm along the bottom
   line(PADL, PADT, PADL, H - PADB, "bp-axis");
@@ -141,18 +152,18 @@ export function bandPanel(entry, getLeaf) {
   const xo = X(-Z_HALF_NM) + 12;
   dim(xo, Y(Eg), Y(cbBar));
   const smallC = Math.abs(Y(Eg) - Y(cbBar)) < 26, smallV = Math.abs(Y(0) - Y(vbBar)) < 26;   // a short offset: label beside it, off the edge line
-  text(xo + 8, smallC ? Y(cbBar) + 18 : (Y(Eg) + Y(cbBar)) / 2 + 4, flags.hard_wall ? `ΔEc ≈ ${fmt(dEc * 1000)} meV ${tg(sel.dEc)}, effectively infinite` : `ΔEc = ${fmt(dEc * 1000)} meV ${tg(sel.dEc)}`, "bp-t bp-off");
+  symText(xo + 8, smallC ? Y(cbBar) + 18 : (Y(Eg) + Y(cbBar)) / 2 + 4, "ΔE", "c", flags.hard_wall ? ` ≈ ${fmt(dEc * 1000)} meV ${tg(sel.dEc)}, effectively infinite` : ` = ${fmt(dEc * 1000)} meV ${tg(sel.dEc)}`, "bp-t bp-off");
   dim(xo, Y(0), Y(vbBar));
-  text(xo + 8, smallV ? Y(vbBar) + 18 : (Y(0) + Y(vbBar)) / 2 + 4, flags.hard_wall ? `ΔEv ≈ ${fmt(dEv * 1000)} meV ${tg(sel.dEv)}, effectively infinite` : `ΔEv = ${fmt(dEv * 1000)} meV ${tg(sel.dEv)}`, "bp-t bp-off");
-  text(X(-Z_HALF_NM) + 8, Y(cbBar) - 6, `Eg,barrier = ${fmt(Egb)} eV ${tg(band.Eg_barrier)}`, "bp-t bp-off");
-  text(xo + 8, Y(Eg / 2) + 4, `Eg,dot = ${fmt(Eg)} eV ${tg(sel.Eg)}`, "bp-t bp-off");
+  symText(xo + 8, smallV ? Y(vbBar) + 18 : (Y(0) + Y(vbBar)) / 2 + 4, "ΔE", "v", flags.hard_wall ? ` ≈ ${fmt(dEv * 1000)} meV ${tg(sel.dEv)}, effectively infinite` : ` = ${fmt(dEv * 1000)} meV ${tg(sel.dEv)}`, "bp-t bp-off");
+  symText(X(-Z_HALF_NM) + 8, Y(cbBar) - 6, "E", "g,barrier", ` = ${fmt(Egb)} eV ${tg(band.Eg_barrier)}`, "bp-t bp-off");
+  symText(xo + 8, Y(Eg / 2) + 4, "E", "g,dot", ` = ${fmt(Eg)} eV ${tg(sel.Eg)}`, "bp-t bp-off");
   if (flags.hard_wall) text(X(Z_HALF_NM) - 2, Y(cbBar) + 14, "barriers broken: effectively infinite (hard wall)", "bp-note", "end");
   // well width, to scale
   const yd = Y(vbBar) + 11;
   line(wellX0, yd, wellX1, yd, "bp-dim");
   line(wellX0, yd - 4, wellX0, yd + 4, "bp-dim");
   line(wellX1, yd - 4, wellX1, yd + 4, "bp-dim");
-  text((wellX0 + wellX1) / 2, yd + 14, `l_z = ${fmt(lz)} nm`, "bp-t", "middle");
+  symText((wellX0 + wellX1) / 2, yd + 14, "ℓ", "z", ` = ${fmt(lz)} nm`, "bp-t", "middle");
   // flags are on the picture, not hidden in a tooltip
   const notes = [];
   if (flags.polar) notes.push("polar: tilted dot (schematic tilt [A]), e and h at opposite interfaces");

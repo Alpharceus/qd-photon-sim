@@ -3,6 +3,15 @@
     Gamma = Gamma0 (F_bg + F_P L)          radiative rate into the photon channel   [DR]
     beta  = (beta0 F_bg + F_P L)/(F_bg + F_P L)                                      [DR]
     k_nr                                   photonless loss, kept separate (not Purcell-enhanced)
+    Gamma_XX = ratio Gamma0 (F_bg + F_P L_XX)  biexciton radiative rate (wg-hom-electrical) [A]
+
+The XX line (XX -> X, detuned from the X line by delta_xx_meV = -E_b) sees the same structure: F_bg always (the broadband
+decay into everything except the cavity mode), the cavity channel through its own overlap L_XX = 1 for broadband structures
+(kappa None) and L_XX = cavity_transmission(det_XX, w_XX, kappa) otherwise, det_XX = detuning + 1e3 delta_xx_meV (XX line minus
+mode) and w_XX = hbar (ratio (Gamma_bg + k_nr) + (Gamma + k_nr) + gamma*) (the XX level's non-cavity decay, the final-state X
+total decay including its Purcell channel, the X pure dephasing) [A]. F_P is taken at the X wavelength (no structure exposes
+F_P(lambda); a slow-light PhC waveguide near its band edge would be dispersive on the E_b scale, not modelled) [A]. Phonon
+dressing of L_XX exactly where the X line is dressed [A]. k_XX = ratio k_nr is unchanged.
 
 r4-cavity A (corrected by the r4 review, item A): for a COMPUTED / simulated F_P (StructureResponse.F_P_source) the cavity
 channel sees the WHOLE phonon-dressed emission spectrum once, F_P L -> F_P L_spec with
@@ -77,6 +86,20 @@ class RatesEx(Rates):
     L_spec: float = 0.0                     # r4 review A: full spectral overlap (Z L + t_sb)/(Z + sb) (= L when the dressing is off)
     ph_model: object = None                 # PhononParams when the cavity channel is phonon dressed (apply_pump recomputes L_spec), else None
     T_K: float = 0.0
+    Gamma_XX_ns: Optional[float] = None     # biexciton radiative rate ratio Gamma0 (F_bg + F_P L_XX); None = not computed (hand-built rt)
+    L_XX: float = 1.0                       # cavity overlap of the XX line (1 = broadband)
+    detuning_XX_ueV: float = 0.0            # XX line minus cavity mode
+    gamma_xx_ratio: float = 0.0             # the bare ratio used (kept so apply_pump can recompute)
+
+
+def _xx_overlap(det_XX_ueV, w_XX_ueV, kappa_ueV, ph_model, T_K):
+    """L_XX of the XX line: the cavity Lorentzian at the XX line, phonon dressed like the X line when ph_model is set."""
+    L_XX = float(cavity_transmission(det_XX_ueV, w_XX_ueV, kappa_ueV))
+    if ph_model is not None:
+        from .observables import cavity_sideband_parts
+        Z, t_sb, sb = cavity_sideband_parts(ph_model, float(T_K), kappa_ueV * 1e-3, det_XX_ueV * 1e-3, w_XX_ueV * 1e-3)
+        L_XX = (Z * L_XX + t_sb) / (Z + sb)
+    return L_XX
 
 
 def apply_pump(rt: RatesEx, P_ns: float) -> RatesEx:
@@ -107,9 +130,15 @@ def apply_pump(rt: RatesEx, P_ns: float) -> RatesEx:
     FPL = F_P * L_spec
     Gamma = G0 * (F_bg + FPL)
     beta = (float(rt.beta0) * F_bg + FPL) / (F_bg + FPL)
+    xx = {}
+    if rt.Gamma_XX_ns is not None:               # the XX line width also carries P and the pumped final-state Gamma
+        ratio = float(rt.gamma_xx_ratio)
+        w_XX = h * (ratio * (float(rt.Gamma_bg_ns) + k) + (Gamma + k) + gs) + h * P
+        L_XX = _xx_overlap(float(rt.detuning_XX_ueV), w_XX, float(rt.kappa_ns) * h, rt.ph_model, rt.T_K)
+        xx = {"L_XX": L_XX, "Gamma_XX_ns": (ratio * G0) * (F_bg + F_P * L_XX)}
     return _dc_replace(rt, Gamma_ns=Gamma, L=L, L_spec=L_spec, L_ph=(L_spec / L if L > 0.0 else 1.0),
                        F_P_eff=FPL, beta=beta, dot_linewidth_ueV=w_dot,
-                       linewidth_ueV=h * (Gamma + k + gs + P),
+                       linewidth_ueV=h * (Gamma + k + gs + P), **xx,
                        notes=tuple(rt.notes) + (f"cw pump P = {P:.4g}/ns added to the dot line width seen by the cavity (L = {L:.4g})",))
 
 
@@ -153,6 +182,16 @@ def combine(em: EmitterModel, sr: StructureResponse, T_K: float) -> RatesEx:
     beta = (float(sr.beta0) * F_bg + FPL) / (F_bg + FPL)
     Gamma_bg = G0 * F_bg
 
+    # wg-hom-electrical: biexciton radiative rate through the same structure (module doc)
+    ratio = float(em.gamma_xx_ratio)
+    det_XX_ueV = detuning_ueV + 1e3 * float(em.delta_xx_meV)          # XX line minus mode; delta_xx_meV = -E_b
+    if has_cav:
+        w_XX_ueV = h * (ratio * (G0 * F_bg + k) + (Gamma + k) + gs)
+        L_XX = _xx_overlap(det_XX_ueV, w_XX_ueV, kappa_ueV, ph_model, T_K)
+    else:
+        L_XX = 1.0
+    Gamma_XX = (ratio * G0) * (F_bg + F_P * L_XX)                       # this operation order: exact when F_bg = 1, F_P = 0
+
     kappa_ns = float(lb.mev_to_rate(sr.kappa_meV)) if has_cav else None
     if sr.g_meV is not None:
         g_ns = float(lb.mev_to_rate(sr.g_meV))
@@ -162,6 +201,10 @@ def combine(em: EmitterModel, sr: StructureResponse, T_K: float) -> RatesEx:
         g_ns = 0.0
 
     notes = [f"gamma* convention: {GAMMA_STAR_CONVENTION}"]
+    if F_bg + F_P * L_XX != 1.0:
+        where = (f"L_XX = {L_XX:.4g} (XX line {det_XX_ueV * 1e-3:+.3g} meV from the mode; F_P taken at the X wavelength)"
+                 if has_cav else "L_XX = 1 (broadband)")
+        notes.append(f"biexciton radiative rate: Gamma_XX = ratio Gamma0 (F_bg + F_P L_XX) with {where} [A]")
     if L_ph != 1.0:
         notes.append(f"phonon-dressed cavity channel: Gamma_cav = Gamma0 F_P L_spec with L_spec = (Z L + t_sb)/(Z + sb) = {L_spec:.4g} "
                      f"(L_spec/L = {L_ph:.4g}; computed F_P is the ZPL-only cavity number; the sideband share decays through F_bg) [DR]")
@@ -182,4 +225,5 @@ def combine(em: EmitterModel, sr: StructureResponse, T_K: float) -> RatesEx:
                    kappa_ns=kappa_ns, detuning_ueV=detuning_ueV, cav_minus_dot_ns=cav_minus_dot,
                    Gamma_bg_ns=Gamma_bg, Gamma0_ns=G0, linewidth_ueV=h * (Gamma + k + gs),
                    dot_linewidth_ueV=w_dot, beta0=float(sr.beta0), L_ph=L_ph, L_spec=L_spec,
-                   ph_model=ph_model, T_K=float(T_K))
+                   ph_model=ph_model, T_K=float(T_K), Gamma_XX_ns=Gamma_XX, L_XX=L_XX,
+                   detuning_XX_ueV=det_XX_ueV, gamma_xx_ratio=ratio)

@@ -34,6 +34,25 @@ export function displayUnit(u) {
   return out.join(NB);
 }
 
+// P2-6: SI-prefix auto-scaling for display ("0.001018 µA" reads "1.018 nA"). Only plain prefixable units are rescaled;
+// anything else (and any value already in [1, 1000)) passes through unchanged. Display only: inputs keep the stored unit.
+const PREFIX = [["p", 1e-12], ["n", 1e-9], ["µ", 1e-6], ["m", 1e-3], ["", 1], ["k", 1e3], ["M", 1e6], ["G", 1e9]];
+const SCALABLE = { A: "A", W: "W", V: "V", Hz: "Hz", s: "s" };
+export function autoScale(v, unit) {
+  const u = displayUnit(unit);
+  if (typeof v !== "number" || !Number.isFinite(v) || v === 0) return { value: v, unit: u };
+  const m = String(u).match(/^(p|n|µ|m|k|M|G)?(A|W|V|Hz|s)$/);
+  if (!m) return { value: v, unit: u };
+  const base = (PREFIX.find((p) => p[0] === (m[1] || ""))?.[1]) ?? 1;
+  const si = v * base;
+  const a = Math.abs(si);
+  if (Math.abs(v) >= 1 && Math.abs(v) < 1000) return { value: v, unit: u };
+  let best = PREFIX[4];
+  for (const p of PREFIX) if (a >= p[1] * 0.9995) best = p;
+  if (m[2] === "s" && best[1] > 1) best = PREFIX[4];          // no ks / Ms
+  return { value: si / best[1], unit: `${best[0]}${SCALABLE[m[2]]}` };
+}
+
 /** Notation in prose notes: Z^2 -> Z², "x Z" -> "×Z" (a multiplication sign, not the letter x). `$...$` math is left to KaTeX. */
 export function displayNotation(t) {
   const fix = (x) => x

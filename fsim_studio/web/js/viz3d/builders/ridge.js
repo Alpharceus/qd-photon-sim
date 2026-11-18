@@ -5,6 +5,10 @@
 import * as THREE from 'three';
 import { layerMaterial, glowMaterial, coneMaterial, outline, box, fatLine, breakMark, makeMagnifier, nice } from './common.js';
 import { lambdaToRGB } from '../core/colormap.js';
+import { fieldLabel, knownField } from '../../ui/labels.js';
+
+// layer ids ('barrier_lower') read as words on the canvas; the id stays in the pickable tooltip title
+const layerWords = (name) => (knownField(name) ? fieldLabel(name) : String(name).replace(/_/g, ' '));
 
 function decodeMode(mode, rgb) {
   const raw = atob(mode.data);
@@ -197,7 +201,7 @@ export function buildRidge(spec, ctx) {
       continue;
     }
     const lyY = Ly.name === 'matrix_lower' ? mid - 0.06 : Ly.name === 'matrix_upper' ? mid + 0.06 : mid;
-    labels.add(optical, [lx, lyY, 0], `${Ly.name} · ${nice(Ly.t_nm, 4)} nm · n ${Ly.n.toFixed(3)}`, { tag: Ly.tag, sub: Ly.material });
+    labels.add(optical, [lx, lyY, 0], `${layerWords(Ly.name)} · ${nice(Ly.t_nm, 4)} nm · n ${Ly.n.toFixed(3)}`, { tag: Ly.tag, sub: Ly.material });
   }
   labels.add(root, [W / 2 + pad * 0.55, floorY + 0.02, -L * 0.42], `etch ${nice(g.etch_depth_nm, 4)} nm · floor ${nice(g.etch_floor_nm, 4)} nm < dot plane ${nice(dot.y_nm, 4)} nm`,
     { priority: 80, tag: 'A', sub: g.etch_through_dot ? 'etch removes dot layer; sidewalls not modelled' : 'etch stops above the dot layer' });

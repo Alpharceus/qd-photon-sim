@@ -48,6 +48,8 @@ export function composeBeam(stage, parent, from, dir, len, glowR) {
   glow.name = 'emission-glow';
   stage.markBloom(glow, 2.5);
   parent.add(line, glow);
+  // the emission animator (core/emission.js) sends in-mode photons out along this beam
+  (stage.outputModes || (stage.outputModes = [])).push({ from: a.clone(), dir: d.clone(), len });
 }
 
 // Zig-zag break mark running round a cylinder of radius r at height y (hugs the

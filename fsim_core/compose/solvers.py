@@ -12,9 +12,15 @@ RatesEx) onto it:
                        fluorescence from lindblad.build_system(levels=2, omega) + g2_tau.
   lindblad_incoherent  S3d scheme (G, X, R): pump G->R during the window, R->X at 1/tau_cap,
                        X->G at Gamma (+k), dephasing gamma*. g2 from lindblad.pulsed_counting;
-                       HOM from lindblad.indistinguishability started in |R> (instantaneous
-                       loading, window re-excitation ignored [A]). Anchor (brief 2.3):
+                       HOM (wg-hom-electrical) from lindblad.profile_indistinguishability: the whole-stream
+                       overlap Int Int |G1|^2 / N^2 with the pump ON during the window (the same piecewise-
+                       constant Liouvillians as the counting hierarchy, recapture excluded), started in |G> at
+                       the pump onset [A] and decaying under the HOM generator after it, so loading-time
+                       jitter, window re-excitation and pump dephasing enter. The prepared-state value
+                       (lindblad.indistinguishability started in |R>, the tau_on -> 0 limit) is kept as
+                       extra["hom_I_prepared"]. Anchor (brief 2.3, tau_on -> 0):
                        I = [g_r/(g_r + Gamma_t)] Gamma_t/(Gamma_t + gamma*) with g_r = 1/tau_cap.
+                       The opt-in reservoir ladder keeps the single-pair prepared-state HOM.
                        FX2b extensions (all off by default = the scheme above, bit-for-bit):
                        * p_refill, tau_refill (trap refilling [A]): each radiative emission is followed with
                          probability p by a dark state W that recaptures a second, uncorrelated pair at
@@ -200,6 +206,12 @@ def _p_trion(plan) -> float:
     return float(plan.inputs.get("p_trion", 0.0) or 0.0)
 
 
+def _gamma_xx(em, rt) -> float:
+    """Biexciton radiative rate: rt.Gamma_XX_ns (rates.combine) or, for a hand-built rt without it, ratio x Gamma0."""
+    g = getattr(rt, "Gamma_XX_ns", None)
+    return float(g) if g is not None else float(em.gamma_xx_ratio) * float(rt.Gamma0_ns)
+
+
 def _series_xy(x, y, unit_x="ns"):
     return {"x": [float(v) for v in x], "y": [float(v) for v in y], "x_unit": unit_x}
 
@@ -355,7 +367,7 @@ class RateSolver(Solver):
 
     def _rates(self, plan, em, rt):
         gX = float(rt.Gamma_ns)
-        gXX = float(em.gamma_xx_ratio) * float(rt.Gamma0_ns)    # XX is not Purcell-enhanced [A]
+        gXX = _gamma_xx(em, rt)          # ratio Gamma0 (F_bg + F_P L_XX): the XX line sees the structure (rates.combine) [A]
         kX = float(rt.k_nr_ns)
         if plan.timing == "cw":
             kX = kX + float(plan.k_esc_on_ns)          # cw: the bias-on escape acts all the time (0 by default)
@@ -530,7 +542,7 @@ class LindbladSolver(Solver):
         delta = rs.tpe_detuning_ns(dxx)
         gs = float(rt.gamma_star_ns)
         kX = float(rt.k_nr_ns)
-        casc = rs.Cascade(float(rt.Gamma_ns), float(em.gamma_xx_ratio) * float(rt.Gamma0_ns), k_X_ns=kX,
+        casc = rs.Cascade(float(rt.Gamma_ns), _gamma_xx(em, rt), k_X_ns=kX,       # Gamma_XX = ratio Gamma0 (F_bg + F_P L_XX)
                           k_XX_ns=kX * float(em.gamma_xx_ratio),
                           deph=((gs, (0.0, 1.0, 0.0)),) if gs > 0 else (), delta_ns=delta)
         area_fn = getattr(rs, "_tpe_area_cached", None)
@@ -733,7 +745,7 @@ class IncoherentLindbladSolver(Solver):
     name = "lindblad_incoherent"
     label = "Lindblad (incoherent pump, S3d)"
     summary = ("Three-level G-X-R scheme: incoherent pump into the reservoir R for the window, R->X at "
-               "1/tau_cap, X->G radiative. Pulsed g2 by the counting hierarchy; HOM with capture jitter.")
+               "1/tau_cap, X->G radiative. Pulsed g2 by the counting hierarchy; HOM with pump-window and capture jitter.")
 
     def supports(self, plan, em, rt):
         if plan.family not in ("incoherent", "electrical"):
@@ -786,7 +798,7 @@ class IncoherentLindbladSolver(Solver):
         relax = float(plan.relax_ns)
         if em is not None:
             ratio = float(em.gamma_xx_ratio)
-            gXX = ratio * float(rt.Gamma0_ns)
+            gXX = _gamma_xx(em, rt)      # ratio Gamma0 (F_bg + F_P L_XX) (rates.combine)
         else:
             ratio = float(plan.inputs.get("gamma_xx_ratio", 2.0))
             gXX = ratio * Gam
@@ -897,11 +909,30 @@ class IncoherentLindbladSolver(Solver):
             out = lb.pulsed_counting(L_on, L_off, J, dim, tau_on, period - tau_on, gate_ns=plan.gate_ns)
         A = np.sqrt(Gam) * e(0, 1)
         rho0 = e(2, 2) if with_res else e(1, 1)
-        I = lb.indistinguishability(L_hom, dim, rho0, A)
+        I_prep = float(lb.indistinguishability(L_hom, dim, rho0, A))     # prepared-state value = the tau_on -> 0 limit
+        # wg-hom-electrical: whole-stream overlap with the pump ON during the window (QRT on the piecewise-constant
+        # Liouvillians of the counting hierarchy, recapture excluded as above); L_win = L_hom for an unshaped plan
+        c_win = list(c_ops_hom_base) + ([np.sqrt(k_on) * e(0, 1)] if (extra_el and k_on > 0.0) else [])
+        L_win = lb.liouvillian(H0, c_win) if extra_el else L_hom
+        hom_cells = list(zip(*_plan_cells(plan, r, tau_on))) if extra_el else [(tau_on, r)]
+        D_hom = lb.dissipator(e(iP, 0))
+        reasons = ["HOM = whole-stream overlap Int Int |G1|^2 / N^2 with the pump on during the window (loading-time "
+                   "jitter and window re-excitation included); the dot is empty at the pump onset [A]"]
+        try:                                                    # same guard as the jc site: a failed HOM is NaN + reason
+            I, hinfo = lb.profile_indistinguishability([(dt, L_win + rk * D_hom) for dt, rk in hom_cells], L_hom, dim, A,
+                                                       rho0=e(0, 0), tol=_HOM_TOL, max_doublings=_HOM_DOUBLINGS,
+                                                       return_info=True)
+            I = float(I)
+        except Exception as ex:                                 # noqa: BLE001
+            I, hinfo = NAN, {"error": f"{type(ex).__name__}: {ex}"}
+            reasons.append(f"lindblad_incoherent HOM failed: {type(ex).__name__}: {ex}")
         g2_sig = float(out["g2"])
         rho_sig = 1.0 - bg
         g2 = 1.0 - rho_sig ** 2 * (1.0 - g2_sig) if bg > 0.0 else g2_sig   # uncorrelated background (Brouri form)
-        reasons = ["HOM assumes instantaneous loading at t = 0 (window re-excitation ignored) [A]"]
+        p_left = 1.0 - float(np.real(out["rho_period"][0, 0]))
+        if p_left > 1e-3:
+            reasons.append(f"HOM: {p_left:.3g} of an excitation is still present at the next pump onset; the overlap assumes "
+                           "an empty dot and omits neighbouring-pulse terms [A]")
         F_dot, fano_notes = _pump_fano(plan)
         reasons += fano_notes
         if iW is not None:
@@ -915,6 +946,7 @@ class IncoherentLindbladSolver(Solver):
             reasons.append("periodic steady state did not converge")
         extra = {"p_loaded": 1.0 - math.exp(-r * tau_on), "g_relax_ns": (1.0 / relax if with_res else None),
                  "g2_signal": g2_sig, "p_refill": p_ref, "bg_frac": bg, "k_esc_ns": k_esc, "notes": reasons,
+                 "hom_I_prepared": I_prep, "hom": {"model": "pumped_window", **hinfo},
                  **({} if F_dot is None else {"F_dot": F_dot}), **extra_el}
         return SolverResult(g2_0=float(g2), n_ph=float(out["mean_counts"]), I_single=float(I),
                             inversion=None, extra=extra,
@@ -1207,7 +1239,8 @@ class JCSolver(Solver):
 
     def _run_incoherent_pulsed(self, plan, em, rt):
         """Rectangular incoherent pump window on the emitter in the cavity: periodic steady state of the counting hierarchy
-        (cavity-output and leaky photons both counted), HOM = cavity-output overlap of one exciton loaded at t = 0 [A]."""
+        (cavity-output and leaky photons both counted), HOM = whole-stream cavity-output overlap with the pump on during
+        the window, the dot empty at the pump onset [A] (wg-hom-electrical)."""
         r, tau_on = _interp_pump(plan, rt)
         period = 1e3 / float(plan.f_rep_MHz)
         kap, Gbg = float(rt.kappa_ns), float(rt.Gamma_bg_ns)
@@ -1219,12 +1252,23 @@ class JCSolver(Solver):
         dim, nc = s_off.dim, self.FOCK
         rho0 = np.zeros((dim, dim), dtype=complex)
         rho0[1 * nc + 0, 1 * nc + 0] = 1.0                               # |X, 0 photons>
-        reasons = ["HOM assumes instantaneous loading at t = 0 (window re-excitation ignored) [A]",
+        reasons = ["HOM = whole-stream overlap Int Int |G1|^2 / N^2 with the pump on during the window (loading-time "
+                   "jitter and window re-excitation included); the dot is empty at the pump onset [A]",
                    "HOM is the cavity-output photon overlap (leaky-mode photons excluded)"]
         if float(plan.relax_ns) > 0.0:
             reasons.append("capture / relaxation jitter (tau_cap, tau_relax) is not modelled by the jc solver")
+        p_left = 1.0 - float(np.real(out["rho_period"][0, 0]))
+        if p_left > 1e-3:
+            reasons.append(f"HOM: {p_left:.3g} of an excitation is still present at the next pump onset; the overlap assumes "
+                           "an empty dot and omits neighbouring-pulse terms [A]")
+        hom_extra = {}
         try:
-            I = float(lb.indistinguishability(s_off.L, dim, rho0, np.sqrt(kap) * s_off.ops["a"]))
+            A_cav = np.sqrt(kap) * s_off.ops["a"]
+            hom_extra["hom_I_prepared"] = float(lb.indistinguishability(s_off.L, dim, rho0, A_cav))
+            I, hinfo = lb.profile_indistinguishability([(tau_on, s_on.L)], s_off.L, dim, A_cav, rho0=rs._ground(dim),
+                                                       tol=_HOM_TOL, max_doublings=_HOM_DOUBLINGS, return_info=True)
+            I = float(I)
+            hom_extra["hom"] = {"model": "pumped_window", **hinfo}
         except Exception as ex:                                          # noqa: BLE001
             I = NAN
             reasons.append(f"jc HOM failed: {type(ex).__name__}: {ex}")
@@ -1241,7 +1285,7 @@ class JCSolver(Solver):
         b0 = float(rt.beta0)
         extra = {"p_loaded": 1.0 - math.exp(-r * tau_on), "g2_signal": g2_sig, "tau_jc_ps": float(tau_ps),
                  "tau_1e_ps": float(tau_1e), "n_cav_inst": n_cav, "n_leak_inst": n_leak,
-                 "beta": ((n_cav + b0 * n_leak) / tot) if tot > 0 else NAN, "notes": reasons,
+                 "beta": ((n_cav + b0 * n_leak) / tot) if tot > 0 else NAN, "notes": reasons, **hom_extra,
                  **({} if F_dot is None else {"F_dot": F_dot})}
         return SolverResult(g2_0=float(g2), n_ph=float(out["mean_counts"]), I_single=I, inversion=None, extra=extra,
                             valid=bool(out["converged"]),

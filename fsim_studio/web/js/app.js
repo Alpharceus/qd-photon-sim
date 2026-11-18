@@ -7,7 +7,7 @@
 //   export function update(args)     -- OPTIONAL: same workspace, new route args (e.g. a new card)
 // ctx = { state, api, navigate(hash), inspector: {field, number, close}, toast, platforms,
 //         platformOf(card), cards() }
-// Routes: #/overview, #/design/<card>, #/compare, #/results/<id>, #/explain/<topic>,
+// Routes: #/start (default), #/overview (Status: the verdict board), #/design/<card>, #/compare, #/results/<id>, #/explain/<topic>,
 //         #/story/<name>[/<step>], #/library[/<card>]
 
 import * as state from "./state.js";
@@ -20,16 +20,18 @@ import { initInspector, inspectField, inspectNumber, closeInspector, isInspector
 import { setChartTheme, loadTemplate, rerenderCharts } from "./charts/theme.js";
 import { comingSoon } from "./ui/comingSoon.js";
 
+// Rail order and groups (wg-ui-1 P1-3): Build, Validate, Learn. Start is the wordmark / rail home link, not a rail item.
 const WORKSPACES = [
-  { id: "overview", label: "Overview", icon: "overview", load: () => import("./workspaces/overview.js") },
-  { id: "design", label: "Designer", icon: "design", load: () => import("./workspaces/designer.js") },
-  { id: "compose", label: "Composer", icon: "compose", load: () => import("./workspaces/composer.js") },
-  { id: "papers", label: "Papers", icon: "papers", load: loadPapers },
-  { id: "compare", label: "Compare", icon: "compare", load: () => import("./workspaces/compare.js") },
-  { id: "results", label: "Results", icon: "results", load: () => import("./workspaces/results.js") },
-  { id: "explain", label: "Explain", icon: "explain", load: () => import("./workspaces/explain.js") },
-  { id: "story", label: "Story", icon: "story", load: () => import("./workspaces/story.js") },
-  { id: "library", label: "Library", icon: "library", load: () => import("./workspaces/library.js") },
+  { id: "start", label: "Start", icon: "start", rail: false, load: () => import("./workspaces/start.js") },
+  { id: "design", label: "Designer", icon: "design", group: "Build", tip: "Designer: the validated platform cards", load: () => import("./workspaces/designer.js") },
+  { id: "compose", label: "Composer", icon: "compose", group: "Build", tip: "Composer: any dot × structure × drive", load: () => import("./workspaces/composer.js") },
+  { id: "papers", label: "Papers", icon: "papers", group: "Validate", tip: "Papers: reproduce a published device", load: loadPapers },
+  { id: "compare", label: "Compare", icon: "compare", group: "Validate", tip: "Compare: pinned runs side by side", load: () => import("./workspaces/compare.js") },
+  { id: "results", label: "Results", icon: "results", group: "Validate", tip: "Results: campaign figures and CSV", load: () => import("./workspaces/results.js") },
+  { id: "overview", label: "Status", icon: "overview", group: "Validate", tip: "Status: the research verdict board", load: () => import("./workspaces/overview.js") },
+  { id: "explain", label: "Explain", icon: "explain", group: "Learn", tip: "Explain: interactive physics explainers", load: () => import("./workspaces/explain.js") },
+  { id: "story", label: "Story", icon: "story", group: "Learn", tip: "Story: the guided deck", load: () => import("./workspaces/story.js") },
+  { id: "library", label: "Library", icon: "library", group: "Learn", tip: "Library: literature parameter cards", load: () => import("./workspaces/library.js") },
 ];
 
 const railIcon = (name) => icon(name, { size: 22 });
@@ -88,9 +90,26 @@ const ctx = {
   platforms: PLATFORMS,
   platformOf,
   cards: () => cards,
+  recentRuns: () => readRecent(),
   // studio-p2a: re-read the card list after "Save as card" so the picker shows it at once
   refreshCards: async () => { cards = await api.getJSON("/api/cards"); syncContextBar(); return cards; },
 };
+
+// ------------------------------------------------------------------ recent runs (Start page)
+// The runs made in this browser: the run id, where it was made and the address to return to. Per-browser convenience only.
+const RECENT_KEY = "fsim-studio:recent-runs";
+const RECENT_MAX = 6;
+function readRecent() {
+  try { const a = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+function noteRun(run) {
+  if (!run?.run_id) return;
+  const rt = state.get("route") || {};
+  const where = WORKSPACES.find((w) => w.id === rt.ws)?.label || "";
+  const label = rt.ws === "design" ? state.get("card") : rt.ws === "compose" ? (rt.args?.[0] || "composed device") : "";
+  const list = [{ run_id: run.run_id, where, label, hash: location.hash || "#/start", at: new Date().toISOString() }, ...readRecent().filter((r) => r.run_id !== run.run_id)].slice(0, RECENT_MAX);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* private window */ }
+}
 
 // ------------------------------------------------------------------ theme
 function applyTheme(mode) {
@@ -135,6 +154,12 @@ function buildContextBar() {
       },
     }, h("span.roster-rank", String(i + 1)), h("span.roster-label", p.label))));
 
+  // below 1280 px the roster tabs fold into one dropdown (P2-1)
+  const rosterSel = h("select.card-picker.roster-select#roster-select", {
+    "aria-label": "Platform roster (ranked)",
+    on: { change: (e) => { const p = PLATFORMS.find((x) => x.id === e.target.value); const first = p && cards.find((c) => c.kind === "design" && p.match(c)); if (first) ctx.navigate(`#/design/${first.name}`); } },
+  }, h("option", { value: "", disabled: true, hidden: true }, "Platform"), PLATFORMS.map((p, i) => h("option", { value: p.id }, `${i + 1} ${p.label}`)));
+
   const picker = h("select.card-picker#card-picker", {
     "aria-label": "Design card",
     // Literature (parameter) cards route to the Library page, design cards to the Designer.
@@ -161,10 +186,11 @@ function buildContextBar() {
   }, icon("present", { size: 18 }), h("span.btn-txt", "Present"));
 
   els.ctx.append(
-    h("a.wordmark", { href: "#/design/" + (state.get("card") || DEFAULT_CARD), "aria-label": "FSIM Studio home" },
+    h("a.wordmark", { href: "#/start", "aria-label": "FSIM Studio start page" },
       h("span.wm-mark", { "aria-hidden": "true" }), h("span.wm-text", "FSIM"), h("span.wm-sub", "Studio")),
     h("div.ctx-sep", { "aria-hidden": "true" }),
     rosterEl,
+    rosterSel,
     h("div.ctx-card", h("span.ctx-k", "Card"), picker),
     h("div.ctx-spacer"),
     runChip,
@@ -184,6 +210,8 @@ function syncContextBar() {
     t.setAttribute("aria-selected", on ? "true" : "false");
     t.tabIndex = 0;
   }
+  const rs = document.getElementById("roster-select");
+  if (rs) rs.value = plat ? plat.id : "";
   // The Composer and Papers own their device / paper (named in the workspace itself): the Designer's
   // card selector is out of place there, and it collided with the run chip at 1440 px.
   const ctxCard = els.ctx.querySelector(".ctx-card");
@@ -260,14 +288,20 @@ function whyPopover(anchor, run) {
 
 // ------------------------------------------------------------------ rail
 function buildRail() {
-  els.rail.append(
-    h("ul.rail-list", WORKSPACES.map((w) => h("li",
-      h("a.rail-item", { href: `#/${w.id}`, dataset: { ws: w.id }, "aria-label": w.label },
-        railIcon(w.icon), h("span.rail-label", w.label))))));
+  const items = [h("li.rail-home-li", h("a.rail-home", { href: "#/start", dataset: { ws: "start" }, "aria-label": "Start", title: "Start: tasks and recent runs" },
+    railIcon("start"), h("span.rail-cap", "Start")))];
+  let group = null;
+  for (const w of WORKSPACES.filter((x) => x.rail !== false)) {
+    if (w.group !== group) { group = w.group; items.push(h("li.rail-group", { role: "presentation" }, h("span.rail-group-cap", group))); }
+    items.push(h("li",
+      h("a.rail-item", { href: `#/${w.id}`, dataset: { ws: w.id, group: w.group }, "aria-label": w.label, title: w.tip || w.label },
+        railIcon(w.icon), h("span.rail-label", w.label))));
+  }
+  els.rail.append(h("ul.rail-list", items));
 }
 
 function syncRail(ws) {
-  for (const a of els.rail.querySelectorAll(".rail-item")) {
+  for (const a of els.rail.querySelectorAll(".rail-item, .rail-home")) {
     const on = a.dataset.ws === ws;
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     if (a.dataset.ws === "design") a.href = `#/design/${state.get("card") || DEFAULT_CARD}`;
@@ -278,8 +312,8 @@ function syncRail(ws) {
 function parseHash() {
   const raw = (location.hash || "").replace(/^#\/?/, "");
   const parts = raw.split("/").filter(Boolean).map(decodeURIComponent);
-  // Landing route: an empty hash opens the verdict board.
-  const ws = parts[0] || "overview";
+  // Landing route: an empty hash opens the Start page (the verdict board is #/overview, "Status").
+  const ws = parts[0] || "start";
   return { ws, args: parts.slice(1) };
 }
 
@@ -304,7 +338,7 @@ async function route() {
   if (!WORKSPACES.some((w) => w.id === r.ws)) { showNotFound(r); return; }
   let ws = r.ws;
   let args = r.args;
-  if (!location.hash || location.hash === "#" || location.hash === "#/") history.replaceState(null, "", "#/overview");
+  if (!location.hash || location.hash === "#" || location.hash === "#/") history.replaceState(null, "", "#/start");
   if (ws === "design") {
     const draftOk = args[0] === UNSAVED_CARD && !!state.get("draft");
     if (!args[0] || (!draftOk && cards.length && !cards.some((c) => c.name === args[0] && c.kind === "design"))) {
@@ -360,7 +394,7 @@ function showNotFound(r) {
       icon("warn", { size: 28 }),
       h("h1.ws-title#nf-h", "Page not found"),
       h("p.nf-msg", "There is no page at ", h("code", location.hash || "#/"), ". The address may be mistyped or from an older version of the Studio."),
-      h("a.btn.btn-outline.nf-home", { href: "#/overview" }, icon("overview", { size: 16 }), "Back to the Overview"),
+      h("a.btn.btn-outline.nf-home", { href: "#/start" }, icon("start", { size: 16 }), "Back to the Start page"),
       h("ul.nf-links", { "aria-label": "Workspaces" }, WORKSPACES.map((w) => h("li", h("a.btn.btn-quiet", { href: `#/${w.id}` }, w.label)))))));
 }
 
@@ -384,6 +418,7 @@ async function boot() {
   initInspector(els.insp);
   state.on("theme", applyTheme);
   state.on("run", syncRunChips);
+  state.on("run", noteRun);
   state.on("card", syncContextBar);
   state.on("unsaved", syncUnsaved);
   api.onReachability(offlineBanner);

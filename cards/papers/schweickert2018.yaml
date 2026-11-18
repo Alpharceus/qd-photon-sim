@@ -15,7 +15,7 @@ device:
       lambda_nm: {value: 792.9, unit: nm, tag: DR, where: "text p.3: \"a laser wavelength of 793 . 8 nm\" (schweickert2018.txt l.161-162) and \"the laser, spectrally detuned by 0 . 9 nm with respect to the XX wavelength\" (l.181-182); derivation ours: laser = E_X - E_b/2, 1239.84 / 793.8 nm = 1.56194 eV, E_b/2 = 1.77 meV (see E_b_meV), E_X = 1.56194 eV + 1.77 meV = 1.56371 eV => 792.9 nm"}
       E_b_meV: {value: 3.53, unit: meV, tag: DR, where: "text p.3: \"a laser wavelength of 793 . 8 nm\" (l.162) and \"the laser, spectrally detuned by 0 . 9 nm with respect to the XX wavelength\" (l.181-182); derivation ours (the paper does not print E_b): laser - XX photon = E_b/2 = E x 0.9 nm / 793.8 nm = 1.56194 eV x 0.9/793.8 = 1.77 meV => E_b = 3.53 meV"}
       tau_bare_ns: {value: 0.21, unit: ns, tag: DR, where: "text p.3: X lifetime ~210 ps (approx), used as the effective bare lifetime in the bulk_planar structure (no Purcell factor in the paper); calibrated, see fits"}
-      gamma_xx_ratio: {value: 1.68, unit: "1", tag: DR, where: "text p.3: T1(X)/T1(XX) = 210 ps / 125 ps = 1.68 (XX is not Purcell enhanced in the model, so this is Gamma_XX/Gamma_X)"}
+      gamma_xx_ratio: {value: 1.68, unit: "1", tag: DR, where: "text p.3: T1(X)/T1(XX) = 210 ps / 125 ps = 1.68 (the card has F_bg = 1, F_P = 0, so the compose XX rule ratio Gamma0 (F_bg + F_P L_XX) leaves this as Gamma_XX/Gamma_X)"}
       gamma_star_4K_ns: {range: [0.0, 3.04], unit: 1/ns, tag: E, source: "pure dephasing is not reported; registry class range for the droplet GaAs dot; only the P-class HOM prediction depends on it"}
   structure:
     kind: bulk_planar

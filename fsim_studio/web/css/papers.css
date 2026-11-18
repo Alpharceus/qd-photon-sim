@@ -218,3 +218,10 @@
 .pp-model[data-state="pending"]::after { content: "Loading the device model"; position: absolute; inset: 0; display: grid; place-items: center; color: #8d8b84; font: 12px/1.3 var(--font-ui, system-ui); }
 .pp-model .dm-note { margin: 0; padding: 40px 16px; text-align: center; color: #b8b7ae; font: 13px/1.4 var(--font-ui, system-ui); }
 @media (max-width: 760px) { .pp-model { margin: 4px 12px 8px; min-height: 300px; } }
+
+/* wg-ui-1 P2-11: each filter axis is one row that scrolls sideways (label at the left), so the 40 chips no longer push
+   the paper list below the fold; the chosen chip scrolls into view */
+.pp-fgroup { flex-direction: row; align-items: center; gap: 8px; min-width: 0; }
+.pp-flabel { flex: none; width: 74px; }
+.pp-fchips { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; min-width: 0; padding-bottom: 3px; scrollbar-width: thin; }
+.pp-fchips .pp-filter { flex: none; }
