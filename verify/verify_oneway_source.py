@@ -21,6 +21,7 @@ for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_v] = "2"
 
 import numpy as np                                                            # noqa: E402
+from scipy.linalg import expm                                                 # noqa: E402
 from scipy.special import iv                                                  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -402,6 +403,82 @@ for value in (0.0, -1.0, pair.U_inj_meV, pair.U_inj_meV + 1.0, np.nan):
         if "edge_meV" not in str(exc):
             missed.append(f"{value}: {exc}")
 check("14 bad edge_meV raises ValueError naming it", not missed, "5 cases" + (f", {missed}" if missed else ""))
+
+# ------------------------------------------------------------------ 15. two-way hole contact
+# references of an independent generator (opus-check/contactref.py): contact 10 ps, barrier 8 nm, off level -40 meV
+ROWS = ((15, 5.0, 77, "two", 0.2, (0.0,), 45.0, 26.35, (.0001, .0688, .9128, .0183, .0000), 0.9903, 0.00170,
+         (.004, .958, .037)),
+        (13, 5.0, 77, "two", 0.2, (0.0,), 45.0, 32.56, (.0000, .0286, .9657, .0058, .0000), 0.9944, 0.00087,
+         (.001, .984, .015)),
+        (10, 7.0, 150, "two", 0.2, (0.0,), 60.0, 45.16, (.0004, .1043, .8584, .0368, .0001), 0.9786, 0.01448,
+         (.009, .933, .057)),
+        (13, 5.0, 150, "one", 0.3, None, 80.0, 32.01, (.0039, .2208, .6570, .1171, .0012), 0.9578, 0.00262,
+         (.064, .854, .081)),
+        (13, 5.0, 300, "one", 0.4, None, 100.0, 30.70, (.0562, .3300, .2705, .2914, .0487), 0.8761, 0.00539,
+         (.169, .565, .226)),
+        (13, 5.0, 77, "two", 0.2, tuple(np.linspace(4.0, -4.0, 10)), 10.0, 32.56, (.0000, .0286, .9657, .0058, .0000),
+         0.9849, 0.00113, (.001, .984, .015)))
+
+
+def contact_case(d, h, T, electrons, t, levels, hold):
+    em = R.get("material", "ingaasp_inp").build({"diameter_nm": float(d), "height_nm": float(h)}, float(T))
+    pair = replace(osm.dot_pair(em.solved.energies, h, barrier_nm=8.0), tunnel_meV=t)
+    modes = osm.lo_modes(osm.lateral_width_nm(pair.U_ee_meV, h, 12.5), h, float(d), 8.0)
+    rates = osm.hop_rates(em.phonon, T, em.gamma_star_ns * sc.HBAR / 1000.0, lo_modes=modes)
+    clock = osm.Clock((pair.per_electron_meV,) if levels is None else levels, hold_ps=hold, off_meV=-40.0)
+    p_e = (0.01, 0.987, 0.003) if electrons == "one" else osm.shell_numbers(pair.U_inj_meV, pair.inj_gap_meV, T, 2)
+    return pair, rates, clock, p_e
+
+
+contact = osm.HoleContact(10.0)
+for d, h, T, electrons, t, levels, hold, mu, start, p1, g2, shares in ROWS:
+    tag = f"{d} x {h:g} nm, {T} K, {electrons}, {1 if levels is None else len(levels)} x {hold:g} ps"
+    pair, rates, clock, p_e = contact_case(d, h, T, electrons, t, levels, hold)
+    p_h = osm.contact_holes(pair, contact, T, electrons=2)
+    got_mu = osm.middle_meV(pair)
+    check(f"15 contact start and middle, {tag}", np.abs(p_h[4:9] - start).max() <= 0.002 and abs(got_mu - mu) <= 0.02,
+          f"P(4..8) {np.round(p_h[4:9], 4)}, mu {got_mu:.3f} vs {mu}")
+    c = osm.count(pair, rates, clock, p_e, p_h, hole_contact=contact)
+    _, prob = osm.arrivals(pair, rates, clock, p_e, p_h, hole_contact=contact)
+    got = prob.sum(0)[5:8] / prob.sum()
+    check(f"15 contact counting, {tag}", abs(c.p1 - p1) <= 0.003 and abs(c.g2 - g2) <= 0.03 * g2
+          and np.abs(got - shares).max() <= 0.01,
+          f"p1 {c.p1:.4f} vs {p1}, g2 {c.g2:.5f} vs {g2}, photon by 5/6/7 {np.round(got, 3)} vs {shares}")
+    check(f"15 arrivals with a contact: total = 1 - p0 less the electrons still in B, {tag}", prob.min() >= -1e-12
+          and -1e-9 <= (1.0 - c.p0) - prob.sum() <= 2e-2, f"{prob.sum():.5f} vs 1 - p0 = {1.0 - c.p0:.5f}")
+
+for T in (77, 300):
+    pair, rates, clock, _ = contact_case(13, 5.0, T, "two", 0.0, (0.0,), 100.0)
+    p_h = osm.contact_holes(pair, contact, T)
+    start_ = osm._start([0.0, 0.0, 1.0], p_h, contact)
+    end = expm(osm._generator(pair, rates, 0.0, 5.0, None, contact) * 100.0) @ start_.ravel()
+    drift = float(np.abs(end.reshape(start_.shape).sum((0, 1, 3)) - start_.sum((0, 1, 3))).max())
+    check(f"15 no tunnelling: the hole numbers stay, {T} K", drift <= 1e-9, f"drift {drift:.1e}")
+
+pair, rates, clock, p_e = contact_case(13, 5.0, 150, "one", 0.3, None, 80.0)
+p_h = osm.contact_holes(pair, contact, 150)
+p_h[[2, 10]] = 0.0
+a = osm.count(pair, rates, clock, p_e, p_h)
+b = osm.count(pair, rates, clock, p_e, p_h, hole_contact=osm.HoleContact(1e9))
+diff = max(abs(a.p0 - b.p0), abs(a.p1 - b.p1), abs(a.p2 - b.p2))
+check("15 a contact of 1e9 ps is the frozen hole number", diff <= 1e-6, f"worst {diff:.1e}")
+
+BAD = [("hole_contact_ps", lambda: osm.count(pair, rates, clock, p_e, p_h, hole_contact_ps=10.0,
+                                             hole_contact=contact))]
+for tau in (0.0, -1.0):
+    BAD.append(("tau_ps", lambda tau=tau: osm.count(pair, rates, clock, p_e, p_h, hole_contact=osm.HoleContact(tau))))
+for mu in (np.nan, np.inf):
+    BAD.append(("fermi_meV", lambda mu=mu: osm.arrivals(pair, rates, clock, p_e, p_h,
+                                                        hole_contact=osm.HoleContact(10.0, mu))))
+missed = []
+for name, call in BAD:
+    try:
+        call()
+        missed.append(f"{name}: no error")
+    except ValueError as exc:
+        if name not in str(exc):
+            missed.append(f"{name}: {exc}")
+check("15 bad contact inputs raise ValueError", not missed, f"{len(BAD)} cases" + (f", {missed}" if missed else ""))
 
 n_ok = sum(RESULTS)
 print(f"{n_ok}/{len(RESULTS)} checks passed in {time.time() - T0:.0f} s")

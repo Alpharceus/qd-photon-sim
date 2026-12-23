@@ -44,11 +44,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from math import comb
 
 import numpy as np
 from scipy.linalg import expm
 from scipy.optimize import brentq
-from scipy.special import erfcx, j0, j1
+from scipy.special import erfcx, expit, j0, j1
 
 from fsim_core import oneway_cavity as ow
 from fsim_core import qd_gf
@@ -512,7 +513,89 @@ def emptied_injector(pair, rates, residue=3e-3, edge_meV=None):
     return p, float(ratio)
 
 
-def _generator(pair, rates, E, photon_ps, hole_contact_ps):
+@dataclass(frozen=True)
+class HoleContact:
+    """Always-on tunnel contact between the optical dot and a hole reservoir with a constant density of states [A].
+
+    Hole energies count from the sixth-hole level [meV]. The level of hole number M (from M - 1 to M holes) is
+    E_M = -(6 - M) U_hh for M = 3..6 and hole_gap + (M - 6) U_hh for M >= 7; electrons shift all of them by
+    s = -k_p U_eh nB - V_eh (nA - 2). With f_M = 1 / (1 + exp((E_M + s - mu) / kT)) [DR]
+
+        M - 1 -> M: places f_M / tau,       places = 7 - M (M <= 6), 13 - M (M = 7..10)
+        M -> M - 1: holes (1 - f_M) / tau,  holes = M - 2 (M = 3..6), M - 6 (M >= 7)
+
+    The two s holes are not exchanged [A]. The shift of the contact level with the injector's voltage is left out.
+    """
+    tau_ps: float = 10.0                # one hole through one empty place, or out into an empty reservoir state
+    fermi_meV: float | None = None      # mu above the sixth-hole level; None = middle_meV for two electrons
+
+
+def _check_contact(contact):
+    if not isinstance(contact, HoleContact):
+        raise ValueError(f"hole_contact must be a HoleContact, got {type(contact).__name__}")
+    sc._positive("tau_ps", contact.tau_ps)
+    if contact.fermi_meV is not None:
+        sc._finite("fermi_meV", contact.fermi_meV)
+
+
+def middle_meV(pair, electrons=2) -> float:
+    """Reservoir Fermi level in the middle of the six-hole plateau, two electrons in the injector (or one) [DR]."""
+    _check_pair(pair)
+    if electrons not in (1, 2):
+        raise ValueError(f"electrons must be 1 or 2, got {electrons!r}")
+    mu = 0.5 * (pair.U_hh_meV + pair.hole_gap_meV - pair.per_hole_meV)
+    return mu + (pair.V_eh_meV if electrons == 1 else 0.0)
+
+
+def _hole_level(pair, M):
+    return -(6 - M) * pair.U_hh_meV if M <= 6 else pair.hole_gap_meV + (M - 6) * pair.U_hh_meV
+
+
+def _hole_jumps(pair, contact, T_K, nA, nB):
+    """[(N from, N to, rate in 1/ps)] of the contact at nA and nB electrons."""
+    mu = middle_meV(pair) if contact.fermi_meV is None else contact.fermi_meV
+    s = -pair.k_p * pair.U_eh_meV * nB - pair.V_eh_meV * (nA - 2)
+    out = []
+    for M in range(3, 2 + _NN):
+        x = (_hole_level(pair, M) + s - mu) / (KB_MEV * T_K)
+        places, holes = (7 - M, M - 2) if M <= 6 else (13 - M, M - 6)
+        if places:
+            out.append((M - 1, M, places * expit(-x) / contact.tau_ps))
+        out.append((M, M - 1, holes * expit(x) / contact.tau_ps))
+    return out
+
+
+def contact_holes(pair, contact, T_K, electrons=2) -> np.ndarray:
+    """Equilibrium hole numbers with the contact before the steps (nA = electrons, nB = 0), in the format of
+    shell_numbers: P(N) ~ g(N) exp(-(sum_{M=3..N} (E_M + s) - (N - 2) mu) / kT), N = 2..10 [DR]. A fermi_meV of
+    None is middle_meV for this number of electrons."""
+    _check_pair(pair)
+    _check_contact(contact)
+    sc._positive("T_K", T_K)
+    mu = middle_meV(pair, electrons) if contact.fermi_meV is None else contact.fermi_meV
+    s = -pair.V_eh_meV * (electrons - 2)
+    N = np.arange(2, 2 + _NN)
+    energy = np.concatenate([[0.0], np.cumsum([_hole_level(pair, M) + s - mu for M in N[1:]])])
+    g = np.array([comb(4, n - 2) if n <= 6 else comb(6, n - 6) for n in N], dtype=float)
+    a = np.log(g) - energy / (KB_MEV * T_K)
+    p = np.zeros(_NMAX + 1)
+    p[N] = np.exp(a - a.max())
+    return p / p.sum()
+
+
+def _start(p_electrons, p_holes, hole_contact):
+    """Start of count and arrivals: nB = 0, no photons, nA 0..4 and N 3..9 (with a contact 2..10) independent."""
+    pe = _distribution("p_electrons", p_electrons)[:5]
+    lo, hi = (3, 10) if hole_contact is None else (2, 2 + _NN)
+    ph_ = _distribution("p_holes", p_holes)[lo:hi]
+    if not (pe.sum() > 0 and ph_.sum() > 0):
+        raise ValueError("p_electrons needs weight on 0..4 and p_holes on 3..9")
+    start = np.zeros((_NA, _NB, _NN, _PHOTON_STATES))
+    start[:5, 0, lo - 2:hi - 2, 0] = np.outer(pe / pe.sum(), ph_ / ph_.sum())
+    return start
+
+
+def _generator(pair, rates, E, photon_ps, hole_contact_ps, hole_contact=None):
     index = lambda a, b, n, ph: ((a * _NB + b) * _NN + (n - 2)) * _PHOTON_STATES + ph
     size = _NA * _NB * _NN * _PHOTON_STATES
     L = np.zeros((size, size))
@@ -538,13 +621,21 @@ def _generator(pair, rates, E, photon_ps, hole_contact_ps):
                         jump(i, index(a, b - 1, n - 1, ph + 1), b / photon_ps)
                     if hole_contact_ps is not None and n < 6:
                         jump(i, index(a, b, n + 1, ph), (6 - n) / hole_contact_ps)
+    if hole_contact is not None:
+        for a in range(_NA):
+            for b in range(_NB):
+                for n, m, rate in _hole_jumps(pair, hole_contact, rates.T_K, a, b):
+                    for ph in range(_PHOTON_STATES):
+                        jump(index(a, b, n, ph), index(a, b, m, ph), rate)
     return L
 
 
-def count(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, hole_contact_ps=None) -> Counting:
+def count(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, hole_contact_ps=None,
+          hole_contact=None) -> Counting:
     """Classical master equation on (nA 0..5, nB 0..2, N 2..10, photons 0..2) over the steps and 20 ps at off_meV.
 
-    Start: nB = 0, no photons, nA (0..4) and N (3..9) independent with the given distributions.
+    Start: nB = 0, no photons, nA (0..4) and N (3..9) independent with the given distributions. With hole_contact (a
+    HoleContact, at rates.T_K) holes go both ways all the time and N may start from 2 to 10.
     """
     _check_pair(pair)
     _check_clock(clock)
@@ -553,12 +644,11 @@ def count(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, hole_conta
     sc._positive("photon_ps", photon_ps)
     if hole_contact_ps is not None:
         sc._positive("hole_contact_ps", hole_contact_ps)
-    pe = _distribution("p_electrons", p_electrons)[:5]
-    ph_ = _distribution("p_holes", p_holes)[3:10]
-    if not (pe.sum() > 0 and ph_.sum() > 0):
-        raise ValueError("p_electrons needs weight on 0..4 and p_holes on 3..9")
-    start = np.zeros((_NA, _NB, _NN, _PHOTON_STATES))
-    start[:5, 0, 1:8, 0] = np.outer(pe / pe.sum(), ph_ / ph_.sum())
+    if hole_contact is not None:
+        _check_contact(hole_contact)
+        if hole_contact_ps is not None:
+            raise ValueError("give hole_contact or hole_contact_ps, not both")
+    start = _start(p_electrons, p_holes, hole_contact)
     nphot = np.broadcast_to(np.arange(_PHOTON_STATES), start.shape).ravel()
     size = start.size
 
@@ -569,7 +659,7 @@ def count(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, hole_conta
     for E, span in segments:
         if (E, span) not in cache:
             A = np.zeros((size + 1, size + 1))
-            A[:size, :size] = _generator(pair, rates, E, photon_ps, hole_contact_ps)
+            A[:size, :size] = _generator(pair, rates, E, photon_ps, hole_contact_ps, hole_contact)
             A[size, :size] = nphot
             cache[E, span] = expm(A * span)
         p = cache[E, span] @ p
@@ -586,12 +676,12 @@ def count(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, hole_conta
     return Counting(p0, p1, p2, float(g2), float(mean_t))
 
 
-def arrivals(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, dt_ps=0.4):
+def arrivals(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, dt_ps=0.4, hole_contact=None):
     """(t_ps, prob): probability per time step of the FIRST photon-making event, by the hole number before it.
 
-    Same generator, start and segments as count (no hole contact). t_ps are the step midpoints; a segment is cut into
-    round(span / dt_ps) equal steps. prob[time, N] sums to 1 - p0 of count minus the probability that an electron
-    still sits in B at the end without having made a photon.
+    Same generator, start and segments as count (hole_contact as there; no hole_contact_ps). t_ps are the step
+    midpoints; a segment is cut into round(span / dt_ps) equal steps. prob[time, N] sums to 1 - p0 of count minus the
+    probability that an electron still sits in B at the end without having made a photon.
     """
     _check_pair(pair)
     _check_clock(clock)
@@ -599,12 +689,9 @@ def arrivals(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, dt_ps=0
         raise ValueError(f"rates must be a HopRates, got {type(rates).__name__}")
     sc._positive("photon_ps", photon_ps)
     sc._positive("dt_ps", dt_ps)
-    pe = _distribution("p_electrons", p_electrons)[:5]
-    ph_ = _distribution("p_holes", p_holes)[3:10]
-    if not (pe.sum() > 0 and ph_.sum() > 0):
-        raise ValueError("p_electrons needs weight on 0..4 and p_holes on 3..9")
-    start = np.zeros((_NA, _NB, _NN, _PHOTON_STATES))
-    start[:5, 0, 1:8, 0] = np.outer(pe / pe.sum(), ph_ / ph_.sum())
+    if hole_contact is not None:
+        _check_contact(hole_contact)
+    start = _start(p_electrons, p_holes, hole_contact)
     size = start.size
     a, nB, n, q = (x.ravel() for x in np.indices(start.shape))
     first = (q == 0) & (nB >= 1) & (n >= 1)             # index n is hole number N = n + 2; an emission needs N >= 3
@@ -618,7 +705,7 @@ def arrivals(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, dt_ps=0
         h = span / steps
         if (E, span) not in cache:
             A = np.zeros((size + _NN, size + _NN))
-            A[:size, :size] = _generator(pair, rates, E, photon_ps, None)
+            A[:size, :size] = _generator(pair, rates, E, photon_ps, None, hole_contact)
             A[size:, :size] = flux
             cache[E, span] = expm(A * h)
         U = cache[E, span]

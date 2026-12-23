@@ -803,12 +803,13 @@ class LayerSource:
     lock_bare_meV: float
     density_felt_cm2: float
     notes: tuple
+    holes_at_photon: tuple = ()     # first photon by hole number 0..12, normalised
 
 
 def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level_order="intermediate",
                  hole_gap_factor=0.5, barrier_nm=7.0, tunnel_meV=0.2, g_ueV=289.0, kappa_int_ueV=1.0, leak_ueV=0.2,
                  deplete=True, diameter_nm=None, lo=True, extra_width_meV=0.6, cutoff_meV=5.0,
-                 p_electrons=None) -> LayerSource:
+                 p_electrons=None, hole_contact=None) -> LayerSource:
     """One clock cycle of the one-way source with a hole layer next to the optical dot.
 
     ph, width_ueV and energies are those of the dot (SolvedDot.energies, meV). clock.levels_meV are used as given, so
@@ -821,6 +822,11 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
     line has no LO term (a nearly neutral transition [A]). extra_width_meV and cutoff_meV are those of the electron
     hop in oneway_source.hop_rates. p_electrons replaces the injector's thermal numbers (see
     oneway_source.emptied_injector; with one electron build the clock with staircase(..., electrons=1)).
+    hole_contact (oneway_source.HoleContact) keeps a two-way tunnel contact between the dot and a hole reservoir with
+    a constant density of states [A] switched on during the electron count: the holes start in equilibrium with it
+    (contact_holes of the screened pair, one electron when p_electrons weighs one over two) and jump with the rates
+    given there [DR]. The two s holes stay [A]; the contact's level shift with the injector's voltage is left out, and
+    so is the contact during the photon transfer [A].
     """
     sc._positive("T_K", T_K)
     _check_layer(layer, height_nm)
@@ -858,9 +864,22 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
     rates = osm.hop_rates(ph, T_K, width_ueV, extra_width_meV, cutoff_meV,
                           extra_density=_noise(bare, resp, height_nm, barrier_nm), lo_modes=modes)
     p_e = osm.shell_numbers(bare.U_inj_meV, bare.inj_gap_meV, T_K, 2) if p_electrons is None else p_electrons
-    p_h = osm.shell_numbers(bare.U_hh_meV, bare.hole_gap_meV, T_K, 6)
-    count = osm.count(pair, rates, clock, p_e, p_h)
-    t_arrive, arrive = osm.arrivals(pair, rates, clock, p_e, p_h)
+    if hole_contact is None:
+        p_h = osm.shell_numbers(bare.U_hh_meV, bare.hole_gap_meV, T_K, 6)
+    else:
+        osm._check_contact(hole_contact)
+        given = None if p_electrons is None else osm._distribution("p_electrons", p_electrons)
+        electrons = 1 if given is not None and given[1] > given[2] else 2
+        if hole_contact.fermi_meV is None:
+            hole_contact = replace(hole_contact, fermi_meV=osm.middle_meV(pair, electrons))
+        p_h = osm.contact_holes(pair, hole_contact, T_K, electrons)
+    count = osm.count(pair, rates, clock, p_e, p_h, hole_contact=hole_contact)
+    t_arrive, arrive = osm.arrivals(pair, rates, clock, p_e, p_h, hole_contact=hole_contact)
+    by_holes = arrive.sum(0)
+    by_holes = by_holes / by_holes.sum() if by_holes.sum() > 0 else by_holes
+    if hole_contact is not None:
+        notes.append(f"hole contact always on, {hole_contact.tau_ps:g} ps: the photon is made with six holes in "
+                     f"{by_holes[6]:.0%} of the cases")
 
     # holes and photons
     optical = osm.hop_rates(ph, T_K, width_ueV, extra_width_meV=0.1, cutoff_meV=cutoff_meV, phonon_factor=1.0)
@@ -885,4 +904,4 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
     return LayerSource(stored=float(stored[best]), leaving=float(_OPENING * stored[best]), p1=count.p1, p2=count.p2,
                        g2=count.g2, refill_ps=refill, line_weight=line[1], line_meV=line[0], cavity_meV=float(cavity),
                        lock_meV=pair.lock_meV, lock_bare_meV=bare.lock_meV, density_felt_cm2=float(felt),
-                       notes=tuple(notes))
+                       notes=tuple(notes), holes_at_photon=tuple(float(x) for x in by_holes))

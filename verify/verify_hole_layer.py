@@ -362,6 +362,48 @@ for d, h, T, order, N, mean, spread in ((13, 5.0, 230, "intermediate", 6, 3.2, 8
           abs(got[0] - mean) <= 0.3 and abs(got[1] - spread) <= 0.3,
           f"mean {got[0]:+.2f} vs {mean:+}, spread {got[1]:.2f} vs {spread}")
 
+# ------------------------------------------------------------------ 21. two-way hole contact
+em = R.get("material", "ingaasp_inp").build({"diameter_nm": 13.0, "height_nm": 5.0}, 77.0)
+ph, width, en = em.phonon, em.gamma_star_ns * sc.HBAR / 1000.0, em.solved.energies
+bare = replace(osm.dot_pair(en, 5.0, 8.0), tunnel_meV=0.2)
+layer = hl.HoleLayer(3e12, 6.1)
+st = states(en["U_hh"], bare.hole_gap_meV, "intermediate")
+felt = hl.density_under_dot(layer, 77.0, injector_distance_nm=13.0, dot_height_nm=5.0,
+                            transition_length_nm=st.length_nm)[2]
+resp = hl.response(layer, 77.0, felt)
+pair = hl.screened_pair(bare, replace(layer, density_cm2=felt), 77.0, 5.0, 8.0)
+clock = osm.Clock((0.0,), hold_ps=60.0, off_meV=-40.0)
+contact = osm.HoleContact(10.0)
+kw = dict(barrier_nm=8.0, diameter_nm=13.0)
+res = hl.layer_source(ph, 77, width, en, 5.0, clock, layer, hole_contact=contact, **kw)
+
+# the same sum, done here
+modes = osm.lo_modes(osm.lateral_width_nm(bare.U_ee_meV, 5.0), 5.0, 13.0, 8.0)
+rates = osm.hop_rates(ph, 77.0, width, extra_density=hl._noise(bare, resp, 5.0, 8.0), lo_modes=modes)
+p_e = osm.shell_numbers(bare.U_inj_meV, bare.inj_gap_meV, 77.0, 2)
+t_arrive, arrive = osm.arrivals(pair, rates, clock, p_e, osm.contact_holes(pair, contact, 77.0), hole_contact=contact)
+optical = osm.hop_rates(ph, 77.0, width, extra_width_meV=0.1, phonon_factor=1.0)
+S = hl._tensor(st, 77.0, resp, "InP")
+wait = np.clip(60.0 + clock.open_delay_ps - t_arrive, 0.0, None)
+total = 0.0
+for N in (5, 6, 7):
+    if arrive[:, N].sum() < 3e-3:
+        continue
+    system = hl._System(st, N, 77.0, S, ecut_meV=max(55.0, 5.5 * KB * 77.0))
+    total += arrive[:, N] @ system.run(optical, res.cavity_meV, wait, 289.0, 1.0, 0.2)[0]
+check("21 with a contact the photon is made with six holes", res.holes_at_photon[6] > 0.95
+      and abs(sum(res.holes_at_photon) - 1.0) <= 1e-9 and any("hole contact" in n for n in res.notes),
+      f"holes_at_photon[6] = {res.holes_at_photon[6]:.4f}, p1 {res.p1:.4f}, g2 {res.g2:.5f}")
+check("21 leaving = 0.955 x the arrival-weighted stored photons", abs(res.leaving / (0.955 * total) - 1.0) <= 0.02,
+      f"{res.leaving:.4f} vs {0.955 * total:.4f}")
+plain = hl.layer_source(ph, 77, width, en, 5.0, clock, layer, **kw)
+again = hl.layer_source(ph, 77, width, en, 5.0, clock, layer, hole_contact=None, **kw)
+p_h = osm.shell_numbers(bare.U_hh_meV, bare.hole_gap_meV, 77.0, 6)
+c = osm.count(pair, rates, clock, p_e, p_h)
+check("21 without a contact the count is the old one", plain == again and (plain.p1, plain.p2) == (c.p1, c.p2)
+      and abs(sum(plain.holes_at_photon) - 1.0) <= 1e-9 and not any("hole contact" in n for n in plain.notes),
+      f"p1 {plain.p1:.4f}, stored {plain.stored:.3f}, six holes {plain.holes_at_photon[6]:.3f}")
+
 n_ok = sum(RESULTS)
 print(f"{n_ok}/{len(RESULTS)} hole layer checks passed in {time.time() - T0:.0f} s")
 sys.exit(0 if n_ok == len(RESULTS) else 1)
