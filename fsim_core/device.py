@@ -51,7 +51,7 @@ from .spectral import SpectralResult, cavity_transmission, epsilon, epsilon2, ga
 from .thermal import Layer, Stack, t_junction
 from .linewidth import LinewidthParams, gamma_anchor
 from . import cw_g2, dot_levels, materials, pulse_counting, transport, waveguide
-from . import nitride_levels, nitride_transport, nitride_cavity, nitride_materials
+from . import nitride_levels, nitride_transport, nitride_cavity, nitride_materials, nitride_turnstile
 from .nitride_stark import resolve_bias
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -354,6 +354,9 @@ class DriveBlock:
     cycle_loading: str = "rectangular"
     eta_load: float = 1.0
     set_params: dict = field(default_factory=dict)
+    # cycle_loading="turnstile" only (nitride_turnstile.parse_config):
+    # {terminals: 2|3, lever_arm, t_rc_ns}.
+    turnstile: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -565,6 +568,8 @@ class DeviceDesign:
         # reads a missing block back as {}).
         if not doc["design"].get("quantum"):
             doc["design"].pop("quantum", None)
+        if not doc["design"]["drive"].get("turnstile"):  # same rule for drive.turnstile
+            doc["design"]["drive"].pop("turnstile", None)
         # Same rule for dot.width_kind: the default "total" is not written.
         if doc["design"]["dot"].get("width_kind") == "total":
             doc["design"]["dot"].pop("width_kind")
@@ -1364,8 +1369,15 @@ def _evaluate_nitride(d: DeviceDesign, T_grid=None) -> dict:
         raise ValueError("ingan_gan_planar requires EL-transport and diode.preset='nitride-planar'")
     if not d.drive.finite_pulse or d.drive.mechanism:
         raise ValueError("ingan_gan_planar requires finite_pulse=True and empty mechanism")
-    if d.drive.cycle_loading not in ("rectangular", "deterministic_pair"):
+    if d.drive.cycle_loading not in ("rectangular", "deterministic_pair", "turnstile"):
         raise ValueError("unknown cycle_loading")
+    turnstile = d.drive.cycle_loading == "turnstile"
+    if turnstile:
+        turn_cfg = nitride_turnstile.parse_config(d.drive.turnstile)
+        if d.drive.cw_pump_ratio != DriveBlock.cw_pump_ratio or d.drive.eta_load != 1.0:
+            raise ValueError("drive.cw_pump_ratio and drive.eta_load are not applicable to turnstile loading")
+    elif d.drive.turnstile:
+        raise ValueError("drive.turnstile requires drive.cycle_loading='turnstile'")
     if d.dot.linewidth != "anchored" or d.dot.lineshape != "lorentzian" or d.ret.mode != "nitride_confinement":
         raise ValueError("nitride requires anchored lorentzian and ret.mode='nitride_confinement'")
     if d.emission.type != "vertical_cavity" or not d.cavity.enabled or d.cavity.type != "nitride_planar":
@@ -1543,6 +1555,8 @@ def _evaluate_nitride(d: DeviceDesign, T_grid=None) -> dict:
     requested_gate = min(d.drive.gate_ns if d.drive.gate_ns is not None else period, period)
     _check_width_kind(d.dot)
     qset = _quantum_settings(d)  # optional Lindblad path; None (off) adds no key
+    if turnstile and qset is not None:
+        raise ValueError("quantum diagnostics are not available with turnstile loading")
     rows=[]
     for ths in ts:
         # Electro-thermal self-consistency: diode.junction_power(I_uA, T)
@@ -1581,6 +1595,8 @@ def _evaluate_nitride(d: DeviceDesign, T_grid=None) -> dict:
         rho = g2 = np.nan
         one_pair = False; blocked = np.nan
         feas = {}; priced_fp = np.nan
+        turn = None
+        row_rep = np.nan if turnstile else rep  # turnstile: the period is an output of the bias cycle
         # Restored pre-9d7ebd3 semantics (Opus fix-round finding): electrical
         # source feasibility is a property of the REQUESTED drive alone --
         # does drive.I_uA deliver >=1 electron in the pulse window -- and is
@@ -1680,7 +1696,22 @@ def _evaluate_nitride(d: DeviceDesign, T_grid=None) -> dict:
             tau_rad_resolved_ns = tau_rad0_ns / lv.overlap_sq
             inj = nitride_transport.evaluate_injection(diode,resolved_current_uA,Tj,density,aperture,tau_on,w_val, max(reservoir_offset_meV,1.),S_dot=rr["S0"],tau_rad_ns=tau_rad_resolved_ns,E_X_eV=lv.E_X_eV)
             r_dot_val, mu_val, power_val = inj.loading.r_dot, inj.mu, duty*inj.P_junction_W
-            if d.drive.cycle_loading == "rectangular":
+            if turnstile:
+                # Same levels, rates, linewidth and cavity; only the loading,
+                # counting and background come from the turnstile model.
+                U_ee, U_hh, U_eh = nitride_turnstile.coulomb_integrals(dsys, Tj)
+                k_nr = float(n.get("k_nr_ns", 0.0))
+                dot_t = nitride_turnstile.dot_params(dict(
+                    U_ee=U_ee, U_hh=U_hh, U_eh=U_eh, D_e=lv.sp_split_e_meV, D_h=lv.sp_split_h_meV,
+                    B_e=lv.dE_e_meV, B_h=lv.dE_h_meV, nu_ns=rr["escape_prefactor_ns"],
+                    Gamma_r_ns=cr["gamma_X_ns"], k_nr_ns=k_nr, delta_xx_meV=d.dot.delta_xx))
+                width = gam + nitride_turnstile.ts.HBAR_MEV_NS * (dot_t.Gamma_r + k_nr)
+                turn = nitride_turnstile.evaluate(dot_t, Tj, gam, cr["kappa_meV"] / width, turn_cfg)
+                row_rep = 1e9 / turn["period_ns"]
+                det = turn["det_by_line"]
+                cnt = dict(g2=turn["g2"], mean_counts=turn["N_detected"], mean_counts_x=det["X"],
+                           mean_counts_xx=det["XX"], gate_ns_used=turn["period_ns"], converged=True)
+            elif d.drive.cycle_loading == "rectangular":
                 cnt = pulse_counting.pulse_g2(inj.loading.r_dot/1e9,cr["gamma_X_ns"],cr["gamma_XX_ns"],rr["k_X_ns"],rr["k_XX_ns"],cr["t_X"],cr["t_XX"],tau_on,period-tau_on,pump_ratio=d.drive.cw_pump_ratio,gate_ns=d.drive.gate_ns,split=True)
                 cnt["gate_ns_used"] = requested_gate
             else:
@@ -1713,6 +1744,8 @@ def _evaluate_nitride(d: DeviceDesign, T_grid=None) -> dict:
             # directly to bg_counts -- sx is already the eta_out-collected X
             # count, so no further G/S conversion factor applies.
             if np.isfinite(sx): bg_counts += d.drive.b_res*sx
+            if turnstile:  # no diode pulse, and b_res would double count the multi-photon events
+                bg_counts, bg_accept, bg_rate_window_s, bg_window = 0.0, np.nan, np.nan, 0.0
             rho=signal/(signal+bg_counts) if signal+bg_counts>0 else np.nan
             g2=1-rho*rho*(1-cnt["g2"]) if np.isfinite(rho) and np.isfinite(cnt["g2"]) else np.nan
             if not np.isfinite(g2):
@@ -1762,11 +1795,11 @@ def _evaluate_nitride(d: DeviceDesign, T_grid=None) -> dict:
                          bias=bias, reservoir_energy_eV=reservoir_energy_eV,
                          reservoir_offset_meV=reservoir_offset_meV,
                          bg_accept=bg_accept, bg_rate_window_s=bg_rate_window_s,
-                         bg_window_ns=bg_window))
-    keys={"g2":lambda r:r["g2"],"rho2":lambda r:r["rho"]**2,"Tj":lambda r:r["T_j"],"gamma":lambda r:r["gam"],"eps":lambda r:r["cr"]["t_XX"]/r["cr"]["t_X"],"signal_flux":lambda r:r["signal"]*rep}
+                         bg_window_ns=bg_window, rep=row_rep, turn=turn))
+    keys={"g2":lambda r:r["g2"],"rho2":lambda r:r["rho"]**2,"Tj":lambda r:r["T_j"],"gamma":lambda r:r["gam"],"eps":lambda r:r["cr"]["t_XX"]/r["cr"]["t_X"],"signal_flux":lambda r:r["signal"]*r["rep"]}
     curves={k:np.array([f(r) for r in rows]) for k,f in keys.items()}; op=rows[int(np.argmin(abs(ts-d.thermal.T_hs)))]
-    x=op; c=x["cr"]; rr=x["rr"]; lv=x["lv"]; feas=x["feas"]
-    scalars={"platform":"ingan_gan_planar","cycle_loading":d.drive.cycle_loading,"T_hs":x["T_hs"],"T_j":x["T_j"],"g2_op":x["g2"],"rho_pulsed":x["rho"],"collected_flux_pulsed_s":x["signal"]*rep,"collected_flux_x_s":x["sx"]*rep,"collected_flux_xx_s":x["sxx"]*rep,"background_flux_s":x["bg"]*rep,"total_detected_flux_s":(x["signal"]+x["bg"])*rep,"mean_counts":x["cnt"]["mean_counts"],"mean_counts_x":x["cnt"].get("mean_counts_x",np.nan),"mean_counts_xx":x["cnt"].get("mean_counts_xx",np.nan),"E_X_eV":lv.E_X_eV,"lambda_nm":lv.lambda_nm,"field_kVcm":lv.field_kVcm,"overlap_sq":lv.overlap_sq,"electron_bound":lv.electron_bound,"hole_bound":lv.hole_bound,"E_a_meV":rr["E_a_meV"],"k_X_ns":rr["k_X_ns"],"k_XX_ns":rr["k_XX_ns"],"gamma_X0_ns":rr["gamma_X0_ns"],"gamma_XX0_ns":rr["gamma_XX0_ns"],"gamma_X_ns":c["gamma_X_ns"],"gamma_XX_ns":c["gamma_XX_ns"],"S_X":c["gamma_X_ns"]/(c["gamma_X_ns"]+rr["k_X_ns"]),"S_XX":c["gamma_XX_ns"]/(c["gamma_XX_ns"]+rr["k_XX_ns"]),"Q":cav.Q,"kappa_meV":c["kappa_meV"],"detuning_meV":c["detuning_meV"],"Fp_add":c["Fp_add"],"F_eff_X":c["F_eff_X"],"F_eff_XX":c["F_eff_XX"],"eta_out":c["eta_out"],"gate_ns_used":x["cnt"]["gate_ns_used"],"rep_rate_hz":rep,"r_dot_s":x["r_dot"],"mu_resolved":x["mu"],"n_dot_cm2_used":density,"tau_cap_ps_used":rr["tau_cap_ps_used"],"I_pair_pA":E_SI*rep*1e12,"transport_current_uA":d.drive.I_uA,"resolved_current_uA":x["bias"]["current_uA"] if x["bias"] else np.nan,"V_j":x["vj"],"V_terminal":x["bias"]["V_terminal"] if x["bias"] else np.nan,"power_W":x["power"],"counting_converged":x["cnt"].get("converged",True),"blocked_load_probability":x["blocked"],"one_pair_valid":x["one_pair"],"set_feasible":feas.get("feasible",False),"set_priced_F_p":x["priced_fp"],"set_E_C_meV":feas.get("E_C_meV",np.nan),"set_EC_over_kT":feas.get("EC_over_kT",np.nan),"set_radius_nm":feas.get("radius_nm",np.nan),"set_radius_max_nm":feas.get("radius_max_nm",np.nan),"set_C_sigma_F":feas.get("C_sigma_F",np.nan),"set_R_T_over_RQ":feas.get("R_T_over_RQ",np.nan),"set_f_max_Hz":feas.get("f_max_Hz",np.nan),"pair_supply_possible":x["supplied"],"ideal_load_F_p":0.0 if d.drive.cycle_loading=="deterministic_pair" else np.nan,"valid":x["valid"],"invalid_reasons":x["reasons"],"provenance":{"nitride":"[A/E/DR] planar integration; cavity/transport inputs retain module provenance"}}
+    x=op; c=x["cr"]; rr=x["rr"]; lv=x["lv"]; feas=x["feas"]; rep_op=x["rep"]
+    scalars={"platform":"ingan_gan_planar","cycle_loading":d.drive.cycle_loading,"T_hs":x["T_hs"],"T_j":x["T_j"],"g2_op":x["g2"],"rho_pulsed":x["rho"],"collected_flux_pulsed_s":x["signal"]*rep_op,"collected_flux_x_s":x["sx"]*rep_op,"collected_flux_xx_s":x["sxx"]*rep_op,"background_flux_s":x["bg"]*rep_op,"total_detected_flux_s":(x["signal"]+x["bg"])*rep_op,"mean_counts":x["cnt"]["mean_counts"],"mean_counts_x":x["cnt"].get("mean_counts_x",np.nan),"mean_counts_xx":x["cnt"].get("mean_counts_xx",np.nan),"E_X_eV":lv.E_X_eV,"lambda_nm":lv.lambda_nm,"field_kVcm":lv.field_kVcm,"overlap_sq":lv.overlap_sq,"electron_bound":lv.electron_bound,"hole_bound":lv.hole_bound,"E_a_meV":rr["E_a_meV"],"k_X_ns":rr["k_X_ns"],"k_XX_ns":rr["k_XX_ns"],"gamma_X0_ns":rr["gamma_X0_ns"],"gamma_XX0_ns":rr["gamma_XX0_ns"],"gamma_X_ns":c["gamma_X_ns"],"gamma_XX_ns":c["gamma_XX_ns"],"S_X":c["gamma_X_ns"]/(c["gamma_X_ns"]+rr["k_X_ns"]),"S_XX":c["gamma_XX_ns"]/(c["gamma_XX_ns"]+rr["k_XX_ns"]),"Q":cav.Q,"kappa_meV":c["kappa_meV"],"detuning_meV":c["detuning_meV"],"Fp_add":c["Fp_add"],"F_eff_X":c["F_eff_X"],"F_eff_XX":c["F_eff_XX"],"eta_out":c["eta_out"],"gate_ns_used":x["cnt"]["gate_ns_used"],"rep_rate_hz":rep_op,"r_dot_s":x["r_dot"],"mu_resolved":x["mu"],"n_dot_cm2_used":density,"tau_cap_ps_used":rr["tau_cap_ps_used"],"I_pair_pA":E_SI*rep_op*1e12,"transport_current_uA":d.drive.I_uA,"resolved_current_uA":x["bias"]["current_uA"] if x["bias"] else np.nan,"V_j":x["vj"],"V_terminal":x["bias"]["V_terminal"] if x["bias"] else np.nan,"power_W":x["power"],"counting_converged":x["cnt"].get("converged",True),"blocked_load_probability":x["blocked"],"one_pair_valid":x["one_pair"],"set_feasible":feas.get("feasible",False),"set_priced_F_p":x["priced_fp"],"set_E_C_meV":feas.get("E_C_meV",np.nan),"set_EC_over_kT":feas.get("EC_over_kT",np.nan),"set_radius_nm":feas.get("radius_nm",np.nan),"set_radius_max_nm":feas.get("radius_max_nm",np.nan),"set_C_sigma_F":feas.get("C_sigma_F",np.nan),"set_R_T_over_RQ":feas.get("R_T_over_RQ",np.nan),"set_f_max_Hz":feas.get("f_max_Hz",np.nan),"pair_supply_possible":x["supplied"],"ideal_load_F_p":0.0 if d.drive.cycle_loading=="deterministic_pair" else np.nan,"valid":x["valid"],"invalid_reasons":x["reasons"],"provenance":{"nitride":"[A/E/DR] planar integration; cavity/transport inputs retain module provenance"}}
     spectroscopy_valid = bool(lv.valid and rr.get("valid", False) and np.isfinite(c["gamma_X_ns"]) and c["gamma_X_ns"] > 0)
     scalars.update({
         "tau_rad_bare_ns": _nitride_lifetime_ns(rr["gamma_X0_ns"]),
@@ -1795,6 +1828,14 @@ def _evaluate_nitride(d: DeviceDesign, T_grid=None) -> dict:
         "cavity_reference_convention": "fixed_junction_voltage" if cavity_reference_V is not None or bias_mode == "junction_voltage" else "current_controlled",
     })
     scalars["device_pass"]=bool(bias_mode == "current" and scalars["valid"] and scalars["g2_op"]<.5 and scalars["collected_flux_pulsed_s"]>=1000 and (d.drive.cycle_loading!="deterministic_pair" or (scalars["one_pair_valid"] and scalars["set_feasible"] and scalars["pair_supply_possible"])))
+    if turnstile:
+        extra = ["rep_rate_hz is an output in turnstile loading: 1 / (bias-cycle period)"]
+        if d.drive.gate_ns is not None:
+            extra.append("drive.gate_ns is not used: the counting window is the whole bias cycle")
+        scalars["turnstile"] = nitride_turnstile.scalars(x["turn"], extra) if x["turn"] and x["valid"] else None
+        scalars["device_pass"] = bool(bias_mode == "current" and x["valid"] and x["turn"]
+                                      and nitride_turnstile.passes(x["turn"], scalars["g2_op"],
+                                                                   scalars["collected_flux_pulsed_s"]))
     if qset is not None:
         # Optional Lindblad diagnostics (audit Phase C item 2), NEW keys only.
         # CW pump = the pulse-on captured rate r_dot (rectangular loading
@@ -1840,6 +1881,8 @@ def evaluate(design: DeviceDesign, T_grid=None) -> dict:
     # inert -- every legacy card leaves this at its "rectangular" default.
     if d.drive.cycle_loading != "rectangular":
         raise ValueError("drive.cycle_loading is nitride-only (platform='ingan_gan_planar')")
+    if d.drive.turnstile:
+        raise ValueError("drive.turnstile is nitride-only (cycle_loading='turnstile')")
     if d.drive.mode == "PL" and d.drive.diode:
         raise ValueError("drive.mode='PL' cannot be used with a non-empty diode")
     if d.drive.mode == "EL-transport" and d.drive.dg_inj:

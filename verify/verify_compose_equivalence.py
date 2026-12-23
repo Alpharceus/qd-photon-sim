@@ -80,7 +80,7 @@ design_cards = sorted(c for c, (t, _v) in scan.items() if t != "fock")
 all_design_files = sorted(f.stem for f in (ROOT / "cards").glob("*.yaml")
                           if isinstance(yaml.safe_load(f.read_text(encoding="utf-8")), dict)
                           and "design" in yaml.safe_load(f.read_text(encoding="utf-8")))
-check("tier scan finds all 14 shipped design cards", design_cards == all_design_files and len(design_cards) == 14,
+check("tier scan finds all 19 shipped design cards", design_cards == all_design_files and len(design_cards) == 19,
       f"{len(design_cards)} vs {len(all_design_files)}")
 
 per_tier_time = {}
@@ -155,10 +155,10 @@ check("unknown card name raises FileNotFoundError", raises(FileNotFoundError, T.
 
 # ---------------------------------------------------------------- 3. tier table, descriptors, payload
 check("TIERS has the five tiers", list(T.TIERS) == ["legacy", "rt_edge", "nitride_planar", "nitride_nanowire", "fock"])
-check("tier card counts legacy 1 / edge 2 / planar 7 / nanowire 4 / fock 1",
-      [len(T.TIERS[k]["cards"]) for k in T.TIERS] == [1, 2, 7, 4, 1])
-check("nanowire variants split 2 horizontal + 2 vertical",
-      {k: len(v) for k, v in T.TIERS["nitride_nanowire"]["variants"].items()} == {"horizontal": 2, "vertical": 2})
+check("tier card counts legacy 1 / edge 2 / planar 10 / nanowire 6 / fock 1",
+      [len(T.TIERS[k]["cards"]) for k in T.TIERS] == [1, 2, 10, 6, 1])
+check("nanowire variants split 3 horizontal + 3 vertical",
+      {k: len(v) for k, v in T.TIERS["nitride_nanowire"]["variants"].items()} == {"horizontal": 3, "vertical": 3})
 check("every tier has a callable run", all(callable(t["run"]) for t in T.TIERS.values()))
 check("spec_for_tier_card: edge, planar, nanowire H, legacy, fock",
       T.spec_for_tier_card("edge-inp-gainp-design") == {"tier": "rt_edge", "card": "edge-inp-gainp-design"}

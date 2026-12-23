@@ -1,0 +1,1144 @@
+# Turnstile companion of nitride-nanowire-vertical-set-design.yaml. Same design numbers; see meta.note.
+meta:
+  name: nitride-nanowire-vertical-turnstile-design
+  role: device-design
+  device: Designed vertical HE11 photonic-wire InGaN/GaN dot-in-wire diode, electrically loaded by an
+    electron-hole turnstile; never demonstrated.
+  source: docs/nitride_nanowire_contract.md, section 'Turnstile loading mode'; companion of cards/nitride-nanowire-vertical-set-design.yaml
+  note: 'Companion of cards/nitride-nanowire-vertical-set-design.yaml: the same design block with drive.cycle_loading=turnstile
+    (the electron-hole turnstile is computed by fsim_core/nitride_turnstile.py instead of assuming one
+    pair per cycle), no SET island (drive.set_params) and drive.b_res=0. The card declares no third terminal,
+    so the control requirement of the screen fails. The g2 is a lower bound.'
+design:
+  name: nitride-nanowire-vertical-turnstile-design
+  platform: ingan_gan_nanowire
+  dot:
+    linewidth: anchored
+    lineshape: lorentzian
+    gamma300: 35.0
+  ret:
+    mode: nitride_confinement
+    tau_cap_scales_with_density: false
+  drive:
+    mode: EL-transport
+    diode:
+      preset: nitride-nanowire
+      tau_pulse_ns: 0.1
+      conducting_radius_nm: 80.0
+      N_A: 5.0e+17
+      N_D: 3.0e+18
+      n_ideality: 2.0
+      tau_SRH_ns: 0.01
+      eps_r: 10.28
+      T: 300.0
+      tau_matrix_ns: 1.0
+    cycle_loading: turnstile
+    rep_rate_hz: 200000000.0
+    duty: 0.02
+    gate_ns: null
+    I_uA: 0.002
+    cw: false
+    b_res: 0.0
+    eta_load: 1.0
+  thermal:
+    T_hs: 300.0
+  cavity:
+    enabled: false
+  filter:
+    enabled: true
+    auto_w: true
+    auto_w_scale: 1.0
+    w: 2.0
+    dx: 0.0
+    track: mode
+    track_material: ''
+    hold_window: false
+  aperture: {}
+  emission:
+    type: nanowire
+  nitride:
+    nanowire:
+      family: vertical_photonic
+      core_radius_nm: 80.0
+      outer_radius_nm: 80.0
+      strain_bound: relaxed
+      shell: none
+      barrier_left_nm: 15.0
+      barrier_right_nm: 15.0
+    dot:
+      radius_nm: 12.5
+      height_nm: 2.0
+      x_in: 0.4
+      strain_fraction: 0.0
+      screening_fraction: 0.0
+      external_field_kVcm: 0.0
+      vbo_InN_GaN_eV: 1.15
+      strain_c_fraction: 0.7
+      k_intrinsic_ns: 0.0
+    surface:
+      S_cm_s: 1000.0
+      shell: none
+      shell_multiplier: 1.0
+      reservoir_access: 1.0
+      occupied_dot_access: 0.05
+    photonics:
+      family: vertical_photonic
+      NA: 0.5
+      n_wire: null
+      n_group_override: null
+      n_ambient: 1.0
+      n_oxide: null
+      oxide_thickness_nm: 100.0
+      n_substrate: null
+      dipole_weights:
+      - 0.3333333333333333
+      - 0.3333333333333333
+      - 0.3333333333333333
+      emitter_height_nm: null
+      collection_scale: 1.0
+      radiative_rate_factor: 1.0
+      beta_scale: 1.0
+      taper_transmission: 1.0
+      bottom_reflectivity: 0.0
+      top_contact_transmission: 1.0
+      propagation_transmission: 1.0
+      unguided_collection_scale: 0.0
+      taper_output_mfr_nm: null
+    wire_thermal:
+      R_s_ohm: 1000000.0
+      Rth_K_W: 10000000.0
+      f_Rs_local: 1.0
+      eta_total: 0.01
+      C_parasitic_F: 0.0
+    injector:
+      al_fraction: 0.3
+      electron_topology: double_barrier
+      hole_topology: double_barrier
+      electron_barrier_thickness_nm: 2.0
+      hole_barrier_thickness_nm: 2.0
+      electron_well_width_nm: 4.0
+      hole_well_width_nm: 4.0
+      growth_step_nm: 0.2593
+      growth_tolerance_steps: 1.0
+      me_barrier_override: null
+      mh_barrier_override: null
+      dEc_eV_override: null
+      dEv_eV_override: null
+      me_well: 0.186
+      mh_well: 1.88
+      delta_Ev_GaN_AlN_eV: 0.7
+      n_cm3: 3.0e+18
+      p_cm3: 5.0e+17
+      alignment_uncertainty_meV: 15.0
+      degeneracy: 2.0
+      reservoir_state_count_e: 1.0
+      reservoir_state_count_h: 1.0
+      mg_acceptor_energy_meV: 170.0
+      include_polarization: true
+      bypass_prefactor: 1.0
+      polarity: Ga
+      field_leverarm: 1.0
+      slice_length_nm: 0.2
+      min_slices_per_segment: 8
+      alignment_tunable: false
+      bias_tuning_range_meV: 0.0
+      occupancy_control_known: false
+      second_pair_control_known: false
+    tau_rad0_ns: 1.0
+    tau_cap_ps: 10.0
+  provenance:
+    card_id: nitride-nanowire-vertical-turnstile-design
+    class: companion
+    platform: ingan_gan_nanowire
+    family: vertical_photonic
+    cycle_loading: turnstile
+    strain_bound: relaxed
+    sources:
+      platform:
+        value: ingan_gan_nanowire
+        unit: enum
+        tag: A
+        source: 'Opt-in nanowire evaluator dispatch (fsim_core/device.py evaluate(): platform=ingan_gan_nanowire
+          dispatches to nitride_nanowire_device.evaluate_nanowire).'
+      dot.linewidth:
+        value: anchored
+        unit: enum
+        tag: A
+        source: Required opt-in for the nanowire evaluator (nitride_nanowire_device._validate).
+      dot.lineshape:
+        value: lorentzian
+        unit: enum
+        tag: A
+        source: Required opt-in for the nanowire evaluator (nitride_nanowire_device._validate).
+      dot.gamma300:
+        value: 35.0
+        unit: meV
+        tag: A
+        source: 'Reservoir injection linewidth (evaluate_injection''s w_meV) and, when filter.auto_w=true,
+          the spectral filter window; no InGaN nanowire single-dot 300 K linewidth measurement exists
+          in the digest. Design choice, not fit to any anchor. Other DotBlock leaves (delta_xx, gamma_scale,
+          r_xx, gamma0, a_ac, E_LO, phonon) stay at their class (InP) defaults: not consumed by the nanowire
+          evaluator, which reads only linewidth/lineshape/gamma300.'
+      ret.mode:
+        value: nitride_confinement
+        unit: enum
+        tag: A
+        source: Required opt-in for the nanowire evaluator (nitride_nanowire_device._validate).
+      ret.tau_cap_scales_with_density:
+        value: false
+        unit: bool
+        tag: A
+        source: 'Required false for the nanowire evaluator (_validate rejects true). All other RetentionBlock
+          leaves (a_esc, E_a, b_p, E_b, b0, beta, preset, system, tau_rad_ns, channel, overrides, n_dot_cm2,
+          tau_cap_ps) stay at class defaults: not consumed (the nanowire capture/lifetime numbers come
+          from nitride.tau_cap_ps and nitride.tau_rad0_ns instead).'
+      cavity.enabled:
+        value: false
+        unit: bool
+        tag: A
+        source: 'Contract: cavity.enabled is false for both nanowire families (no Q/DBR/cavity-Q axis
+          on this platform).'
+      emission.type:
+        value: nanowire
+        unit: enum
+        tag: A
+        source: Required opt-in for the nanowire evaluator (_validate).
+      filter.enabled:
+        value: true
+        unit: bool
+        tag: A
+        source: 'Genuine spectral FilterBlock transmission is applied on this platform (module docstring:
+          no cavity out-coupling exists here, so the real spectral filter stands in for it), gated the
+          same way the legacy path gates it.'
+      filter.auto_w:
+        value: true
+        unit: bool
+        tag: A
+        source: 'F-series operating convention: the collection window equals the anchored linewidth Gamma(T_j)
+          = dot.gamma300 * filter.auto_w_scale.'
+      filter.auto_w_scale:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: No widening/narrowing of the auto_w collection window.
+      filter.dx:
+        value: 0.0
+        unit: meV
+        tag: A
+        source: No filter offset from the line center.
+      filter.w:
+        value: 2.0
+        unit: meV
+        tag: A
+        source: Class default; unused while filter.auto_w=true.
+      filter.track:
+        value: mode
+        unit: enum
+        tag: A
+        source: Class default; inert (no cavity mode exists on this platform for a slit to track).
+      filter.track_material:
+        value: (empty)
+        unit: enum
+        tag: A
+        source: Class default; inert (the nanowire evaluator never reads this field).
+      filter.hold_window:
+        value: false
+        unit: bool
+        tag: A
+        source: Class default; inert (no cavity-less Varshni-tracking chain is exercised here).
+      aperture:
+        value: (empty, class defaults)
+        unit: mapping
+        tag: A
+        source: 'Nanowire cards forbid any non-default ApertureBlock leaf (_validate: ''nanowire forbids
+          non-default planar drive.aperture options''); there is no aperture/mesa current-supply partition
+          on this platform (the wire IS the current path).'
+      thermal.T_hs:
+        value: 300.0
+        unit: K
+        tag: V
+        source: 'Deshpande et al., Appl. Phys. Lett. 105, 141109 (2014), abstract: room temperature (300
+          K) measurement condition, reused as the heatsink target. T_j is solved self-consistently from
+          the drive power via nitride.wire_thermal, not pinned to 300 K.'
+        anchor_id: deshpande2014_abstract
+      thermal.mesa_diameter_um / thermal.layers / thermal.substrate:
+        value: (class defaults)
+        unit: mixed
+        tag: A
+        source: Legacy planar ThermalBlock leaves; not consumed by the nanowire evaluator (device power/temperature
+          come from nitride.wire_thermal, drive.diode and thermal.T_hs only -- see nitride_nanowire_device.py's
+          own module docstring).
+      drive.mode:
+        value: EL-transport
+        unit: enum
+        tag: A
+        source: Required opt-in for the nanowire evaluator (_validate).
+      drive.diode.preset:
+        value: nitride-nanowire
+        unit: enum
+        tag: A
+        source: 'Required diode preset opt-in (_validate: drive.diode.preset must be ''nitride-nanowire'').'
+      drive.diode.tau_pulse_ns:
+        value: 0.1
+        unit: ns
+        tag: A
+        source: 'Explicit 100 ps electrical pulse width design input (module docstring: ''the 0.1 ns electrical
+          pulse [is a] card-level [A] design input, not a fit to Deshpande et al. (APL 2014)''); consumed
+          as both the pump width (rectangular regime) and the SET loading_window_ns (deterministic_pair
+          regime).'
+      drive.diode.conducting_radius_nm:
+        value: 80.0
+        unit: nm
+        tag: A
+        source: 'Equal to nitride.nanowire.core_radius_nm (contract DEVICE-PIECE CONSTRAINT 1: conducting_radius_nm
+          in (0, core_radius_nm], never an optical radius alias); the whole conducting core carries current
+          on both families.'
+      drive.diode.N_A:
+        value: 5.0e+17
+        unit: cm^-3
+        tag: V
+        source: 'Deshpande et al., Nat. Commun. 4, 1675 (2013): p-GaN reservoir acceptor doping (Mg 5e17
+          cm^-3), reused unmodified (contract directive round H2).'
+        anchor_id: deshpande2013_geometry
+      drive.diode.N_D:
+        value: 3.0e+18
+        unit: cm^-3
+        tag: V
+        source: 'Deshpande et al., Nat. Commun. 4, 1675 (2013): n-GaN reservoir donor doping (Si 3e18
+          cm^-3), reused unmodified (contract directive round H2).'
+        anchor_id: deshpande2013_geometry
+      drive.diode.n_ideality:
+        value: 2.0
+        unit: dimensionless
+        tag: A
+        source: Diode ideality factor; no InGaN/GaN nanowire p-i-n ideality-factor measurement is in the
+          digest. Class default.
+      drive.diode.tau_SRH_ns:
+        value: 0.01
+        unit: ns
+        tag: DR
+        source: Back-solved so the GaN-kernel dark current reproduces the inferred 2.6-3.1 V junction-voltage
+          window at 1 nA/300 K (contract drive.diode table); not an independent SRH-lifetime measurement.
+      drive.diode.eps_r:
+        value: 10.28
+        unit: dimensionless
+        tag: E
+        source: GaN static relative permittivity class value (contract drive.diode table).
+      drive.diode.T:
+        value: 300.0
+        unit: K
+        tag: A
+        source: Overridden every call by the device piece's own T_j from wire_operating_point (contract
+          'Composition rules for the device piece' bullet 3); not an independently swept card default.
+      drive.diode.tau_matrix_ns:
+        value: 1.0
+        unit: ns
+        tag: A
+        source: Class default matrix-element relaxation time (contract drive.diode table).
+      drive.cycle_loading:
+        value: turnstile
+        unit: enum
+        tag: A
+        source: Real turnstile loading model (docs/nitride_nanowire_contract.md, 'Turnstile loading mode');
+          period, counting and g2 are computed, not assumed.
+      drive.rep_rate_hz:
+        value: 200000000.0
+        unit: Hz
+        tag: V
+        source: 'Deshpande et al., Appl. Phys. Lett. 105, 141109 (2014), abstract: reported maximum excitation
+          repetition rate (up to 200 MHz), reused unmodified as the headline rate; this does NOT verify
+          the g2=0.29 measurement was itself taken at 200 MHz. The core sweep''s own reduced axis also
+          includes 80 MHz (a named 100 ps / 80 MHz operating row is recorded under provenance.ranges below).'
+        anchor_id: deshpande2014_abstract
+      drive.duty:
+        value: 0.02
+        unit: dimensionless
+        tag: DR
+        source: 'Consumed DIRECTLY by the nanowire device (fsim_core/nitride_nanowire_device.py: duty
+          = float(d.drive.duty), fed straight into wire_operating_point -- it is NOT recomputed from drive.diode.tau_pulse_ns/drive.rep_rate_hz
+          there), so this leaf must itself equal tau_pulse_ns * 1e-9 * rep_rate_hz = 0.1e-9 * 2e8 = 0.02
+          (asserted by verify_nitride_nanowire_cards.py); a rep-rate sweep row (e.g. the named 100 ps
+          / 80 MHz operating row below, duty=0.008=0.1e-9*8e7) must set this leaf to match its own rep_rate_hz,
+          never leave this card''s 0.02 unchanged.'
+      drive.gate_ns:
+        value: null
+        unit: ns
+        tag: A
+        source: 'Not requested: resolves to the whole pulse period (device.py DriveBlock.gate_ns docstring).'
+      drive.I_uA:
+        value: 0.002
+        unit: uA
+        tag: A
+        source: '2 nA, the 2013 device''s own reported maximum current (Deshpande et al., Nat. Commun.
+          4, 1675 (2013)); the 2 nA figure itself lives in the ledger''s deshpande2013_thermal_and_pl
+          entry (rise_2nA_K), not deshpande2013_geometry, which carries no current value at all. At the
+          horizontal card''s R_s_ohm=2.38 GOhm this keeps V_terminal inside the 2013 device''s own reported
+          2-20 V terminal-voltage range (V_terminal ~8 V) -- that 2-20 V range is [E] from the paper as
+          read by the project, not yet in the ledger as its own anchor entry -- unlike a 20 nA/0.02 uA
+          choice which would imply ~50 V across this series resistance alone. Kept identical on the vertical
+          card (drive.I_uA is not on the horizontal/vertical allow-list of intended differences): at the
+          vertical card''s much smaller designed-contact R_s_ohm=1e6 ohm the same current drops only ~0.002
+          V, so V_terminal there tracks the junction voltage V_j regardless.'
+        anchor_id: deshpande2013_thermal_and_pl
+      drive.cw:
+        value: false
+        unit: bool
+        tag: A
+        source: No CW g2(tau)/IRF diagnostics requested; this contract's acceptance gates are pulsed/deterministic-pair
+          only.
+      drive.b_res:
+        value: 0.0
+        unit: dimensionless
+        tag: A
+        source: 'Forced to 0 in turnstile loading: it would double count the computed multi-photon events.'
+      drive.eta_load:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Not used by turnstile loading (the loading is computed); any value other than 1.0 is rejected.
+      nitride.nanowire.family:
+        value: vertical_photonic
+        unit: enum
+        tag: A
+        source: Required family selector.
+      nitride.nanowire.core_radius_nm:
+        value: 80.0
+        unit: nm
+        tag: A
+        source: Designed wire/reservoir radius (contract sweep {60,80,100,120} nm). 80 nm keeps the wire
+          single-mode (V_number < 2.405) at the relaxed-bound wavelength ~542.6 nm (headline_eligible
+          True); 100 nm is the sweep's sensitivity value, not the card default (contract MEDIUM-13 fix).
+      nitride.nanowire.outer_radius_nm:
+        value: 80.0
+        unit: nm
+        tag: A
+        source: 'Equal to core_radius_nm: shell=''none'' requires outer_radius_nm == core_radius_nm (contract
+          ''Family-specific interfaces'').'
+      nitride.nanowire.strain_bound:
+        value: relaxed
+        unit: enum
+        tag: DR
+        source: 'Headline/upper strain scenario (design brief User answer 4): removes the piezoelectric
+          strain-deformation shift and P_pz while retaining spontaneous polarization P_sp (Deshpande 2013''s
+          own <2 meV blueshift with current is read as near-absent piezo field in the wire). The unrelaxed/conservative
+          partner is produced by the sweep script, never by this card.'
+      nitride.nanowire.shell:
+        value: none
+        unit: enum
+        tag: A
+        source: 'Bare wire, no AlGaN shell (contract: shell is a sensitivity-only axis on the core grid,
+          not a headline leaf).'
+      nitride.nanowire.barrier_left_nm:
+        value: 15.0
+        unit: nm
+        tag: V
+        source: 'Deshpande et al., Nat. Commun. 4, 1675 (2013): 15 nm i-GaN barrier each side of the disc.'
+        anchor_id: deshpande2013_geometry
+      nitride.nanowire.barrier_right_nm:
+        value: 15.0
+        unit: nm
+        tag: V
+        source: 'Deshpande et al., Nat. Commun. 4, 1675 (2013): 15 nm i-GaN barrier each side of the disc.'
+        anchor_id: deshpande2013_geometry
+      nitride.dot.height_nm:
+        value: 2.0
+        unit: nm
+        tag: V
+        source: 'Deshpande et al., Nat. Commun. 4, 1675 (2013): disc height 2.0 nm.'
+        anchor_id: deshpande2013_geometry
+      nitride.dot.radius_nm:
+        value: 12.5
+        unit: nm
+        tag: A
+        source: 'H6 disc-in-wire default: STRICTLY LESS than core_radius_nm (80 nm), laterally confined
+          by the finite InGaN/GaN radial barrier, never a full-core hard wall (contract ''Family-specific
+          interfaces'' H6 correction). Fixed at 12.5 nm while core_radius_nm is swept 60-120 nm; also
+          the disc radius used for the Coulomb-charging reference (E_C=12.126 meV).'
+        anchor_id: deshpande2013_coulomb_reference
+      nitride.dot.x_in:
+        value: 0.4
+        unit: dimensionless
+        tag: V
+        source: 'Deshpande et al., Appl. Phys. Lett. 105, 141109 (2014), abstract: In0.40Ga0.60N dot composition,
+          reused unmodified.'
+        anchor_id: deshpande2014_abstract
+      nitride.dot.strain_fraction:
+        value: 0.0
+        unit: dimensionless
+        tag: DR
+        source: 'Derived from strain_bound=relaxed (contract ''Single strain-bound switch'': strain_fraction
+          is display-only, validated 0.0 for relaxed, never itself passed to levels()).'
+      nitride.dot.screening_fraction:
+        value: 0.0
+        unit: dimensionless
+        tag: A
+        source: 'Main-grid fixed value (design brief User answer 4: ''screening_fraction stays an independent
+          axis at {0,1} on a reduced cut only'').'
+      nitride.dot.external_field_kVcm:
+        value: 0.0
+        unit: kV/cm
+        tag: A
+        source: No additional externally applied field beyond the diode's own self-consistently solved
+          depletion field (fed back by the device piece after the transport solve).
+      nitride.dot.vbo_InN_GaN_eV:
+        value: 1.15
+        unit: eV
+        tag: V
+        source: 'Rinke et al., Phys. Rev. B 77, 075202 (2008): InN/GaN valence-band offset (contract Card
+          schema default).'
+      nitride.dot.strain_c_fraction:
+        value: 0.7
+        unit: dimensionless
+        tag: DR
+        source: Fraction of the biaxial strain resolved along c; matches NitrideNanowireSystem's own class
+          default (contract Card schema).
+      nitride.dot.k_intrinsic_ns:
+        value: 0.0
+        unit: ns^-1
+        tag: A
+        source: Intrinsic occupied-dot non-radiative loss beyond surface/escape; NOT a contract Card-schema
+          leaf (nitride_nanowire_device.py's own optional addendum, _ALLOWED_DOT_KEYS), explicit here
+          at its neutral default (zero extra loss) rather than left silently implicit.
+      nitride.surface.S_cm_s:
+        value: 1000.0
+        unit: cm/s
+        tag: E
+        source: 'Secondary attribution: Deshpande 2013 p.1 cites its own ref. 35 for this GaN-nanowire
+          surface-recombination-velocity number; ref. 35 has never been read by this project, so this
+          is [E], not a direct Deshpande [V] measurement (contract ''Provenance corrections'').'
+        anchor_id: deshpande2013_surface_velocity
+      nitride.surface.shell:
+        value: none
+        unit: enum
+        tag: A
+        source: Matches nitride.nanowire.shell (identical across all four cards, per this round's binding
+          card-content decision).
+      nitride.surface.shell_multiplier:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Unity multiplier for shell='none' (no passivation reduction); the AlGaN shell_multiplier=0.1
+          partner is a sensitivity-only cut, never substituted here (identical on all four cards, per
+          this round's binding decision).
+      nitride.surface.reservoir_access:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Conservative full access (contract 'Composition rules for the device piece' bullet 8);
+          identical on all four cards.
+      nitride.surface.occupied_dot_access:
+        value: 0.05
+        unit: dimensionless
+        tag: DR
+        source: 'Headline default (contract ''Provenance corrections''): DERIVED from the surface module''s
+          own J0 hard-wall ground-state overlap ratio in a 2 nm sidewall capture layer over the uniform-density
+          value, at core_radius_nm=12.5 (fsim_core/nitride_nanowire_surface.py; physics coherence review
+          finding M1) -- this is a derivation from the module''s own geometry, not a transcribed measurement,
+          so it cites NO lifetime anchor. The declared conservative [A] partner is 1.0 (recorded here,
+          never removed, as the sweep''s declared partner value; 0.1 is kept only as a third sensitivity
+          point). Neither default is tuned to reproduce the held-out 0.71/1.1/1.3 ns lifetime anchors
+          (deshpande2013_lifetimes), which this entry deliberately does not cite. Identical on all four
+          cards, per this round''s binding decision.'
+        anchor_id: null
+      nitride.photonics.family:
+        value: vertical_photonic
+        unit: enum
+        tag: A
+        source: Mirrors nitride.nanowire.family (also re-set by the device piece itself at evaluation
+          time).
+      nitride.photonics.NA:
+        value: 0.5
+        unit: dimensionless
+        tag: A
+        source: 'Objective numerical aperture (Deshpande 2013 reports a 50x objective but not its NA --
+          contract ''Family-specific interfaces'': ''NA=0.5 [A] and its collection scale are card leaves'').
+          Horizontal-consumed; inert for vertical_photonic (no free-space objective collection on the
+          designed guided-wave family).'
+      nitride.photonics.n_wire:
+        value: null
+        unit: dimensionless
+        tag: E
+        source: 'None: falls back to gan_ordinary_index(lambda_nm) (dispersion-tagged module default).'
+      nitride.photonics.n_group_override:
+        value: null
+        unit: dimensionless
+        tag: A
+        source: 'None: falls back to the GaN dispersion shape for the beta(V) group-index estimator. Vertical-consumed
+          only.'
+      nitride.photonics.n_ambient:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Air ambient.
+      nitride.photonics.n_oxide:
+        value: null
+        unit: dimensionless
+        tag: V
+        source: 'None: falls back to sio2_index(lambda_nm) (Malitson 1965). Horizontal-consumed only (the
+          100 nm thermal SiO2 the 2013 wire is dispersed on).'
+      nitride.photonics.oxide_thickness_nm:
+        value: 100.0
+        unit: nm
+        tag: V
+        source: 'Deshpande et al., Nat. Commun. 4, 1675 (2013): 100 nm thermal SiO2 on (001) Si substrate.
+          Horizontal-consumed only.'
+        anchor_id: deshpande2013_device_geometry
+      nitride.photonics.n_substrate:
+        value: null
+        unit: dimensionless
+        tag: E
+        source: 'None: falls back to a 2-point Si n,k anchor table. Horizontal-consumed only.'
+      nitride.photonics.dipole_weights:
+        value:
+        - 0.3333333333333333
+        - 0.3333333333333333
+        - 0.3333333333333333
+        unit: tuple (along_wire, transverse_inplane, vertical), dimensionless
+        tag: A
+        source: Explicit isotropic (1/3,1/3,1/3) YAML key, written to full double precision so it round-trips
+          bit-identically through float(x) to the dataclass's own class default. NitrideNanowirePhotonicsParams
+          requires a Python tuple and PyYAML safe_load always produces a list for a flow sequence, never
+          a tuple; since 90ab4cf fsim_core/nitride_nanowire_device.py coerces a 3-element nitride.photonics.dipole_weights
+          list to a tuple of floats at the card boundary before constructing NitrideNanowirePhotonicsParams,
+          so this leaf is no longer unreachable from a card and is now written explicitly instead of relying
+          on the implicit class default. Orientation prior unknown (contract 'Composition rules for the
+          device piece' bullet 9). The CPLANE_ONLY_DIPOLE_WEIGHTS (0.0,0.5,0.5) alternative predicts the
+          WRONG-SIGN degree_of_linear_polarization against the deshpande2013_polarization 70 percent anchor
+          and is kept only as a named, explicitly falsified sensitivity in the sweep script, never on
+          this card.
+        anchor_id: deshpande2013_polarization
+      nitride.photonics.emitter_height_nm:
+        value: null
+        unit: nm
+        tag: A
+        source: 'None: falls back to outer_radius_nm. Horizontal-consumed only.'
+      nitride.photonics.collection_scale:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: No additional collection derating beyond the antenna/objective model. Horizontal-consumed
+          only.
+      nitride.photonics.radiative_rate_factor:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: 'Baseline independent envelope (contract: ''a high beta never multiplies gamma by that
+          same fraction''); both families.'
+      nitride.photonics.beta_scale:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Baseline independent envelope on the HE11 beta. Vertical-consumed only.
+      nitride.photonics.taper_transmission:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: No taper loss baseline. Vertical-consumed only.
+      nitride.photonics.bottom_reflectivity:
+        value: 0.0
+        unit: dimensionless
+        tag: A
+        source: No bottom mirror baseline (contract Card schema default). Vertical-consumed only.
+      nitride.photonics.top_contact_transmission:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: No top-contact absorption baseline. Vertical-consumed only.
+      nitride.photonics.propagation_transmission:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: No propagation loss baseline. Vertical-consumed only.
+      nitride.photonics.unguided_collection_scale:
+        value: 0.0
+        unit: dimensionless
+        tag: A
+        source: No unguided (above-cutoff) collection credit baseline. Vertical-consumed only.
+      nitride.photonics.taper_output_mfr_nm:
+        value: null
+        unit: nm
+        tag: A
+        source: 'None: falls back to the bare-wire Marcuse mode-field radius. Vertical-consumed only.'
+      nitride.wire_thermal.R_s_ohm:
+        value: 1000000.0
+        unit: ohm
+        tag: A
+        source: 'Designed-contact alternative (contract Card schema: 1.0e6 ohm sensitivity for horizontal,
+          default for vertical_photonic); at this card''s own drive.I_uA=2.0e-3 uA (2 nA) this drops only
+          ~0.002 V (I*R = 2e-9 A * 1e6 ohm), unlike the as-built 2.38 GOhm wire (the horizontal card''s
+          own R_s_ohm), where the same 2 nA would drop ~4.76 V.'
+      nitride.wire_thermal.Rth_K_W:
+        value: 10000000.0
+        unit: K/W
+        tag: A
+        source: Wire thermal resistance (contract Card schema default; one decade each way is the sensitivity
+          range).
+      nitride.wire_thermal.f_Rs_local:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Fixed class default.
+      nitride.wire_thermal.eta_total:
+        value: 0.01
+        unit: dimensionless
+        tag: A
+        source: Fixed baseline class default.
+      nitride.wire_thermal.C_parasitic_F:
+        value: 0.0
+        unit: F
+        tag: A
+        source: 'Optimistic zero parasitic capacitance baseline (contract Card schema: sensitivity {1e-18,1e-16}
+          F).'
+      nitride.injector.al_fraction:
+        value: 0.3
+        unit: dimensionless
+        tag: A
+        source: Barrier Al fraction.
+      nitride.injector.electron_topology:
+        value: double_barrier
+        unit: enum
+        tag: A
+        source: Class default topology.
+      nitride.injector.hole_topology:
+        value: double_barrier
+        unit: enum
+        tag: A
+        source: Class default topology.
+      nitride.injector.electron_barrier_thickness_nm:
+        value: 2.0
+        unit: nm
+        tag: A
+        source: Each barrier, class default.
+      nitride.injector.hole_barrier_thickness_nm:
+        value: 2.0
+        unit: nm
+        tag: A
+        source: Each barrier, class default.
+      nitride.injector.electron_well_width_nm:
+        value: 4.0
+        unit: nm
+        tag: A
+        source: double_barrier only, class default.
+      nitride.injector.hole_well_width_nm:
+        value: 4.0
+        unit: nm
+        tag: A
+        source: double_barrier only, class default.
+      nitride.injector.growth_step_nm:
+        value: 0.2593
+        unit: nm
+        tag: V
+        source: 'Bernardini, Phys. Rev. B 56, R10024 (1997): GaN c-axis bilayer spacing c/2.'
+      nitride.injector.growth_tolerance_steps:
+        value: 1.0
+        unit: growth steps
+        tag: A
+        source: Sensitivity class default.
+      nitride.injector.me_barrier_override:
+        value: null
+        unit: m0
+        tag: A
+        source: 'None: VCA-interpolated barrier electron mass used.'
+      nitride.injector.mh_barrier_override:
+        value: null
+        unit: m0
+        tag: A
+        source: 'None: VCA-interpolated barrier hole mass used.'
+      nitride.injector.dEc_eV_override:
+        value: null
+        unit: eV
+        tag: A
+        source: 'None: VCA-interpolated conduction offset used.'
+      nitride.injector.dEv_eV_override:
+        value: null
+        unit: eV
+        tag: A
+        source: 'None: VCA-interpolated valence offset used.'
+      nitride.injector.me_well:
+        value: 0.186
+        unit: m0
+        tag: V
+        source: 'Rinke et al., Phys. Rev. B 77, 075202 (2008), Table V: GaN electron effective mass PARALLEL
+          to c (along the wire axis, the tunnelling direction), 0.186 m0 [V]; 0.209 m0 is the perpendicular
+          mass. Axis correction 2026-09-23 (audit-nitride-strain-mass; was 0.209).'
+      nitride.injector.mh_well:
+        value: 1.88
+        unit: m0
+        tag: V
+        source: 'fsim_core.nitride_materials: GaN hole effective mass.'
+      nitride.injector.delta_Ev_GaN_AlN_eV:
+        value: 0.7
+        unit: eV
+        tag: V
+        source: 'Martin, Yu, Waldrop, Appl. Phys. Lett. 68, 2541 (1996): 0.70 +/- 0.24 eV valence-band
+          offset; the 0.30 eV Tsai and Bayram partition is a sensitivity, not this card''s default.'
+      nitride.injector.n_cm3:
+        value: 3.0e+18
+        unit: cm^-3
+        tag: V
+        source: 'Deshpande et al., Nat. Commun. 4, 1675 (2013): n-GaN reservoir doping.'
+        anchor_id: deshpande2013_geometry
+      nitride.injector.p_cm3:
+        value: 5.0e+17
+        unit: cm^-3
+        tag: V
+        source: 'Deshpande et al., Nat. Commun. 4, 1675 (2013): p-GaN reservoir doping.'
+        anchor_id: deshpande2013_geometry
+      nitride.injector.alignment_uncertainty_meV:
+        value: 15.0
+        unit: meV
+        tag: A
+        source: Class default.
+      nitride.injector.degeneracy:
+        value: 2.0
+        unit: dimensionless
+        tag: A
+        source: Spin/valley class default.
+      nitride.injector.reservoir_state_count_e:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Directive round e696bdd class default; overridden every call by the device piece with
+          the levels module's own reservoir_state_count_e (this card's value is the constructor placeholder,
+          never the value actually used).
+      nitride.injector.reservoir_state_count_h:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Directive round e696bdd class default; overridden every call by the device piece with
+          the levels module's own reservoir_state_count_h (this card's value is the constructor placeholder,
+          never the value actually used).
+      nitride.injector.mg_acceptor_energy_meV:
+        value: 170.0
+        unit: meV
+        tag: V
+        source: 'Directive round e696bdd: Mg acceptor ionization energy, p-GaN free-hole fraction.'
+      nitride.injector.include_polarization:
+        value: true
+        unit: bool
+        tag: DR
+        source: 'Directive round e696bdd: pseudomorphic fixed-D polarization sheet-charge envelope at
+          every AlGaN/GaN interface.'
+      nitride.injector.bypass_prefactor:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Class default.
+      nitride.injector.polarity:
+        value: Ga
+        unit: enum
+        tag: A
+        source: 'Fix 3 (commit 12b39cd): Ga-polar c-axis growth assumed for the catalyst-free PA-MBE wires;
+          N is the opposite-sign sensitivity.'
+      nitride.injector.field_leverarm:
+        value: 1.0
+        unit: dimensionless
+        tag: A
+        source: Class default.
+      nitride.injector.slice_length_nm:
+        value: 0.2
+        unit: nm
+        tag: A
+        source: 'Fix 3 (commit 12b39cd): staircase slice length for the tilted-profile transfer matrix;
+          default bit-identical.'
+      nitride.injector.min_slices_per_segment:
+        value: 8
+        unit: count
+        tag: A
+        source: 'Fix 3 (commit 12b39cd): verifier-only knob; class default.'
+      nitride.injector.alignment_tunable:
+        value: false
+        unit: bool
+        tag: A
+        source: Class default.
+      nitride.injector.bias_tuning_range_meV:
+        value: 0.0
+        unit: meV
+        tag: A
+        source: Class default (sensitivity when alignment_tunable=true).
+      nitride.injector.occupancy_control_known:
+        value: false
+        unit: bool
+        tag: A
+        source: 'Honest-failure flag, not a physics input: no second-occupation control is demonstrated
+          for this platform.'
+      nitride.injector.second_pair_control_known:
+        value: false
+        unit: bool
+        tag: A
+        source: 'Honest-failure flag, not a physics input: no second-pair-exclusion control is demonstrated
+          for this platform.'
+      nitride.tau_rad0_ns:
+        value: 1.0
+        unit: ns
+        tag: A
+        source: 'Field-free radiative lifetime design default (contract ''Families and common card contract'':
+          ''Headline nitride.tau_rad0_ns=1.0 [A, deliberately not the held-out 2014 lifetime]''), deliberately
+          distinct from the Deshpande 2014 measured 1.3 +/- 0.3 ns recombination lifetime. Cites NO anchor:
+          this is not a transferred measured field-suppressed lifetime, and the held-out deshpande2014_abstract
+          lifetime_ns stays a non-gating comparison number (design.provenance.deshpande_comparison), never
+          this leaf''s source.'
+        anchor_id: null
+      nitride.tau_cap_ps:
+        value: 10.0
+        unit: ps
+        tag: A
+        source: Carrier capture time into the dot; no InGaN-dot-specific measurement in the digest, matches
+          the levels module's own class default.
+    ranges:
+      nitride.nanowire.core_radius_nm:
+        values:
+        - 60.0
+        - 80.0
+        - 100.0
+        - 120.0
+        unit: nm
+        tag: A
+        source: Contract main grid axis (docs/nitride_nanowire_contract.md 'Sweep grid, VERDICT format,
+          and output paths'); this card's own value is the fixed reference row.
+      nitride.dot.height_nm:
+        values:
+        - 1.5
+        - 2.0
+        - 3.0
+        - 4.0
+        unit: nm
+        tag: A
+        source: Contract main grid axis; this card's own value (2.0) coincides with a grid point and is
+          the 2013/2014 [V] disc thickness.
+      nitride.dot.x_in:
+        values:
+        - 0.25
+        - 0.4
+        unit: dimensionless
+        tag: A
+        source: Contract main grid axis; this card's own value (0.40) is the Deshpande 2014 [V] composition,
+          distinct from 0.25 (Deshpande 2013).
+      thermal.T_hs:
+        values:
+        - 230.0
+        - 250.0
+        - 273.0
+        - 300.0
+        unit: K
+        tag: A
+        source: Contract main grid axis; this card's own value (300.0) is the Deshpande 2014 [V] room-temperature
+          condition.
+      drive.cycle_loading:
+        values:
+        - turnstile
+        unit: enum
+        tag: A
+        source: 'Turnstile companion card: this one loading mode.'
+      nitride.nanowire.strain_bound:
+        values:
+        - unrelaxed
+        - relaxed
+        unit: enum
+        tag: A
+        source: Contract main grid axis; this card's own value (relaxed) is the headline_upper bound row.
+          The sweep script, not this card, produces the unrelaxed partner.
+      drive.rep_rate_hz:
+        values:
+        - 80000000.0
+        - 200000000.0
+        unit: Hz
+        tag: A
+        source: Contract main grid axis; this card's own value (2.0e8) is the Deshpande 2014 [V] maximum
+          reported rate. See the named 100 ps / 80 MHz operating row below for the reduced-rate point.
+      nitride.surface.S_cm_s:
+        values:
+        - 100.0
+        - 1000.0
+        - 10000.0
+        unit: cm/s
+        tag: A
+        source: Contract sensitivity axis; this card's own value (1.0e3) is the [E] Deshpande 2013 secondary-attribution
+          default.
+      nitride.nanowire.shell:
+        values:
+        - none
+        - AlGaN
+        unit: enum
+        tag: A
+        source: Contract sensitivity axis (with a declared 3 nm AlGaN shell thickness); this card's own
+          value (none) is the core-grid default.
+      nitride.surface.occupied_dot_access:
+        values:
+        - 0.0
+        - 0.05
+        - 0.1
+        - 1.0
+        unit: dimensionless
+        tag: A
+        source: Contract sensitivity set; this card's own value (0.05) is the [DR] headline default, 1.0
+          the declared conservative [A] partner, 0.1 a third sensitivity point.
+      nitride.photonics.NA:
+        values:
+        - 0.5
+        unit: dimensionless
+        tag: A
+        source: Contract validity bound (0,1]; this card's own value (0.5) is the only value evaluated.
+          The NA (horizontal)/bottom_reflectivity (vertical) collection-envelope cut is a contract-named
+          reduced axis this round's sweep script explicitly DROPPED (not numerically sampled -- scripts/run_nitride_nanowire.py
+          DROPPED_CUT_AXES), a real reported coverage gap, not a silent omission.
+      nitride.dot.screening_fraction:
+        values:
+        - 0.0
+        - 1.0
+        unit: dimensionless
+        tag: A
+        source: 'Contract reduced-cut axis (design brief User answer 4: ''screening_fraction stays an
+          independent axis at {0,1} on a reduced cut only''); this card''s own value (0.0) is the main-grid
+          default. Sampled by the sweep script''s own screening_fraction axis.'
+      nitride.surface.reservoir_access:
+        values:
+        - 0.0
+        - 0.1
+        - 1.0
+        unit: dimensionless
+        tag: A
+        source: 'Contract Card-schema note (reservoir_access): the field''s full validity range is [0,1];
+          the reduced-cut set the contract names is {0,0.1}. This card''s own value (1.0, the conservative-full-access
+          default) is not itself one of those two reduced-cut points. That {0,0.1} cut is a contract-named
+          reduced axis this round''s sweep script explicitly DROPPED (not numerically sampled -- scripts/run_nitride_nanowire.py
+          DROPPED_CUT_AXES: ''reservoir_access''), a real reported coverage gap, not a silent omission.'
+      nitride.photonics.collection_scale:
+        values:
+        - 1.0
+        unit: dimensionless
+        tag: A
+        source: Contract quantified-assumption range [0,1]; this card's own value (1.0, no additional
+          derating) is the only value evaluated. Horizontal-consumed only.
+      dot.gamma300:
+        values:
+        - 25.0
+        - 35.0
+        - 55.0
+        unit: meV
+        tag: A
+        source: 'Linewidth reduced-cut axis (contract ''Sweep grid, VERDICT format, and output paths'':
+          the ''linewidth/tau_rad0/capture'' reduced cut); this card''s own value (35.0) is the design
+          default, with 25/55 meV bracketing it as an unsourced +/-20 meV sensitivity band. This is a
+          contract-named reduced axis this round''s sweep script explicitly DROPPED (not numerically sampled
+          -- scripts/run_nitride_nanowire.py DROPPED_CUT_AXES: ''gamma300 (linewidth)''), a real reported
+          coverage gap, not a silent omission.'
+      nitride.tau_rad0_ns:
+        values:
+        - 1.0
+        unit: ns
+        tag: A
+        source: 'Contract-pinned exact default (docs/nitride_nanowire_contract.md ''Families and common
+          card contract'': nitride.tau_rad0_ns=1.0 [A]), not itself a sweep axis. The ''linewidth/tau_rad0/capture''
+          reduced cut named in ''Sweep grid'' is a contract-named reduced axis this round''s sweep script
+          explicitly DROPPED (not numerically sampled -- scripts/run_nitride_nanowire.py DROPPED_CUT_AXES:
+          ''tau_rad0_ns''), a real reported coverage gap, not a silent omission.'
+      nitride.tau_cap_ps:
+        values:
+        - 10.0
+        unit: ps
+        tag: A
+        source: 'Round''s own explicit default (10 ps, matching the levels module''s class default), not
+          itself a sweep axis. The ''linewidth/tau_rad0/capture'' reduced cut named in ''Sweep grid''
+          is a contract-named reduced axis this round''s sweep script explicitly DROPPED (not numerically
+          sampled -- scripts/run_nitride_nanowire.py DROPPED_CUT_AXES: ''tau_cap_ps (capture)''), a real
+          reported coverage gap, not a silent omission.'
+      drive.I_uA / drive.diode.tau_pulse_ns:
+        values:
+        - 0.002
+        - 0.1
+        unit: uA / ns
+        tag: A
+        source: 'Current/pulse-width sensitivity is a contract-named reduced axis (contract ''Sweep grid'':
+          ''current/pulse sensitivity''); this round''s sweep script explicitly DROPPED it (not numerically
+          sampled -- scripts/run_nitride_nanowire.py DROPPED_CUT_AXES: ''current_uA/tau_pulse_ns pulse
+          sensitivity''), a real reported coverage gap, not a silent omission. This card''s own values
+          (2.0e-3 uA, 0.1 ns) are the only point evaluated; the spec''s own 15 nm radius/1 nA CW geometry/contact
+          comparison is recorded separately as a non-gating sweep-provenance comparison row, not a card
+          leaf.'
+      nitride.wire_thermal.R_s_ohm:
+        values:
+        - 1000000.0
+        - 2380000000.0
+        unit: ohm
+        tag: A
+        source: 'Contract sensitivity axis: this card''s own value (1.0e6) is the designed-contact [A]
+          default; 2.38e9 is the as-built [V] 2013 sensitivity (the horizontal card''s own default).'
+      nitride.wire_thermal.Rth_K_W:
+        values:
+        - 1000000.0
+        - 10000000.0
+        - 100000000.0
+        unit: K/W
+        tag: A
+        source: 'One decade each way from this card''s own default (1.0e+7), per the contract Card schema''s
+          declared validity band. This round''s sweep script explicitly DROPPED the Rth_K_W axis for both
+          families (not numerically sampled -- scripts/run_nitride_nanowire.py DROPPED_CUT_AXES: ''Rth_K_W
+          (both families)''), a real reported coverage gap, not a silent omission.'
+      nitride.wire_thermal.C_parasitic_F:
+        values:
+        - 0.0
+        - 1.0e-18
+        - 1.0e-16
+        unit: F
+        tag: A
+        source: Contract sensitivity axis; this card's own value (0.0) is the optimistic default.
+      nitride.injector.al_fraction:
+        values:
+        - 0.2
+        - 0.3
+        - 0.4
+        unit: dimensionless
+        tag: A
+        source: Contract sensitivity axis; this card's own value (0.30) is the default.
+      nitride.injector.electron_barrier_thickness_nm / hole_barrier_thickness_nm:
+        values:
+        - 1.0
+        - 2.0
+        - 3.0
+        unit: nm
+        tag: A
+        source: Contract sensitivity axis (each barrier); this card's own value (2.0) is the default.
+      nitride.injector.delta_Ev_GaN_AlN_eV:
+        values:
+        - 0.7
+        - 0.3
+        unit: eV
+        tag: A
+        source: 0.30 eV is the Tsai and Bayram partition sensitivity; this card's own value (0.70) is
+          the Martin/Yu/Waldrop 1996 [V] default.
+    not_consumed_by_nanowire_evaluator:
+      value: thermal.mesa_diameter_um, thermal.layers, thermal.substrate (legacy planar Stack/t_junction
+        spreading); ret.a_esc, ret.E_a, ret.b_p, ret.E_b, ret.b0, ret.beta, ret.preset, ret.system, ret.tau_rad_ns,
+        ret.channel, ret.overrides, ret.n_dot_cm2, ret.tau_cap_ps (legacy proxy/confinement fields); dot.delta_xx,
+        dot.gamma_scale, dot.r_xx, dot.gamma0, dot.a_ac, dot.E_LO, dot.phonon (legacy InP class defaults);
+        filter.w, filter.track, filter.track_material, filter.hold_window (inert while filter.auto_w=true
+        and no cavity/tracking chain is exercised); cavity.type, cavity.kappa, cavity.T_track, cavity.F_P,
+        cavity.G, cavity.beta_sin, cavity.purcell_wire (inert while cavity.enabled=false).
+      tag: A
+    deshpande_comparison:
+      note: 'Non-gating, held-out comparison anchors (design brief User answer 2: independent prediction,
+        never fitted). This card''s own evaluate() output is never adjusted toward any of these.'
+      measured_g2_2014:
+        value: 0.29
+        anchor_id: deshpande2014_abstract
+      measured_lifetime_ns_2014:
+        value: 1.3
+        tolerance_ns: 0.3
+        anchor_id: deshpande2014_abstract
+      measured_max_rep_rate_hz_2014:
+        value: 200000000.0
+        anchor_id: deshpande2014_abstract
+      measured_g2_2013_hbt:
+        value:
+          X_raw: 0.3
+          X_corrected: 0.16
+          XX_raw: 0.38
+          XX_corrected: 0.25
+        anchor_id: deshpande2013_hbt
+      measured_lifetimes_ns_2013:
+        value:
+          TRPL_XX_ps: 711.0
+          HBT_X_ns: 1.1
+          HBT_XX_ns: 0.7
+        anchor_id: deshpande2013_lifetimes

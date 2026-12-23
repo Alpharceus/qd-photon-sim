@@ -26,7 +26,13 @@ from fsim_core import turnstile as ts  # noqa: E402
 
 KB = 0.0861733262
 HBAR = 6.582119569e-4
-DOTS = {"InAs/GaAs": ts.INAS_GAAS, "GaN/AlN": ts.GAN_ALN}
+# The GaN/AlN anchors (verify/data/turnstile_anchors.json) and the checks below were computed with the preset as it
+# stood before the 2026-12-22 nitride turnstile revision, so that pre-revision preset is frozen here.
+GAN_ALN_PRE_REVISION = ts.DotParams(
+    U_ee=63.0, U_hh=95.0, U_eh=75.0, kappa=0.625, D_e=42.0, D_h=17.0, B_e=1000.0, B_h=500.0, nu=1000.0, Gamma_r=1.0,
+    k_rel=200.0, gamma_sf=0.01, d_bd=1.0, line_offsets={"X": 0.0, "X-": -12.0, "X+": 20.0, "XX": -34.0, "M": -34.0},
+    name="GaN/AlN")
+DOTS = {"InAs/GaAs": ts.INAS_GAAS, "GaN/AlN": GAN_ALN_PRE_REVISION}
 PASSED = []
 
 
@@ -247,6 +253,22 @@ def check_validation():
     check(f"11. {len(cases)} invalid inputs raise ValueError naming the argument", not bad, "; ".join(bad))
 
 
+def check_gan_preset():
+    g = ts.GAN_ALN
+    want = {"U_ee": 100.0, "U_hh": 110.0, "U_eh": 100.0, "kappa": 0.625, "D_e": 200.0, "D_h": 35.0, "B_e": 1000.0,
+            "B_h": 500.0, "nu": 1000.0, "Gamma_r": 1.0, "k_rel": 200.0, "gamma_sf": 0.01, "d_bd": 1.0}
+    bad = {k: getattr(g, k) for k, v in want.items() if getattr(g, k) != v}
+    check("revised GaN/AlN preset values (XX 34 meV below X)",
+          not bad and g.line_offsets == {"X": 0.0, "X-": 0.0, "X+": 10.0, "XX": -34.0, "M": -34.0}
+          and g.name == "GaN/AlN", str(bad))
+    t = g.tags
+    check("revised GaN/AlN preset tags: D_e measured range [V], charging energies and D_h unsourced [E], "
+          "XX sign depends on the dot",
+          t["D_e"].startswith("V:") and "Vardi" in t["D_e"] and "Helman" in t["D_e"]
+          and all(t[k].startswith("E: unsourced") for k in ("U_ee", "U_hh", "U_eh", "D_h"))
+          and "17 to 100" in t["D_h"] and t["line_offsets"].startswith("V:") and "Kako" in t["line_offsets"])
+
+
 def main() -> int:
     t0 = time.time()
     check_gibbs()
@@ -258,6 +280,7 @@ def main() -> int:
     check_balance(data)
     check_yamamoto()
     check_validation()
+    check_gan_preset()
     elapsed = time.time() - t0
     check("12. runtime under 60 s", elapsed < 60.0, f"{elapsed:.1f} s")
     print(f"{sum(PASSED)}/{len(PASSED)} turnstile checks passed")

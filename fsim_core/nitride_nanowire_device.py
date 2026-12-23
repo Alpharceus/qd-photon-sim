@@ -49,7 +49,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import pulse_counting
+from . import nitride_turnstile, pulse_counting
 from .drive_mech import set_feasibility
 from .loading import E_SI, KB_SI, island_radius_nm
 from .nitride_nanowire_injector import NitrideNanowireInjectorParams, injector_feasibility
@@ -395,7 +395,12 @@ def _validate(d):
     if d.dot.linewidth != "anchored" or d.dot.lineshape != "lorentzian" or d.ret.mode != "nitride_confinement" or d.cavity.enabled or d.emission.type != "nanowire": raise ValueError("nanowire requires anchored Lorentzian, nitride_confinement, cavity disabled, emission nanowire")
     if d.ret.tau_cap_scales_with_density: raise ValueError("nanowire forbids density-scaled capture")
     if d.drive.loading_model != "auto": raise ValueError("nanowire uses pulse-counting, not planar loading model")
-    if d.drive.cycle_loading not in ("rectangular", "deterministic_pair"): raise ValueError("drive.cycle_loading must be rectangular or deterministic_pair")
+    if d.drive.cycle_loading not in ("rectangular", "deterministic_pair", "turnstile"): raise ValueError("drive.cycle_loading must be rectangular, deterministic_pair or turnstile")
+    if d.drive.cycle_loading == "turnstile":
+        nitride_turnstile.parse_config(d.drive.turnstile)
+        if d.drive.cw_pump_ratio != type(d.drive)().cw_pump_ratio: raise ValueError("drive.cw_pump_ratio is not applicable to turnstile loading")
+    elif d.drive.turnstile:
+        raise ValueError("drive.turnstile requires drive.cycle_loading='turnstile'")
     if d.aperture != type(d.aperture)(): raise ValueError("nanowire forbids non-default planar drive.aperture options (no Q/DBR/aperture-supply axis)")
     # LOW 14 (fix-2 round 2): eta_load was silently hardcoded to 1.0 downstream
     # regardless of what the card said, so a card that set drive.eta_load to
@@ -445,6 +450,10 @@ def _one_raw(d, T_hs):
     # card-shape error. Local import (see the module docstring).
     from .device import _quantum_settings
     qset = _quantum_settings(d)
+    turnstile = regime == "turnstile"
+    if turnstile and qset is not None:
+        raise ValueError("quantum diagnostics are not available with turnstile loading")
+    turn_cfg = nitride_turnstile.parse_config(d.drive.turnstile) if turnstile else None
     n = d.nitride
     thermal = n["wire_thermal"]
 
@@ -455,7 +464,9 @@ def _one_raw(d, T_hs):
         # exactly like a valid deterministic_pair row would if the screen
         # itself failed -- never the pulse-regime sentinel.
         hw_default = False if regime == "deterministic_pair" else "not_applicable"
-        return _invalid_raw(T_hs, reasons, family=family, cycle_loading=regime, rep_rate_hz=rep,
+        if turnstile:  # the period is an output of the bias cycle: no rate on an invalid row
+            extra["turnstile"] = None
+        return _invalid_raw(T_hs, reasons, family=family, cycle_loading=regime, rep_rate_hz=_nan() if turnstile else rep,
                              strain_bound=strain_bound, bound_role=bound_role, screening_fraction=screening,
                              core_radius_nm=core, outer_radius_nm=outer, conducting_radius_nm=conducting,
                              set_feasible=hw_default, rti_feasible=hw_default, **extra)
@@ -498,7 +509,7 @@ def _one_raw(d, T_hs):
     tau_rad0_ns = _req(n, "tau_rad0_ns", "nitride")
     tau_cap_ps = _req(n, "tau_cap_ps", "nitride")
     setp = d.drive.set_params
-    R_T_ohm = _req(setp, "R_T_ohm", "drive.set_params")
+    R_T_ohm = None if turnstile else _req(setp, "R_T_ohm", "drive.set_params")
 
     # Contact/thermal controls are card inputs, never silently inherited
     # from the Deshpande comparison preset [V/E/A; see wire_thermal
@@ -721,14 +732,43 @@ def _one_raw(d, T_hs):
         # counts) -- eta_out is then applied ONCE more, afterward, exactly
         # like the planar path's separate cr["eta_out"] * cnt["mean_counts"]
         # step. Neither factor is applied twice.
-        if regime == "deterministic_pair":
+        rep_row, turn = rep_v, None
+        if turnstile:
+            # Same levels, rates, linewidth and geometric collection; only the
+            # loading, counting and background come from the turnstile model.
+            U_ee, U_hh, U_eh = nitride_turnstile.coulomb_integrals(sysB, tj)
+            k_nr = surf["k_surface_X_ns"]  # photonless loss only, never the thermal escape
+            dot_t = nitride_turnstile.dot_params(dict(
+                U_ee=U_ee, U_hh=U_hh, U_eh=U_eh, D_e=lv2.sp_split_e_meV, D_h=lv2.sp_split_h_meV,
+                B_e=lv2.dE_e_meV, B_h=lv2.dE_h_meV, nu_ns=rr2["escape_prefactor_ns"],
+                Gamma_r_ns=gamma_x, k_nr_ns=k_nr, delta_xx_meV=None))
+            fwhm = float(d.dot.gamma300)  # the linewidth this device uses at every T
+            if not d.filter.enabled:
+                scale = None
+            elif d.filter.auto_w:
+                scale = float(d.filter.auto_w_scale)
+            else:
+                scale = float(d.filter.w) / (fwhm + nitride_turnstile.ts.HBAR_MEV_NS * (gamma_x + k_nr))
+            turn = nitride_turnstile.evaluate(dot_t, tj, fwhm, scale, turn_cfg,
+                                              rc_ns=pulse_delivery(diode, V_j=inj["V_j"], T_K=tj, tau_pulse_ns=pulse,
+                                                  rep_rate_hz=rep_v, C_parasitic_F=float(thermal["C_parasitic_F"]))["tau_RC_s"] * 1e9)
+            rep_row = 1e9 / turn["period_ns"]
+            det = turn["det_by_line"]
+            gate = turn["period_ns"]
+            eta_out = turn["transmissions"]["X"]
+            count = {"g2": turn["g2"], "mean_counts_x": ecx * det["X"], "mean_counts_xx": ecxx * det["XX"],
+                     "mean_counts": ecx * (turn["N_detected"] - det["XX"]) + ecxx * det["XX"], "converged": True}
+        elif regime == "deterministic_pair":
             count = pulse_counting.deterministic_cycle_g2(gamma_x, gamma_xx, kx, kxx, ecx, ecxx, period, eta_load=d.drive.eta_load, gate_ns=gate, split=True)
         else:
             count = pulse_counting.pulse_g2(inj["r_captured_s"] * 1e-9, gamma_x, gamma_xx, kx, kxx, ecx, ecxx, pulse, period - pulse, pump_ratio=d.drive.cw_pump_ratio, gate_ns=gate, split=True)
 
         mx = count.get("mean_counts_x", _nan()); mxx = count.get("mean_counts_xx", _nan())
-        sx = eta_out * mx; sxx = eta_out * mxx
-        signal = sx + sxx
+        if turnstile:  # filter and collection already applied once, line by line
+            sx, sxx, signal = mx, mxx, count["mean_counts"]
+        else:
+            sx = eta_out * mx; sxx = eta_out * mxx
+            signal = sx + sxx
         bg_window_ns = min(gate, pulse)
         # LOW 16 (fix-2 round 2): the reservoir background channel gets the
         # SAME (geometric) collection factor as the X channel it is compared
@@ -739,6 +779,8 @@ def _one_raw(d, T_hs):
         # skipped.
         bg = inj["accepted_background_s"] * bg_window_ns * 1e-9 * bg_accept * ecx
         if math.isfinite(sx): bg += float(d.drive.b_res) * sx
+        if turnstile:  # no diode pulse, and b_res would double count the multi-photon events
+            bg = 0.0
         rho = signal / (signal + bg) if signal + bg > 0 else _nan()
         g2 = 1.0 - rho * rho * (1.0 - count["g2"]) if math.isfinite(rho) and math.isfinite(count.get("g2", _nan())) else _nan()
         # LOW 8 (fix-3): a non-finite signal must yield a NaN (not-computed)
@@ -747,8 +789,12 @@ def _one_raw(d, T_hs):
         # photons collected" instead of "not computed" for an unreachable-
         # in-practice non-finite-signal state.
         flux = _nan() if not math.isfinite(signal) else rep_v * max(0.0, signal)
+        if turnstile and math.isfinite(signal):
+            flux = rep_row * max(0.0, signal)
 
-        st = set_feasibility(tj, radius_nm=disc, eps_r=float(setp.get("eps_r", 9.5)),  # [A] GaN static relative permittivity default; card may override via drive.set_params.eps_r
+        # Turnstile loading: the metallic-island screen and the RT injector do not apply.
+        st = {"feasible": False, **{k: _nan() for k in ("E_C_meV", "EC_over_kT", "radius_nm", "radius_max_nm",
+                                                        "C_sigma_F", "R_T_over_RQ", "f_max_Hz")}} if turnstile else set_feasibility(tj, radius_nm=disc, eps_r=float(setp.get("eps_r", 9.5)),  # [A] GaN static relative permittivity default; card may override via drive.set_params.eps_r
                               R_T_ohm=R_T_ohm, ec_margin=float(setp.get("ec_margin", 10.0)),  # [A] charge-quantization margin default (drive_mech.set_feasibility's own convention)
                               f_cycle_Hz=rep_v)
         # Max island radius still satisfying the charging-energy screen,
@@ -756,12 +802,14 @@ def _one_raw(d, T_hs):
         # set_feasibility itself uses (mirrors the planar path).
         ec_margin = float(setp.get("ec_margin", 10.0))  # [A] see above
         C_sigma_max = E_SI ** 2 / (ec_margin * KB_SI * tj)
-        st["radius_max_nm"] = float(island_radius_nm(C_sigma_max, float(setp.get("eps_r", 9.5))))  # [A] see above
+        st["radius_max_nm"] = _nan() if turnstile else float(island_radius_nm(C_sigma_max, float(setp.get("eps_r", 9.5))))  # [A] see above
 
         ip = replace(injector_params_base,
                      reservoir_state_count_e=rr2["reservoir_state_count_e"],
                      reservoir_state_count_h=rr2["reservoir_state_count_h"])
-        rti = injector_feasibility(ip, T_K=tj, rep_rate_hz=rep_v, loading_window_ns=loading_window,
+        rti = {"rti_feasible": False, "rti_status": None}
+        if not turnstile:
+            rti = injector_feasibility(ip, T_K=tj, rep_rate_hz=rep_v, loading_window_ns=loading_window,
             electron_level_eV=-lv2.dE_e_meV / 1000, hole_level_eV=-lv2.dE_h_meV / 1000,
             electron_spacing_meV=lv2.sp_split_e_meV, hole_spacing_meV=lv2.sp_split_h_meV,
             second_pair_addition_meV=st["E_C_meV"], available_pair_rate_Hz=inj["r_captured_s"],
@@ -796,11 +844,13 @@ def _one_raw(d, T_hs):
 
         row = {}
         row.update(lv2.__dict__); row.update(rr2); row.update(surf); row.update(ph)
-        row.update(inj); row.update(rti)
+        row.update(inj)
+        if not turnstile:
+            row.update(rti)
         row.update({
             "platform": "ingan_gan_nanowire", "family": family, "T_hs": float(T_hs), "T_j": tj,
             "thermal_iterations": op["iterations"], "thermal_converged": bool(op["valid"]),
-            "cycle_loading": regime, "rep_rate_hz": rep_v,
+            "cycle_loading": regime, "rep_rate_hz": rep_row,
             "strain_bound": strain_bound, "bound_role": bound_role, "bound_reversal": "not_computed",
             "screening_fraction": screening, "core_radius_nm": core, "outer_radius_nm": outer,
             "conducting_radius_nm": conducting,
@@ -815,8 +865,8 @@ def _one_raw(d, T_hs):
             "valid": valid, "invalid_reasons": reasons, "g2_op": g2,
             "counting_converged": counting_converged,
             "collected_flux_pulsed_s": flux, "collected_flux_delivered_s": flux * delivery["delivered_step_fraction"],
-            "collected_flux_x_s": rep_v * sx, "collected_flux_xx_s": rep_v * sxx,
-            "background_flux_s": rep_v * bg, "total_detected_flux_s": rep_v * (signal + bg),
+            "collected_flux_x_s": rep_row * sx, "collected_flux_xx_s": rep_row * sxx,
+            "background_flux_s": rep_row * bg, "total_detected_flux_s": rep_row * (signal + bg),
             "mean_counts": count.get("mean_counts", _nan()), "mean_counts_x": mx, "mean_counts_xx": mxx,
             "gate_ns_used": gate,
             "S_X": gamma_x / (gamma_x + kx) if (gamma_x + kx) > 0 else _nan(),
@@ -847,6 +897,17 @@ def _one_raw(d, T_hs):
                            "transport": inj["provenance"], "photonics": ph["provenance"],
                            "injector": rti.get("provenance"), "set": st.get("notes")},
         })
+        if turnstile:  # no commanded diode pulse in this mode
+            row["collected_flux_delivered_s"] = row["delivered_step_fraction"] = _nan()
+            row["pulse_delivery_feasible"] = row["pair_supply_possible"] = "not_applicable"
+            extra = ["rep_rate_hz is an output in turnstile loading: 1 / (bias-cycle period)",
+                     "eta_out is the filter transmission of the X line; mean_counts are filtered and collected"]
+            if d.drive.gate_ns is not None:
+                extra.append("drive.gate_ns is not used: the counting window is the whole bias cycle")
+            if float(n["dot"].get("k_intrinsic_ns", 0.0)) > 0:
+                extra.append("nitride.dot.k_intrinsic_ns is not included in the turnstile photonless loss")
+            row["turnstile"] = nitride_turnstile.scalars(turn, extra) if valid else None
+            row["device_pass"] = bool(valid and nitride_turnstile.passes(turn, g2, flux))
         if qset is not None:
             # Optional Lindblad diagnostics, NEW keys only (no existing key or
             # verdict changes). CW pump = the pulse-on captured rate

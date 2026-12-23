@@ -746,8 +746,8 @@ def main():
         expected = sorted(p.stem for p in (ROOT / "cards").glob("*.yaml")
                           if "design:" in p.read_text(encoding="utf-8"))
         platforms = {x["name"]: x["platform"] for x in design_cards}
-        check("cards: 14 design cards with platforms",
-              len(design_cards) == 14 and sorted(platforms) == expected
+        check("cards: 19 design cards with platforms",
+              len(design_cards) == 19 and sorted(platforms) == expected
               and all(v in ("legacy", "ingan_gan_planar", "ingan_gan_nanowire") for v in platforms.values()),
               f"{len(design_cards)} design, platforms {sorted(set(platforms.values()))}")
         check("cards: parameter cards listed as param",
@@ -762,7 +762,7 @@ def main():
             if design_to_dict(back) != design_to_dict(ref) or g["platform"] != ref.platform:
                 ok_rt = False
                 bad.append(name)
-        check("GET card round-trips through DeviceDesign.load (all 14)", ok_rt, ",".join(bad))
+        check("GET card round-trips through DeviceDesign.load (all 19)", ok_rt, ",".join(bad))
         g = c.get("/api/cards/staged-device-design").get_json()
         check("GET card meta carries tag/unit/band/source",
               g["meta"]["dot.delta_xx"]["tag"] == "A" and g["meta"]["dot.delta_xx"]["band"] == [2.0, 14.0])

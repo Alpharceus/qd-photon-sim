@@ -23,9 +23,12 @@ overlap with optical coherence decaying at (K_i + K_j + gamma*)/2.
 
 Literature. Turnstile: Yamamoto, Kim, Benson, Kan, 6th Int. Symp.
 Nanostructures: Physics and Technology, St Petersburg 1998, pp. 518-523.
-Parameter provenance is in DotParams.tags of INAS_GAAS and GAN_ALN. ALL
-GaN/AlN charging energies, shell gaps and level depths are UNSOURCED ([E] or
-[DR] from estimated wavefunction sizes), and so are all GaN tunnel rates.
+Parameter provenance is in DotParams.tags of INAS_GAAS and GAN_ALN. The
+GaN/AlN electron s-p gap D_e = 200 meV is a value chosen inside a measured
+range [V]; its charging energies, hole s-p gap and level depths are
+UNSOURCED ([E]), and so are all GaN tunnel rates. The XX line sits 34 meV
+BELOW X [V, "could be"]; larger GaN/AlN dots have XX above X [V], so the sign
+depends on the dot.
 
 Linewidths (linewidth_meV). InAs/GaAs: 0.0005 T + 8.6/(exp(36/kT) - 1),
 [DR] through two [V] anchors of Bayer and Forchel, Phys. Rev. B 65, 041308
@@ -159,18 +162,20 @@ INAS_GAAS = DotParams(
 )
 
 GAN_ALN = DotParams(
-    U_ee=63.0, U_hh=95.0, U_eh=75.0, kappa=0.625, D_e=42.0, D_h=17.0,
+    U_ee=100.0, U_hh=110.0, U_eh=100.0, kappa=0.625, D_e=200.0, D_h=35.0,
     B_e=1000.0, B_h=500.0, nu=1000.0, Gamma_r=1.0, k_rel=200.0, gamma_sf=0.01,
     d_bd=1.0,
-    line_offsets={"X": 0.0, "X-": -12.0, "X+": 20.0, "XX": -34.0, "M": -34.0},
+    line_offsets={"X": 0.0, "X-": 0.0, "X+": 10.0, "XX": -34.0, "M": -34.0},
     name="GaN/AlN",
     tags={
-        "U_ee": "DR: unsourced; 2D parabolic formula with l_e = 3 nm [E], eps_r = 9.5 [E]",
-        "U_hh": "DR: unsourced; 2D parabolic formula with l_h = 2 nm [E]",
-        "U_eh": "DR: unsourced; l_e, l_h as above, built-in field ignored [A]",
+        "U_ee": "E: unsourced; between the classical disc (49) and the unscreened Gaussian integral (136) for a "
+                "6-9 nm base",
+        "U_hh": "E: unsourced; 50 to 125 meV (lower and upper brackets of the turnstile brief)",
+        "U_eh": "E: unsourced; 50 to 104 meV (lower and upper brackets of the turnstile brief)",
         "kappa": f"DR: from the 2D parabolic shell gap of {_WARBURTON}",
-        "D_e": "DR: unsourced; hbar^2/(m l^2) with m = 0.2 [E], l = 3 nm [E]",
-        "D_h": "DR: unsourced; hbar^2/(m l^2) with m = 1.1 [E], l = 2 nm [E]",
+        "D_e": "V: 150-230 meV measured s-p range for small thin dots, Vardi et al., Phys. Rev. B 80, 155439 "
+               "(2009); 310 meV in Helman et al., Physica E 17, 60 (2003); 200 is a value chosen inside the range",
+        "D_h": "E: unsourced; 17 to 100 meV",
         "B_e": f"E: unsourced depth, below the conduction offset of {_VM03}",
         "B_h": f"E: unsourced depth, below the valence offset of {_VM03}",
         "nu": "E: 1 ps capture class",
@@ -178,7 +183,9 @@ GAN_ALN = DotParams(
         "k_rel": "E: 5 ps",
         "gamma_sf": "E: needs source",
         "d_bd": "A: needs source",
-        "line_offsets": f"V: XX 34 meV from {_HOLMES} (\"could be\"); A: X-, X+, M",
+        "line_offsets": f"V: XX 34 meV BELOW X from {_HOLMES} (\"could be\"); Kako et al., Appl. Phys. Lett. 85, "
+                        "64 (2004) measure XX about 30 meV ABOVE X in larger dots, so the sign depends on the dot; "
+                        "DR: X-, X+ from the U differences",
     },
 )
 

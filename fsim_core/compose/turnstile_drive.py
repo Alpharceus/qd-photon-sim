@@ -17,6 +17,7 @@ from dataclasses import replace
 from scipy.optimize import brentq
 
 from .. import turnstile as ts
+from ..turnstile_recipe import auto_recipe, default_rates
 from .params import ParamSpec
 from .registry import Solver
 from .types import DrivePlan, SolverResult
@@ -42,7 +43,8 @@ def _P(name, unit, default, tex, help, *, lo=None, hi=None, tag="A", source="tur
 _SEED = {"turnstile_protocol": ["seed_hold"]}
 _TWO = {"turnstile_protocol": ["two_terminal"]}
 _MANUAL = {"turnstile_energies": ["manual"]}
-_SRC_A5 = "two-terminal bias cycle optimised numerically for GaN/AlN at 300 K [DR]"
+_SRC_A5 = ("two-terminal bias cycle optimised numerically for GaN/AlN at 300 K with the pre-revision preset energies "
+           "(U_ee 63, U_hh 95, U_eh 75, D_e 42, D_h 17 meV) [DR]")
 
 
 def _energy_param(name, tex, help):
@@ -94,8 +96,8 @@ def params() -> list:
         _P("t2_ns", "ns", 7.0, r"t_2", "Second phase duration.", lo=0.001, hi=1000.0, tag="DR", source=_SRC_A5,
            extra_if=_TWO),
         _P("turnstile_energies", "", "material", r"\mathrm{energies}",
-           "Charging energies and level positions: material = the values on file (InAs/GaAs, GaN/AlN; the GaN/AlN ones "
-           "are unsourced estimates); manual = the entries below.", choices=("material", "manual")),
+           "Charging energies and level positions: material = the values on file (InAs/GaAs, GaN/AlN; for GaN/AlN the "
+           "charging energies, hole shell gap and level depths are unsourced estimates); manual = the entries below.", choices=("material", "manual")),
         _energy_param("U_ee", r"U_{ee}", "Electron-electron charging energy."),
         _energy_param("U_hh", r"U_{hh}", "Hole-hole charging energy."),
         _energy_param("U_eh", r"U_{eh}", "Electron-hole attraction."),
@@ -159,8 +161,8 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePla
         for name, v in (("Gamma_e_ns", Ge), ("Gamma_h_ns", Gh)):
             if not v > 0.0:
                 raise ValueError(f"turnstile: {name} must be > 0 for the {protocol} protocol, got {v!r}")
-    Ge = Ge or 0.2 * Gr
-    Gh = Gh or (20.0 if cold else 2.0) * Gr
+    Ge = Ge or default_rates(Gr, cold)[0]
+    Gh = Gh or default_rates(Gr, cold)[1]
     fast_name, fast = ("Gamma_e_ns", Ge) if Ge >= Gh else ("Gamma_h_ns", Gh)
     if ts.HBAR_MEV_NS * fast >= min(kT, U_min):
         raise ValueError(f"turnstile: {fast_name} = {fast:.4g}/ns gives hbar Gamma = {ts.HBAR_MEV_NS * fast:.4g} meV >= "
@@ -173,10 +175,7 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePla
         regime = "two-terminal bias cycle"
     else:
         if protocol == "auto":
-            x_seed = dot.U_ee / 2.0 if cold else -kT * math.log(2.0)
-            x_hold = (-dot.U_eh + min(0.0, dot.U_ee - dot.U_eh)) / 2.0 if cold else -(dot.U_eh + 8.0 * kT)
-            y_hold = (-dot.U_eh + min(0.0, dot.U_hh - dot.U_eh)) / 2.0
-            times = (6.0 / Gh, 4.0 / Ge, 7.0 / Gr)
+            x_seed, x_hold, y_hold, times = auto_recipe(dot, kT, cold, Ge, Gh)
         else:
             x_seed, x_hold, y_hold = (float(p[n]) for n in ("x_seed_meV", "x_hold_meV", "y_hold_meV"))
             times = tuple(float(p[n]) for n in ("t_reset_ns", "t_seed_ns", "t_hold_ns"))

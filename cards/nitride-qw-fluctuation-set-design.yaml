@@ -102,6 +102,7 @@ meta:
     transferred from an off-platform measurement, which makes the TRANSFER
     itself [E] or [A] even where the underlying number is [V]. No claim of
     held-out prediction is made anywhere on this card.
+    Assumes one pair per cycle; the companion turnstile card computes the loading and gives a higher g2.
 
 design:
   name: nitride-qw-fluctuation-set-design

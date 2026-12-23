@@ -442,9 +442,14 @@ def _nanowire_scene(d, name, T):
     dot = dict(d.nitride.get("dot", {}))
     ph = dict(d.nitride.get("photonics", {}))
     fam = nw.get("family", ph.get("family", "vertical_photonic"))
-    row, n_hit, n_rows = _nanowire_row(d, name, T)
     chain = _chain_tag(d)
     Tq = float(d.thermal.T_hs if T is None else T)
+    live = d.drive.cycle_loading == "turnstile"  # not in the committed sweep: evaluated here
+    if live:
+        sc = fdev.evaluate(d, T_grid=[Tq])["scalars"]
+        row, n_hit, n_rows = {k: str(v) for k, v in sc.items()}, 1, 1
+    else:
+        row, n_hit, n_rows = _nanowire_row(d, name, T)
     lam = _num(row.get("lambda_nm")) if row else float("nan")
     n_wire = gan_ordinary_index(lam) if math.isfinite(lam) else float("nan")
     variant = "nanowire_horizontal" if fam.startswith("horizontal") else "nanowire_vertical"
@@ -499,6 +504,7 @@ def _nanowire_scene(d, name, T):
                        "split": bool(op and not dp), "row_id": rid}
     spec["labels"] = [
         "wire length not modelled (break marks)",
+        "nanowire numbers evaluated live (turnstile loading)" if live else
         "nanowire numbers from the committed sweep row "
         + (f"{rid} (out/nitride_nanowire/full/sweep.csv)" if rid else "(no matching row)"),
         "flux shows commanded AND delivered",
@@ -510,7 +516,8 @@ def _nanowire_scene(d, name, T):
     spec["bookmarks"] = [{"key": "1", "name": "Wire"}, {"key": "2", "name": "Side cut-away"},
                          {"key": "3", "name": "Top / cone"}, {"key": "4", "name": "Disc magnifier"}]
     spec["provenance"] = {"card_file": f"cards/{name}.yaml", "row_id": rid,
-                          "calls": ["out/nitride_nanowire/full/sweep.csv (core row for this card)",
+                          "calls": ["fsim_core.device.evaluate" if live else
+                                    "out/nitride_nanowire/full/sweep.csv (core row for this card)",
                                     "fsim_core.nitride_nanowire_photonics.gan_ordinary_index"]}
     return spec
 
@@ -743,6 +750,11 @@ def cascade_scene(card, T=None):
     d, name = _load(card)
     T = float(d.thermal.T_hs if T is None else T)
     lab_head = None
+    if d.drive.cycle_loading == "turnstile":
+        spec = _base("cascade", "unavailable", name, f"{name} - cascade", {"time": "ns"})
+        spec["labels"] = ["turnstile loading has a multi-phase bias cycle, not a single pump pulse: "
+                          "cascade not drawn (see the turnstile block of the run)"]
+        return _clean(spec)
     if _is_edge(d):
         sc = fdev.evaluate(_headline_copy(d), T_grid=[T])["scalars"]
         r_ns, gX, gXX = sc["finite_pulse_r_ns"], sc["finite_pulse_gamma_X_ns"], sc["finite_pulse_gamma_XX_ns"]

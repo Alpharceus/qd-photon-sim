@@ -44,7 +44,7 @@ response is JSON except the SSE stream. Launch with `python -m fsim_studio [--br
 ## Cards
 
 ### GET /api/cards
-All `cards/*.yaml`. `kind` is `design` (has a `design:` block, 14 cards) or `param`; `platform` is
+All `cards/*.yaml`. `kind` is `design` (has a `design:` block, 19 cards) or `param`; `platform` is
 `legacy | ingan_gan_planar | ingan_gan_nanowire` for design cards, `null` for parameter cards.
 ```json
 [{"name": "edge-inp-gainp-design", "kind": "design", "platform": "legacy",

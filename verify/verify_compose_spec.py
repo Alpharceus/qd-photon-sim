@@ -358,7 +358,7 @@ with tempfile.TemporaryDirectory() as td:
     cards = sorted(p for p in (ROOT / "cards").glob("*.yaml")
                    if isinstance(yaml.safe_load(p.read_text(encoding="utf-8")), dict)
                    and "design" in yaml.safe_load(p.read_text(encoding="utf-8")))
-    check("14 design cards found", len(cards) == 14, str(len(cards)))
+    check("19 design cards found", len(cards) == 19, str(len(cards)))
     same = []
     for cp in cards:
         new = DeviceDesign.load(cp)
