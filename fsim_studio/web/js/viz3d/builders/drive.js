@@ -270,7 +270,8 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
     const oneWay = e.mechanism === 'one-way' && e.pair;
     if (oneWay) {
       // the second (injector) dot beside the optical dot along the current path, on the n side (display geometry)
-      const rInj = Math.max(dotR * 1.4, 0.09);
+      const fU = e.pair.injector_U_factor || 1;                             // larger charging energy: smaller dot
+      const rInj = Math.max(dotR * 1.4, 0.09) / fU;
       const gap = Math.max(dotR * 4.5, 0.32);
       const inj = new THREE.Mesh(new THREE.SphereGeometry(rInj, 24, 14), glowMaterial([0.45, 0.8, 1.0], { opacity: 0.95 }));
       inj.position.set(dot.x + gap, dot.y, dot.z);
@@ -284,6 +285,7 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
         title: 'injector dot', tag: e.tag || 'A',
         rows: [['barrier to the optical dot', `${nice(e.pair.barrier_nm, 3)} nm`],
           ['tunnel coupling', e.pair.tunnel_meV != null ? `${nice(e.pair.tunnel_meV, 3)} meV` : 'n/a'],
+          ['charging energy', `${nice(fU, 3)} × the optical dot's`],
           ['steps of the level', String(e.steps)],
           ['electrons at the start', e.pair.electrons === 1 ? 'one, second removed through a drain level' : 'two']],
         note: 'display geometry; passes one electron to the optical dot per clock cycle',

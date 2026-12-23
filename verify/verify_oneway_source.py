@@ -480,6 +480,26 @@ for name, call in BAD:
             missed.append(f"{name}: {exc}")
 check("15 bad contact inputs raise ValueError", not missed, f"{len(BAD)} cases" + (f", {missed}" if missed else ""))
 
+# ------------------------------------------------------------------ 16. smaller injector dot
+en = R.get("material", "ingaasp_inp").build({"diameter_nm": 13.0, "height_nm": 5.0}, 150.0).solved.energies
+plain = osm.dot_pair(en, 5.0, barrier_nm=8.0)
+for f in (1.1, 0.8):
+    got = osm.dot_pair(en, 5.0, barrier_nm=8.0, injector_U_factor=f)
+    rise = got.lock_meV - plain.lock_meV
+    check(f"16 injector U x {f:g}: lock rises by (f - 1) U_ee, every other field unchanged",
+          abs(rise - (f - 1.0) * en["U_ee"]) <= 1e-12 and replace(got, U_inj_meV=plain.U_inj_meV) == plain,
+          f"rise {rise:.4f} meV")
+check("16 factor 1.0 is the call without it", osm.dot_pair(en, 5.0, barrier_nm=8.0, injector_U_factor=1.0) == plain)
+missed = []
+for f in (0.0, -1.0, float("nan")):
+    try:
+        osm.dot_pair(en, 5.0, barrier_nm=8.0, injector_U_factor=f)
+        missed.append(f"{f}: no error")
+    except ValueError as exc:
+        if "injector_U_factor" not in str(exc):
+            missed.append(f"{f}: {exc}")
+check("16 bad injector_U_factor raises ValueError naming it", not missed, "3 cases" + (f", {missed}" if missed else ""))
+
 n_ok = sum(RESULTS)
 print(f"{n_ok}/{len(RESULTS)} checks passed in {time.time() - T0:.0f} s")
 sys.exit(0 if n_ok == len(RESULTS) else 1)

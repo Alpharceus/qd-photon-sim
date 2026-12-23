@@ -356,6 +356,10 @@ ow1 = describe(dspec("electrical_one_way", {"injector": "one", "refill_model": "
 check("drive: one-way pair carries the hole layer (layer mode only) and the electron number of the injector",
       ow_["layer"] == {"density_cm2": 3e12, "spacer_nm": 1.6} and ow_["electrons"] == 2 and ow1["layer"] is None
       and ow1["electrons"] == 1)
+check("drive: one-way pair carries the injector's charging-energy factor (default 1.1, or as set)",
+      ow_["injector_U_factor"] == 1.1
+      and describe(dspec("electrical_one_way", {"injector_U_factor": 1.3}))["drive"]["electrical"]["pair"]
+      ["injector_U_factor"] == 1.3)
 check("drive: one-way pair carries the electron reservoir well; a back gate only for injector one",
       ow_["reservoir"] == {"thickness_nm": 8.0, "spacer_nm": 6.5, "density_cm2": 2e12, "gate": False}
       and ow1["reservoir"]["gate"] is True)

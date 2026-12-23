@@ -1001,6 +1001,7 @@ def _drive_block(spec, lam, mblk):
                 "layer": {"density_cm2": v["layer_density_cm2"], "spacer_nm": v["layer_spacer_nm"]}
                 if v["refill_model"] == "layer" else None,
                 "electrons": 1 if v["injector"] == "one" else 2,
+                "injector_U_factor": v["injector_U_factor"],
                 "reservoir": {"thickness_nm": 8.0, "spacer_nm": 6.5, "density_cm2": 2e12, "gate": v["injector"] == "one"}}
         try:
             ment, mv, _T, em, rt = _emitter_rates(spec, mblk)

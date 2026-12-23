@@ -172,11 +172,14 @@ def tunnel_coupling_meV(height_nm, barrier_nm, depth_meV, m_well=0.05, m_barrier
 
 
 def dot_pair(energies: dict, height_nm, barrier_nm=7.0, hole_gap_factor=0.5, *, k_p=0.85, p_width=1.15, eps_r=12.5,
-             m_well=0.05, m_barrier=0.08) -> DotPair:
+             m_well=0.05, m_barrier=0.08, injector_U_factor=1.0) -> DotPair:
     """DotPair from the energies of SolvedDot.energies (meV); the injector is a dot of the same size [A].
 
     hole_gap_factor scales the solver's hole s-p splitting, because the level solver uses a light in-plane hole mass
     [A]. p_width is the width of a p hole relative to the s cloud in the hole part of V_eh [A].
+    injector_U_factor scales the injector's charging energy U_inj against the optical dot's U_ee (above 1: a smaller
+    injector). The injector's s-p gap, V_ee, V_eh and the tunnel coupling stay those of equal dots: a smaller injector
+    also has a larger s-p gap and slightly larger V_ee, V_eh; left out [A].
     """
     missing = [k for k in ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e") if k not in energies]
     if missing:
@@ -185,11 +188,12 @@ def dot_pair(energies: dict, height_nm, barrier_nm=7.0, hole_gap_factor=0.5, *, 
     sc._positive("hole_gap_factor", hole_gap_factor)
     sc._nonneg("k_p", k_p)
     sc._positive("p_width", p_width)
+    sc._positive("injector_U_factor", injector_U_factor)
     l = lateral_width_nm(energies["U_ee"], height_nm, eps_r)
     d = height_nm + barrier_nm
     return DotPair(U_ee_meV=float(energies["U_ee"]), U_hh_meV=float(energies["U_hh"]),
                    U_eh_meV=float(energies["U_eh"]), hole_gap_meV=float(hole_gap_factor * energies["D_h"]),
-                   U_inj_meV=float(energies["U_ee"]), inj_gap_meV=float(energies["D_e"]),
+                   U_inj_meV=float(injector_U_factor * energies["U_ee"]), inj_gap_meV=float(energies["D_e"]),
                    V_ee_meV=coulomb_meV(l, d, eps_r), V_eh_meV=coulomb_meV(p_width * l, d, eps_r),
                    tunnel_meV=tunnel_coupling_meV(height_nm, barrier_nm, energies["B_e"], m_well, m_barrier), k_p=k_p)
 

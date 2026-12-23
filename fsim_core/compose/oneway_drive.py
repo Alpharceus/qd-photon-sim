@@ -56,7 +56,7 @@ _RESERVOIR_NOTE = ("one-way: the electron contact must be a thin well whose band
 _LAYER_OFFSET_NM = 2.0                         # half the layer width: centre distance = height / 2 + spacer + this
 _PARAM_NAMES = ("drain", "edge_meV", "fill_ps", "layer_patch_nm", "set_ps", "refill_model", "layer_density_cm2",
                 "layer_spacer_nm", "level_order", "lo_phonons", "injector", "residue", "Q_closed", "f_rep_MHz",
-                "steps", "hold_ps", "barrier_nm", "refill_ps", "hole_gap_factor", "extra_width_meV",
+                "steps", "hold_ps", "barrier_nm", "injector_U_factor", "refill_ps", "hole_gap_factor", "extra_width_meV",
                 "noise_cutoff_meV", "leak_ueV", "open_rise_ps", "shift_meV", "shift_ps", "hole_contact_ns", "mixture")
 
 
@@ -112,6 +112,10 @@ def params() -> list:
         _P("hold_ps", "ps", 60.0, r"t_{\mathrm{hold}}", "Length of each step.", lo=5.0, hi=500.0),
         _P("barrier_nm", "nm", 8.0, r"d_{\mathrm b}",
            "InP barrier between the injector dot and the optical dot.", lo=3.0, hi=12.0),
+        _P("injector_U_factor", "1", 1.1, r"f_{U_{\mathrm A}}",
+           "Charging energy of the injector dot relative to the optical dot; above 1 means a smaller injector dot. A "
+           "seventh hole in the optical dot nearly cancels the lock that keeps a second electron out; about 1.1 "
+           "restores it at 150 K. 1 = two equal dots.", lo=0.8, hi=1.5),
         _P("refill_ps", "ps", 20.0, r"\tau_{\mathrm{ref}}",
            "Refill time of the hole s shell after the photon is emitted. ASSUMED: no measurement for a dot with five "
            f"holes is known; one or two carriers in related dots take {_REFILL_RANGE} ({_REFILL_REFS}).", lo=0.2,
@@ -177,7 +181,8 @@ def pair_of(em, rt, p, material_kind, height_nm=None):
         notes.append(f"one-way: the material has no dot height; {_HEIGHT_NM:g} nm is assumed [A]")
     try:
         pair = osm.dot_pair(energies, float(height_nm), barrier_nm=float(p["barrier_nm"]),
-                            hole_gap_factor=float(p["hole_gap_factor"]))
+                            hole_gap_factor=float(p["hole_gap_factor"]),
+                            injector_U_factor=float(p["injector_U_factor"]))
     except ValueError as exc:
         _refuse(f"the dot pair cannot be built: {exc}")
     own = pair.tunnel_meV
@@ -317,7 +322,8 @@ class OneWaySolver(Solver):
                     level_order=p["level_order"], hole_gap_factor=float(p["hole_gap_factor"]), barrier_nm=barrier,
                     tunnel_meV=bare.tunnel_meV, g_ueV=cavity.g_ueV, kappa_int_ueV=cavity.kappa_int_ueV,
                     leak_ueV=cavity.kappa_closed_ueV, diameter_nm=r["diameter_nm"], lo=lo,
-                    extra_width_meV=extra_width, cutoff_meV=cutoff, p_electrons=p_e, hole_contact=contact)
+                    extra_width_meV=extra_width, cutoff_meV=cutoff, p_electrons=p_e, hole_contact=contact,
+                    injector_U_factor=float(p["injector_U_factor"]))
                 refill = float(src.refill_ps)
                 if not (math.isfinite(refill) and refill > 0.0):
                     _refuse(f"the hole layer gives no finite refill time ({refill!r} ps)")
@@ -379,8 +385,10 @@ class OneWaySolver(Solver):
         else:
             notes.append(_RESERVOIR_NOTE)
             if g2_sig > 0.02:
+                smaller = (", or a smaller injector dot (drive.injector_U_factor about 1.1)"
+                           if float(p["injector_U_factor"]) < 1.05 else "")
                 notes.append("one-way: an optical phonon lets a second electron in at this temperature; drive.injector = "
-                             "one removes it on paper")
+                             "one removes it on paper" + smaller)
         if contact_ps <= 0.0:
             notes.append("one-way: no hole contact: nothing replaces the used hole, the run describes a single shot")
         elif contact is not None:

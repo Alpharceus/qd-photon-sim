@@ -42,8 +42,9 @@ def check(name, ok, detail=""):
 G, KAPPA, LEAK = 289.0, 84.0, 0.2
 TAIL = 8.0 * sc.HBAR / KAPPA
 FIXED = {"refill_model": "fixed", "lo_phonons": "off", "barrier_nm": 7.0,     # the model before the hole layer
-         "hole_contact_ns": 0.0, "steps": "3", "hold_ps": 45.0}
-OLD_LAYER = {"hole_contact_ns": 0.0, "layer_spacer_nm": 4.0, "layer_density_cm2": 1e12, "steps": "3", "hold_ps": 45.0}   # before the hole contact
+         "hole_contact_ns": 0.0, "steps": "3", "hold_ps": 45.0, "injector_U_factor": 1.0}
+OLD_LAYER = {"hole_contact_ns": 0.0, "layer_spacer_nm": 4.0, "layer_density_cm2": 1e12, "steps": "3", "hold_ps": 45.0,
+             "injector_U_factor": 1.0}                                        # before the hole contact
 
 
 def emitter(d, T):
@@ -309,7 +310,7 @@ def new_layer(d, h, T, **dp):
     """Present defaults (hole contact, 1.6 nm spacer, 3e12), internal loss 1 ueV."""
     em = R.get("material", "ingaasp_inp").build({"diameter_nm": d, "height_nm": h}, T)
     return spec(T, mp={"diameter_nm": d, "height_nm": h},
-                dp={"Q_closed": em.E_X_meV * 1000.0, "steps": "3", "hold_ps": 45.0, **dp})
+                dp={"Q_closed": em.E_X_meV * 1000.0, "steps": "3", "hold_ps": 45.0, "injector_U_factor": 1.0, **dp})
 
 
 def new_13(**dp):
@@ -422,7 +423,7 @@ check("13. period shorter than fill + cycle: refused with both numbers", ok and 
 long_fill = run(new_layer(13.0, 5.0, 150.0, fill_ps=400.0))
 check("13. fill_ps changes no photon number, g2 or overlap", numbers(long_fill) == numbers(two_on))
 b_ = osm.dot_pair(dict(emitter(15.0, 77.0).solved.energies), 5.0, barrier_nm=8.0, hole_gap_factor=0.5)
-ok, det = refused(spec(dp={"injector": "one", "edge_meV": b_.U_inj_meV + 5.0}), "edge_meV")
+ok, det = refused(spec(dp={"injector": "one", "edge_meV": b_.U_inj_meV + 5.0, "injector_U_factor": 1.0}), "edge_meV")
 ok = ok and f"{b_.U_inj_meV:.3g}" in det
 check("13. an edge at or above U_inj is refused with both numbers", ok, det[:160])
 one_edge = " ".join(edge_stored["intermediate"]["notes"])
@@ -434,11 +435,11 @@ check("13. edge notes and JSON round trip", ok and "back gate; a design on paper
       and "thin well whose band bottom" not in one_edge)
 
 # ------------------------------------------------------------------ 14. two-way hole contact, one step
-def direct_contact(d, h, T, hold):
+def direct_contact(d, h, T, hold, factor):
     """All defaults of the drive (one step, 10 ps contact, 1.6 nm, 3e12) through the core only."""
     em_ = R.get("material", "ingaasp_inp").build({"diameter_nm": d, "height_nm": h}, T)
     en_ = dict(em_.solved.energies)
-    b_ = osm.dot_pair(en_, h, barrier_nm=8.0, hole_gap_factor=0.5)
+    b_ = osm.dot_pair(en_, h, barrier_nm=8.0, hole_gap_factor=0.5, injector_U_factor=factor)
     w_ = em_.gamma_star_ns * ts.HBAR_MEV_NS * 1000.0
     cap = 0.35 * (w_ * 1e-3 + 0.6)
     if b_.tunnel_meV > cap:
@@ -453,7 +454,7 @@ def direct_contact(d, h, T, hold):
     contact = osm.HoleContact(tau_ps=10.0)
     src = hl.layer_source(em_.phonon, T, w_, en_, h, clock, lay_, level_order="intermediate", barrier_nm=8.0,
                           tunnel_meV=b_.tunnel_meV, g_ueV=G, kappa_int_ueV=1.0, leak_ueV=LEAK, diameter_nm=d,
-                          hole_contact=contact)
+                          hole_contact=contact, injector_U_factor=factor)
     rates_ = osm.hop_rates(em_.phonon, T, w_, 0.6, 5.0, extra_density=hl.hop_noise(b_, under_, T, h, 8.0),
                            lo_modes=osm.lo_modes(osm.lateral_width_nm(b_.U_ee_meV, h), h, d, 8.0))
     cavity = ow.Cycle(g_ueV=G, kappa_out_ueV=KAPPA - 1.0, kappa_int_ueV=1.0, kappa_closed_ueV=LEAK, tail_ps=TAIL)
@@ -465,15 +466,17 @@ def direct_contact(d, h, T, hold):
 
 
 contact_runs = {}
-for d, h, T, hold, six in ((13.0, 5.0, 77.0, 60.0, 0.95), (10.0, 7.0, 150.0, 80.0, 0.85)):
+for d, h, T, hold, six, factor in ((13.0, 5.0, 77.0, 60.0, 0.95, 1.1), (10.0, 7.0, 150.0, 80.0, 0.85, 1.0)):
     em_ = R.get("material", "ingaasp_inp").build({"diameter_nm": d, "height_nm": h}, T)
     s_ = contact_runs[T] = run(spec(T, mp={"diameter_nm": d, "height_nm": h},
-                                    dp={"Q_closed": em_.E_X_meV * 1000.0, "hold_ps": hold}))
+                                    dp={"Q_closed": em_.E_X_meV * 1000.0, "hold_ps": hold,
+                                        "injector_U_factor": factor}))
     o_ = s_["oneway"]
-    src, m, n = direct_contact(d, h, T, hold)
+    src, m, n = direct_contact(d, h, T, hold, factor)
     diff = max(abs(o_["p1"] - src.p1), abs(o_["g2"] - src.g2), abs(s_["n_ph"] - n), abs(s_["hom_I"] - m),
                max(abs(a - b) for a, b in zip(o_["holes_at_photon"], src.holes_at_photon[5:8])))
-    check(f"14. contact, {d:g} x {h:g} nm, {T:g} K: block equals the direct layer_source call (1e-9)", diff <= 1e-9,
+    check(f"14. contact, {d:g} x {h:g} nm, {T:g} K, injector U x {factor:g}: block equals the direct layer_source call "
+          "(1e-9)", diff <= 1e-9,
           f"difference {diff:.2e}; p1 {o_['p1']:.4f}, g2 {o_['g2']:.5f}, overlap {s_['hom_I']:.4f}, photons "
           f"{s_['n_ph']:.4f}, valid {s_['valid']}")
     check(f"14. {T:g} K: photons are made with six holes above {six:g}", o_["holes_at_photon"][1] > six,
@@ -491,6 +494,31 @@ check("14. one step in fixed mode shows the hint",
       " ".join(run(spec(dp={"refill_model": "fixed"}))["notes"]))
 check("14. injector two with g2 above 0.02 points to injector one",
       two["g2_0"] > 0.02 and "drive.injector = one removes it" in " ".join(two["notes"]), f"g2 {two['g2_0']:.4f}")
+
+# ------------------------------------------------------------------ 15. smaller injector dot
+# references: the orchestrator's run with dot_pair patched in memory (opus-check/drive_injector.txt)
+def injector_case(f):
+    return run(spec(150.0, mp={"diameter_nm": 11.0, "height_nm": 6.0},
+                    dp={"barrier_nm": 7.5, "hold_ps": 80.0, "injector_U_factor": f}))
+
+
+inj = {f: injector_case(f) for f in (1.0, 1.1, 1.2)}
+for f, ref in ((1.0, 0.0213), (1.1, 0.0151), (1.2, 0.0164)):
+    s_ = inj[f]
+    check(f"15. 11 x 6 nm, 150 K, injector U x {f:g}: g2 {ref} within 3 %", abs(s_["g2_0"] / ref - 1.0) <= 0.03,
+          f"g2 {s_['g2_0']:.5f}, photons {s_['n_ph']:.4f}, overlap {s_['hom_I']:.4f}, valid {s_['valid']}")
+spread = {k: max(s_[k] for s_ in inj.values()) - min(s_[k] for s_ in inj.values()) for k in ("n_ph", "hom_I")}
+check("15. the factor leaves photons (0.002) and overlap (0.0005) unchanged",
+      spread["n_ph"] <= 0.002 and spread["hom_I"] <= 0.0005,
+      f"spread {spread['n_ph']:.5f} and {spread['hom_I']:.5f}")
+ratio = inj[1.1]["g2_0"] / inj[1.0]["g2_0"]
+check("15. g2(1.1) / g2(1.0) between 0.55 and 0.80 (independent chain: 0.62 to 0.64)", 0.55 <= ratio <= 0.80,
+      f"{ratio:.3f}")
+half = "or a smaller injector dot (drive.injector_U_factor about 1.1)"
+text = {f: " ".join(s_["notes"]) for f, s_ in inj.items()}
+check("15. the hint names a smaller injector dot at factor 1.0, not at 1.1",
+      half in text[1.0] and "drive.injector = one removes it" in text[1.0] and half not in text[1.1],
+      f"g2 {inj[1.0]['g2_0']:.4f} and {inj[1.1]['g2_0']:.4f}")
 
 # ------------------------------------------------------------------ 7. JSON
 s = runs[(77.0, 20.0, "quick")]

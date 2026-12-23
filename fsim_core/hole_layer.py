@@ -809,7 +809,7 @@ class LayerSource:
 def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level_order="intermediate",
                  hole_gap_factor=0.5, barrier_nm=7.0, tunnel_meV=0.2, g_ueV=289.0, kappa_int_ueV=1.0, leak_ueV=0.2,
                  deplete=True, diameter_nm=None, lo=True, extra_width_meV=0.6, cutoff_meV=5.0,
-                 p_electrons=None, hole_contact=None) -> LayerSource:
+                 p_electrons=None, hole_contact=None, injector_U_factor=1.0) -> LayerSource:
     """One clock cycle of the one-way source with a hole layer next to the optical dot.
 
     ph, width_ueV and energies are those of the dot (SolvedDot.energies, meV). clock.levels_meV are used as given, so
@@ -827,6 +827,7 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
     (contact_holes of the screened pair, one electron when p_electrons weighs one over two) and jump with the rates
     given there [DR]. The two s holes stay [A]; the contact's level shift with the injector's voltage is left out, and
     so is the contact during the photon transfer [A].
+    injector_U_factor is that of oneway_source.dot_pair (the injector's charging energy against the optical dot's).
     """
     sc._positive("T_K", T_K)
     _check_layer(layer, height_nm)
@@ -837,8 +838,8 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
         sc._nonneg(name, v)
     sc._nonneg("tunnel_meV", tunnel_meV)
     T_K = float(T_K)
-    bare = replace(osm.dot_pair(energies, height_nm, barrier_nm, hole_gap_factor, eps_r=layer.eps_r),
-                   tunnel_meV=tunnel_meV)
+    bare = replace(osm.dot_pair(energies, height_nm, barrier_nm, hole_gap_factor, eps_r=layer.eps_r,
+                                injector_U_factor=injector_U_factor), tunnel_meV=tunnel_meV)
     states = hole_states(float(energies["U_hh"]), bare.hole_gap_meV, float(height_nm), *LEVEL_ORDERS[level_order],
                          eps_r=layer.eps_r)
     notes = [f"leaving = {_OPENING} stored [DR]: exact runs, 50 ps opening to 83 ueV, 1 ueV loss"]
