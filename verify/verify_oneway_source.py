@@ -367,6 +367,42 @@ for name, call in BAD:
 check("13 bad inputs of the emptied injector raise ValueError", not missed,
       f"{len(BAD)} cases" + (f", {missed}" if missed else ""))
 
+# ------------------------------------------------------------------ 14. drain through the band edge of a well
+# 13 x 5 nm, LO modes, no layer noise; table of an independent script, AGENT from a physics agent's separate code
+EDGES = (8.0, 12.0, 18.0, 22.0)
+TABLE = {77: (1976, 4039, 5082, 4874), 150: (249, 323, 345, 311), 230: (79, 104, 110, 95), 300: (43, 58, 62, 52)}
+AGENT = {77: 8043, 150: 513, 230: 164, 300: 93}                                 # at edge 18 meV
+for T, refs in TABLE.items():
+    ph, width, pair, length = sized(13, 5.0, T)
+    drain = osm.hop_rates(ph, T, width, lo_modes=osm.lo_modes(length, 5.0, 13.0))
+    got = [osm.emptied_injector(pair, drain, edge_meV=e)[1] for e in EDGES]
+    check(f"14 drain ratio through a band edge, {T} K, edge 8, 12, 18, 22 meV",
+          all(abs(a - r) <= max(0.03 * r, 1.0) for a, r in zip(got, refs)), f"{np.round(got).astype(int)} vs {refs}")
+    check(f"14 edge 18 meV within a factor 2 of the physics agent, {T} K",
+          AGENT[T] / 2.0 <= got[2] <= 2.0 * AGENT[T], f"{got[2]:.0f} vs {AGENT[T]}")
+    p, ratio = osm.emptied_injector(pair, drain, 3e-3, edge_meV=None)
+    r = 2.0 * drain.rate(0.0) / drain.rate(-pair.U_inj_meV)
+    p1 = r / (r - 1.0) * (3e-3 ** (1.0 / r) - 3e-3)
+    q = osm.emptied_injector(pair, drain, 3e-3)
+    check(f"14 edge_meV=None is the drain level, {T} K",
+          ratio == r and q[1] == r and p[1] == p1 and p[2] == 3e-3 and p[0] == 1.0 - p1 - 3e-3
+          and np.array_equal(p, q[0]), f"r {ratio:.6g}")
+
+_, _, pair, _ = sized(13, 5.0, 77)
+sharp = osm.hop_rates(None, 77, 300.0, extra_width_meV=0.0, cutoff_meV=1.0)     # a narrow line, no phonons
+ratio = osm.emptied_injector(pair, sharp, edge_meV=0.5 * pair.U_inj_meV)[1]
+check("14 narrow line without phonons, edge U/2, 77 K: nothing below the edge", ratio > 1e4, f"r {ratio:.3g}")
+
+missed = []
+for value in (0.0, -1.0, pair.U_inj_meV, pair.U_inj_meV + 1.0, np.nan):
+    try:
+        osm.emptied_injector(pair, sharp, edge_meV=value)
+        missed.append(f"{value}: no error")
+    except ValueError as exc:
+        if "edge_meV" not in str(exc):
+            missed.append(f"{value}: {exc}")
+check("14 bad edge_meV raises ValueError naming it", not missed, "5 cases" + (f", {missed}" if missed else ""))
+
 n_ok = sum(RESULTS)
 print(f"{n_ok}/{len(RESULTS)} checks passed in {time.time() - T0:.0f} s")
 sys.exit(0 if n_ok == len(RESULTS) else 1)

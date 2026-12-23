@@ -470,7 +470,7 @@ class Counting:
     mean_photon_time_ps: float
 
 
-def emptied_injector(pair, rates, residue=3e-3):
+def emptied_injector(pair, rates, residue=3e-3, edge_meV=None):
     """(p_electrons, ratio): the injector filled with two electrons and emptied to one through a drain level [DR].
 
     The drain level is aligned with the second electron; the first one lies U_inj lower and needs that energy from
@@ -479,6 +479,10 @@ def emptied_injector(pair, rates, residue=3e-3):
     ratio r = 2 R(0) / R(-U_inj), p2 = residue (this sets the emptying time) and x = -ln(residue) / r,
 
         p1 = r / (r - 1) (exp(-x) - p2),  p0 = 1 - p1 - p2
+
+    With edge_meV the drain is the band (constant density of states) of a well whose edge lies edge_meV above the
+    first electron and U_inj - edge_meV below the second, so r = 2 A(U_inj - edge_meV) / A(-edge_meV) with A(x) the
+    integral of R up to x [DR]; the well must be empty (Fermi level far below the edge), a design on paper [A].
 
     p_electrons has the format of shell_numbers.
     """
@@ -489,7 +493,15 @@ def emptied_injector(pair, rates, residue=3e-3):
     sc._finite("residue", residue)
     if not 1e-9 <= residue <= 0.5:
         raise ValueError(f"residue must be from 1e-9 to 0.5, got {residue!r}")
-    up, down = rates.rate(-pair.U_inj_meV), 2.0 * rates.rate(0.0)
+    if edge_meV is None:
+        up, down = rates.rate(-pair.U_inj_meV), 2.0 * rates.rate(0.0)
+    else:
+        sc._finite("edge_meV", edge_meV)
+        if not 0.0 < edge_meV < pair.U_inj_meV:
+            raise ValueError(f"edge_meV must lie between 0 and U_inj_meV = {pair.U_inj_meV:.3g}, got {edge_meV!r}")
+        x, r = rates.x_meV, rates.r
+        area = np.concatenate([[0.0], np.cumsum(0.5 * (r[1:] + r[:-1]) * np.diff(x))])
+        up, down = np.interp(-edge_meV, x, area), 2.0 * np.interp(pair.U_inj_meV - edge_meV, x, area)
     ratio = down / up if up > 0 else float("inf")
     if not ratio > 1:
         raise ValueError(f"rates give a ratio r = {ratio:.3g} <= 1: the drain does not tell the two electrons apart")
