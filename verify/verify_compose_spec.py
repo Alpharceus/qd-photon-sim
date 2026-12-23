@@ -428,6 +428,25 @@ _compat = _reg_p.get("compat") or []
 check("registry compat list still names edge_ridge + cdse_znse with a reason",
       any(c.get("material") == "cdse_znse" and c.get("structure") == "edge_ridge" and c.get("reason") for c in _compat))
 
+# the Studio server answers requests in threads: one that asks while another is loading must wait, not read a half-filled registry
+_THREADS = """
+import sys, threading
+sys.path.insert(0, sys.argv[1])
+from fsim_core.compose import registry as R
+sizes = lambda: tuple(len(R.kinds(a)) for a in R.AXES)
+gate, seen = threading.Barrier(6), []
+def ask():
+    gate.wait()
+    seen.append(sizes())
+ts = [threading.Thread(target=ask) for _ in range(6)]
+[t.start() for t in ts]
+[t.join(120) for t in ts]
+print(len(seen), sorted(set(seen)) == [sizes()], sorted(set(seen)))
+"""
+_p = subprocess.run([sys.executable, "-c", _THREADS, str(ROOT)], capture_output=True, text=True, timeout=300)
+check("six threads asking a fresh process at the same time all get the complete registry",
+      _p.stdout.split()[:2] == ["6", "True"], (_p.stdout + _p.stderr[-300:]).strip())
+
 n, total = sum(RESULTS), len(RESULTS)
 print(f"{n}/{total} compose spec checks passed")
 sys.exit(0 if n == total else 1)

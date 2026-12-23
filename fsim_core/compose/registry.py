@@ -12,6 +12,7 @@ exist and silently skips the ones that do not yet.
 from __future__ import annotations
 
 import importlib
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import ClassVar, Optional
@@ -183,26 +184,32 @@ class Registry:
 
 REGISTRY = Registry()
 _STATE = {"loaded": False, "loading": False}
+_LOAD_LOCK = threading.RLock()
 
 
 def ensure_loaded(force: bool = False) -> None:
     """Import the optional registry modules that exist. A missing module is
     skipped; any other exception (including an ImportError raised INSIDE an
-    existing module) propagates."""
-    if (_STATE["loaded"] and not force) or _STATE["loading"]:
+    existing module) propagates. Another thread that asks meanwhile waits for
+    the complete registry; only the loading thread itself returns early (a
+    lookup made by a module while it is being imported)."""
+    if _STATE["loaded"] and not force:
         return
-    _STATE["loading"] = True
-    try:
-        for name in _LAZY_MODULES:
-            full = f"{__package__}.{name}"
-            try:
-                importlib.import_module(full)
-            except ModuleNotFoundError as e:
-                if e.name != full:
-                    raise
-        _STATE["loaded"] = True
-    finally:
-        _STATE["loading"] = False
+    with _LOAD_LOCK:
+        if (_STATE["loaded"] and not force) or _STATE["loading"]:
+            return
+        _STATE["loading"] = True
+        try:
+            for name in _LAZY_MODULES:
+                full = f"{__package__}.{name}"
+                try:
+                    importlib.import_module(full)
+                except ModuleNotFoundError as e:
+                    if e.name != full:
+                        raise
+            _STATE["loaded"] = True
+        finally:
+            _STATE["loading"] = False
 
 
 def _reg(registry):
