@@ -18,12 +18,13 @@ Conventions (physics brief section 2, common rules):
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Optional
 
 from .. import drive_mech
 from ..lindblad import HBAR_MEV_NS, mev_to_rate
 from ..resonant_source import gaussian_sigma
+from . import turnstile_drive
 from .params import ParamSpec
 from .registry import Drive, register
 from .types import DrivePlan, Pulse
@@ -500,7 +501,7 @@ _USES = {
     "m3": ("I_uA", "tau_on_ns", "F_p_rail", "R_drive_ohm", "C_dep_F"),
     "m4a": ("eps_cycle", "radius_nm", "R_T_ohm"),
     "m4b": ("eps_cycle", "radius_nm", "R_T_ohm"),
-    "m4c": ("eps_cycle", "radius_nm", "R_T_ohm"),
+    "m4c": (),            # turnstile_drive.py: bias-cycle model with its own parameters, no priced island
     "m5a": ("eta_boost", "F_p_rail"),
 }
 _MU_IGNORED = ("M-3 pulsed", "M-4 SET/turnstile")      # mu is computed / fixed by these
@@ -527,7 +528,8 @@ def _build_interface(self, vals, mech_choices):
         if (a in p) != (b in p):
             p.pop(a, None)
             p.pop(b, None)
-    iface = drive_mech.mech_from_card(card, p, T_K=float(g("T_junction_K")),
+    T_j = float(g("T_junction_K")) if _has(self, "T_junction_K") else 300.0     # pulsed: M-3 does not use it
+    iface = drive_mech.mech_from_card(card, p, T_K=T_j,
                                       mu=float(g("mu")) if _has(self, "mu") else 0.5, eta=float(g("eta_capture")))
     return iface, g
 
@@ -536,7 +538,31 @@ def _has(drive, name):
     return any(p.name == name for p in drive.params)
 
 
+def _detector_inputs(g, inputs):
+    """irf_ps and bg_frac of an electrical plan (absent when 0)."""
+    irf = _nonneg("irf_ps", g("irf_ps"))
+    if irf > 0.0:
+        inputs["irf_ps"] = irf
+    bg = _nonneg("bg_frac", g("bg_frac"))
+    if bg >= 1.0:
+        raise ValueError(f"bg_frac must be < 1, got {bg!r}")
+    if bg > 0.0:
+        inputs["bg_frac"] = bg
+    return inputs
+
+
+def _plan_turnstile(self, vals):
+    """The turnstile plan carries only raw parameters: turnstile_drive.resolve (engine._prepare) builds the bias
+    cycle once the temperature is known and sets f_rep_MHz from its period."""
+    g = _getter(self, vals)
+    inputs = {"mechanism": turnstile_drive.MECHANISM, "turnstile": turnstile_drive.plan_inputs(g)}
+    return DrivePlan(family="electrical", timing="pulsed", f_rep_MHz=None, target="X", interface=None,
+                     inputs=_detector_inputs(g, inputs))
+
+
 def _plan_electrical(self, vals, em, rt, mech_choices, pulsed):
+    if pulsed and _getter(self, vals)("mechanism") == turnstile_drive.MECHANISM:
+        return _plan_turnstile(self, vals)
     iface, g = _build_interface(self, vals, mech_choices)
     inputs = {"mechanism": iface.mechanism, "feasible": bool(iface.feasible),
               "note": "generic electrical drive; the room-temperature edge-emitter tier models the full transport chain"}
@@ -572,14 +598,7 @@ def _plan_electrical(self, vals, em, rt, mech_choices, pulsed):
     else:
         f_rep, tau_on, timing = None, 0.0, "cw"
         extra["k_esc_on_ns"] = _nonneg("k_esc_on_ns", g("k_esc_on_ns"))
-    irf = _nonneg("irf_ps", g("irf_ps"))
-    if irf > 0.0:
-        inputs["irf_ps"] = irf
-    bg = _nonneg("bg_frac", g("bg_frac"))
-    if bg >= 1.0:
-        raise ValueError(f"bg_frac must be < 1, got {bg!r}")
-    if bg > 0.0:
-        inputs["bg_frac"] = bg
+    _detector_inputs(g, inputs)
     needs = frozenset()
     if bool(g("cascade")):
         needs = frozenset({"cascade"})
@@ -681,17 +700,19 @@ def _electrical_params(choices, default_mech, eta_default, pulsed):
     ]
     if not pulsed:
         # R2 F10b: mu is the cw operating point. Every pulsed mechanism ignores it (M-3 computes mu = eta I tau / e from the
-        # current, the M-4 turnstile fixes mu = 1), so the pulsed kind does not show it (old saved specs still load: removed.py).
+        # current, the M-4 turnstile takes its loading from the bias cycle), so the pulsed kind does not show it (old saved specs still load: removed.py).
         ps.append(_P("mu", "1", 0.5, lo=0.0, hi=20.0, tag="A", source=_SRC_DM,
                      visible_if={"mechanism": [m for m in choices if m not in _MU_IGNORED]},
                      help=r"Operating point $\mu$: mean carriers loaded per window."))
     ps += [
         _P("eta_capture", "1", eta_default, lo=0.0, hi=1.0, scale="lin", tag="A", source=_SRC_A,
            help=r"Delivery / capture efficiency $\eta_{\mathrm{cap}}$ into the dot."),
-        _P("T_junction_K", "K", 300.0, lo=1.0, hi=500.0, tag="A", source=_SRC_DM,
-           visible_if={"mechanism": [m for m in choices if _CARD_NAME[m] in ("m4a", "m4b", "m4c")]},
-           help=r"Junction / island temperature $T_{\mathrm j}$ used to price a Coulomb-blockade element."),
     ]
+    priced = [m for m in choices if _CARD_NAME[m] in ("m4a", "m4b")]
+    if priced:
+        ps.append(_P("T_junction_K", "K", 300.0, lo=1.0, hi=500.0, tag="A", source=_SRC_DM,
+                     visible_if={"mechanism": priced},
+                     help=r"Junction / island temperature $T_{\mathrm j}$ used to price a Coulomb-blockade element."))
     if pulsed:
         ps.append(_P("f_rep_MHz", "MHz", 80.0, lo=0.01, hi=2000.0, scale="log", tag="A", source=_SRC_A,
                      help="Electrical pulse repetition rate."))
@@ -731,6 +752,14 @@ def _electrical_params(choices, default_mech, eta_default, pulsed):
         if labs:
             ps.append(_P(p.name, p.unit, p.default, lo=p.lo, hi=p.hi, scale=p.scale, tag=p.tag,
                          source=p.source, help=p.help, group="advanced", visible_if={"mechanism": labs}))
+    if turnstile_drive.MECHANISM in choices:
+        # the turnstile takes its period and loading from the bias cycle: only the detector inputs stay
+        hidden = {"f_rep_MHz", "eta_capture", "cascade", "pump_ratio_xx"}
+        hidden |= {p.name for p in _electrical_shape_params()} - {"irf_ps"}
+        others = [m for m in choices if m != turnstile_drive.MECHANISM]
+        ps = [replace(p, visible_if={**(p.visible_if or {}), "mechanism": others}) if p.name in hidden else p
+              for p in ps]
+        ps += turnstile_drive.params()
     return tuple(ps)
 
 

@@ -22,6 +22,7 @@ from . import filterhook as _filterhook
 from . import observables as obs_mod
 from . import rates as rates_mod
 from . import solvers as solvers_mod
+from . import turnstile_drive
 from .params import ParamSpec, central, corners, lhs, resolve_leaf, widest_tag
 from .registry import get as _get
 from .solvers import SolverUnavailable
@@ -104,6 +105,8 @@ def _prepare(entries, values, T_K):
     plan = entries["drive"].plan(tr("drive"), em, rt)
     if "T_K" not in plan.inputs:                  # P9: phonon-aware solvers need the bath temperature
         plan = replace(plan, inputs={**plan.inputs, "T_K": float(T_K)})
+    plan = turnstile_drive.resolve(plan, em, rt, T_K, entries["material"].kind)          # identity unless a turnstile plan
+    plan = turnstile_drive.flag_two_filters(plan, vals["setup"].get("filter_width_meV", 0.0))
     plan = _filterhook.attach(plan, em, sr, rt, vals, tr)       # r4: opt-in etalon filter / FSS gating (identity when off)
     return em, setup, sr, rt, plan, vals, reads
 
@@ -279,6 +282,8 @@ def evaluate_spec(spec, T_grid=None) -> dict:
         "provenance": prov, "laser_leak_used": float(ctx.d["laser_leak_used"]),
         "jc_recommended": bool(ctx.rt.jc_recommended), "L": float(ctx.rt.L),
     })
+    if "turnstile" in ctx.res.extra:
+        scalars["turnstile"] = ctx.res.extra["turnstile"]
     if "tau_jc_ps" in ctx.res.extra:
         scalars["tau_jc_ps"] = float(ctx.res.extra["tau_jc_ps"])
     for k in ("coherent_fraction", "flux_ns", "tpe_pi_area_rad"):

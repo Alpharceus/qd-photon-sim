@@ -265,10 +265,11 @@ pls = ec.plan({"mechanism": "M-4 SET/gated", "T_junction_K": 77.0, "mu": 0.9, "e
 check("electrical_cw M-4 SET/gated: interface == direct mech_set (feasibility notes bit-identical)",
       pls.interface == drive_mech.mech_set("gated", T_K=77.0, eps_cycle=0.02, mu=0.9,
                                            radius_nm=20.0, R_T_ohm=1e6))
-plt = ep.plan({"mechanism": "M-4 SET/turnstile", "T_junction_K": 4.0, "R_T_ohm": 2e5}, EM, RT)
-check("electrical_pulsed M-4 SET/turnstile (cycled -> plan timing pulsed): interface == direct",
-      plt.interface == drive_mech.mech_set("turnstile", T_K=4.0, eps_cycle=0.01, mu=0.5,
-                                           radius_nm=20.0, R_T_ohm=2e5) and plt.timing == "pulsed")
+plt = ep.plan({"mechanism": "M-4 SET/turnstile"}, EM, RT)
+check("electrical_pulsed M-4 SET/turnstile (set-turnstile-engine: the bias-cycle model replaces the priced island): pulsed electrical plan "
+      "with raw turnstile parameters, no drive_mech interface and no f_rep before resolve",
+      plt.interface is None and plt.family == "electrical" and plt.timing == "pulsed" and plt.f_rep_MHz is None
+      and plt.inputs["turnstile"]["turnstile_protocol"] == "auto" and json.dumps(plt.inputs) != "")
 check("electrical: a cw mechanism in the pulsed entry (and vice versa) is rejected",
       raises(ValueError, ep.plan, {"mechanism": "M-1 poisson-rail"}, EM, RT)[0]
       and raises(ValueError, ec.plan, {"mechanism": "M-3 pulsed"}, EM, RT)[0])

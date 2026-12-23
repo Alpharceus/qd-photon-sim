@@ -880,7 +880,11 @@ def _derive(c: Context) -> dict:
     # finite-regulation correction, a priced Coulomb-blockade element eps_cyc, a pulsed rail F_rail). REPORTED: the counting
     # solvers do not feed it back into g2 (their notes say so).
     itf = plan.interface
-    if itf is not None:
+    if "F_counted" in res.extra:                 # turnstile: the Fano factor is counted by the solver, not priced
+        d["F_dot"] = float(res.extra["F_counted"])
+        if not math.isfinite(d["F_dot"]):
+            why["F_dot"] = "no emitted photons, so the counted Fano factor is undefined"
+    elif itf is not None:
         d["F_dot"] = float(itf.F_dot)
     else:
         d["F_dot"] = NAN
@@ -1130,7 +1134,8 @@ _o("hom_I_gated", "HOM overlap inside a detection gate (Stark-gated source), $q^
 _o("hom_gate_fraction", "Fraction of the emitted photons inside the HOM detection gate (1 = no gate; set by the gate start and width)", "1",
    _ALL)
 _o("F_dot", "Delivered pump Fano factor $F_{\\mathrm{dot}} = 1 - \\eta_{\\mathrm{cap}}(1 - F_{\\mathrm{pump}})$ of the electrical carrier supply "
-   "(reported; the counting solvers do not feed it back into $g^{(2)}$)", "1", ("drive",))
+   "(reported; the counting solvers do not feed it back into $g^{(2)}$; the turnstile solver reports the counted "
+   "$1 + N (g^{(2)}_{\\mathrm{all}} - 1)$ of the photons of all lines)", "1", ("drive",))
 _o("linewidth_ueV", "Emitter linewidth $\\hbar(\\Gamma + k + \\Gamma_{\\mathrm{ph}})$", "ueV", _MS)
 _o("detuning_ueV", "Emitter minus cavity detuning $\\delta_{\\mathrm{EC}}$", "ueV", _MS)
 _o("g2_0", "$g^{(2)}(0)$", "1", _ALL + ("setup.laser_leak", "setup.dark_cps"), ("intrinsic", "raw", "bg_corrected"),

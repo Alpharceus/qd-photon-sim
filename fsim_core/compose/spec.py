@@ -16,7 +16,7 @@ from .params import ParamSpec, resolve_leaf
 from .removed import removed_reason
 
 SCHEMA = "fsim-composed/1"
-SOLVERS = ("auto", "rate", "lindblad", "lindblad_incoherent", "polaron", "jc")
+SOLVERS = ("auto", "rate", "lindblad", "lindblad_incoherent", "polaron", "jc", "turnstile")
 AXIS_KEYS = ("material", "structure", "drive", "setup")
 _TOP_KEYS = ("schema", "T_K") + AXIS_KEYS + ("solver",)
 T_K_SPEC = ParamSpec("T_K", "K", 4.2, lo=0.1, hi=400.0, tag="A",

@@ -44,6 +44,7 @@ solver_drives:
   lindblad_incoherent: [above_band, electrical_pulsed, p_shell]
   polaron: [arp, dichromatic, phonon_assisted, resonant_pulse, stark_gated_resonant, super]
   jc: []                               # none at bulk_planar (no cavity mode); see jc_cavity_drives
+  turnstile: []                        # only electrical_pulsed with drive.mechanism "M-4 SET/turnstile" (not the drive default M-3)
 jc_cavity_structure: micropillar       # a weak-coupling cavity that hosts jc
 jc_cavity_drives: [resonant_pulse]
 
@@ -105,6 +106,33 @@ dead_control:
     drive.eps_cycle: {drive.T_junction_K: 4.0}               # a Coulomb-blockade element is feasible (F_p = eps_cycle) only when cold
     drive.radius_nm: {drive.T_junction_K: 4.0}
     drive.R_T_ohm: {drive.T_junction_K: 4.0}
+    # set-turnstile-engine: the turnstile parameters act only with that mechanism. bias_edge_ps 0 keeps the probes fast; the
+    # entered protocols need both tunnel rates.
+    drive.electrical_pulsed.bias_edge_ps: {drive.mechanism: "M-4 SET/turnstile"}
+    drive.electrical_pulsed.Gamma_e_ns: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.Gamma_h_ns: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.line_filter: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.turnstile_protocol: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.x_seed_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.x_hold_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.y_hold_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.t_reset_ns: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.t_seed_ns: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.t_hold_ns: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.x0_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.y0_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.dV_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.lever_arm: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.t1_ns: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.t2_ns: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.Gamma_e_ns: 0.2, drive.Gamma_h_ns: 2.0}
+    drive.electrical_pulsed.turnstile_energies: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0, drive.U_ee_meV: 20.0}
+    drive.electrical_pulsed.U_ee_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.U_hh_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.U_eh_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.D_e_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.D_h_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.B_e_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
+    drive.electrical_pulsed.B_h_meV: {drive.mechanism: "M-4 SET/turnstile", drive.bias_edge_ps: 0.0}
     drive.hom_gate_shape: {drive.hom_gate_ps: 100.0}
     drive.hom_gate_start_ps: {drive.hom_gate_ps: 100.0}
     drive.hom_jitter_ps: {drive.hom_gate_ps: 100.0}

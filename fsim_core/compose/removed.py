@@ -11,10 +11,18 @@ from __future__ import annotations
 REMOVED_PARAMS = {
     # r4: ("material", "*") fss_ueV is live again (V-system of a cross-polarised resonant_pulse, Fable pulsed 2.2)
     ("drive", "electrical_pulsed"): {
-        "mu": "every pulsed mechanism ignores mu (M-3 computes mu = eta I tau / e from the current, the M-4 turnstile fixes "
-              "mu = 1); mu is the cw operating point (removed, R2 F10b)",
+        "mu": "every pulsed mechanism ignores mu (M-3 computes mu = eta I tau / e from the current, the M-4 turnstile "
+              "takes its loading from the bias cycle); mu is the cw operating point (removed, R2 F10b)",
         "dg_inj_factor": "the injection-broadening factor of resonant-tunnelling injection has no consumer: no solver "
                          "models the injection linewidth (removed, R2 F10b)",
+        "eps_cycle": "the per-cycle error priced a separate metallic island; the turnstile is now the bias-cycle model and counts "
+                     "its errors itself (removed, set-turnstile-engine)",
+        "radius_nm": "the island radius priced a separate metallic island; the turnstile takes the dot's charging energies "
+                     "(removed, set-turnstile-engine)",
+        "R_T_ohm": "the island tunnel resistance priced a separate metallic island; the turnstile takes the tunnel rates "
+                   "Gamma_e_ns / Gamma_h_ns (removed, set-turnstile-engine)",
+        "T_junction_K": "the turnstile has the dot and the leads at the spec temperature T_K, and no other pulsed mechanism "
+                        "uses a junction temperature (removed, set-turnstile-engine)",
     },
     ("drive", "electrical_cw"): {
         "dg_inj_factor": "the injection-broadening factor of resonant-tunnelling injection has no consumer: no solver "

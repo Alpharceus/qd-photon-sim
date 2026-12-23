@@ -859,12 +859,15 @@ Fp_reg = 1.0 - (1.0 - 0.7) * 1e8 / (1e8 + 1e9)                                  
 check("14b. F_dot of M-2 with finite regulation bandwidth (f_reg 1e8, f_sample 1e9): 1 - 0.3 f_reg/(f_reg + f_s) = 0.97273 (eta 1)",
       abs(F_dot_of(cw14({"mechanism": "M-2 quiet-rail", "Z_drive_ohm": 3e3, "Z_junction_ohm": 7e3, "eta_capture": 1.0,
                          "f_reg_Hz": 1e8, "f_sample_Hz": 1e9})) - Fp_reg) < 1e-12 and abs(Fp_reg - 0.972727272727) < 1e-9)
-tq = {"mechanism": "M-4 SET/turnstile", "eps_cycle": 0.05}
-check("14c. F_dot of a priced SET turnstile: eps_cycle = 0.05 when the island is cold and large (4 K, R 20 nm, R_T 1e6), 1 when it is "
-      "infeasible (300 K, or R_T below the quantum of resistance 25.8 kohm)",
-      abs(F_dot_of(espec({**tq, "T_junction_K": 4.0}, MAT)) - 0.05) < 1e-12
-      and F_dot_of(espec({**tq, "T_junction_K": 300.0}, MAT)) == 1.0
-      and F_dot_of(espec({**tq, "T_junction_K": 4.0, "R_T_ohm": 1e4}, MAT)) == 1.0)
+tq = {"mechanism": "M-4 SET/turnstile", "eps_cycle": 0.05, "bias_edge_ps": 0.0}
+sq = engine.evaluate_spec(espec(tq, MAT))["scalars"]
+xq = sq["turnstile"]
+check("14c. F_dot of a SET turnstile is the counted Fano factor 1 + N_all (g2_all - 1) of the bias-cycle model (set-turnstile-engine: "
+      "it replaces the priced metallic island, so an old eps_cycle is ignored and F_dot is neither 0.05 nor 1)",
+      abs(F_dot_of(espec(tq, MAT)) - (1.0 + xq["n_all"] * (xq["g2_all"] - 1.0))) < 1e-12
+      and F_dot_of(espec(tq, MAT)) == F_dot_of(espec({"mechanism": "M-4 SET/turnstile", "bias_edge_ps": 0.0}, MAT))
+      and 0.0 < F_dot_of(espec(tq, MAT)) < 1.0 and abs(F_dot_of(espec(tq, MAT)) - 0.05) > 0.01,
+      f"F_dot {F_dot_of(espec(tq, MAT)):.4f}")
 check("14d. F_dot of the pulsed rail M-3 (F_rail 0.5, eta 0.4) = 1 - 0.4 x 0.5 = 0.8; the drive advertises F_dot and hom_gate_fraction",
       abs(F_dot_of(espec({"F_p_rail": 0.5, "eta_capture": 0.4, "I_uA": 1.0, "tau_on_ns": 1.0}, MAT)) - 0.8) < 1e-12
       and "F_dot" in ep.observables and "hom_gate_fraction" in ep.observables and "F_dot" in ec.observables)

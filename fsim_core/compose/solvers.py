@@ -95,6 +95,7 @@ from .. import resonant_source as rs
 from ..spectral import KB
 from . import filterhook as _filterhook
 from . import rates as _rates_mod
+from .turnstile_drive import TurnstileSolver
 from .registry import Solver, get as _get, kinds as _kinds, register
 from .types import SolverResult
 
@@ -104,6 +105,7 @@ _UNSUPPORTED_NEEDS = {
     "td_detuning": "time-dependent detuning (Stark gate / chirp) is supported only by the lindblad and polaron solvers",
     "two_colour": "two-colour drives are not implemented",
 }
+_TURNSTILE_ONLY = "a turnstile (bias-cycle) plan runs only on the 'turnstile' solver"
 _HOM_TOL = 1e-6                    # [A] numerical choice for the Richardson-converged HOM integral
 _HOM_DOUBLINGS = 5
 
@@ -346,6 +348,8 @@ class RateSolver(Solver):
                "No coherence: HOM and Rabi physics unavailable.")
 
     def supports(self, plan, em, rt):
+        if "turnstile" in plan.inputs:
+            return False, _TURNSTILE_ONLY
         if plan.family == "coherent":
             return False, ("rate equations cannot describe Rabi oscillation / coherent drive "
                            "(pulse_counting validity guard); use lindblad")
@@ -748,6 +752,8 @@ class IncoherentLindbladSolver(Solver):
                "1/tau_cap, X->G radiative. Pulsed g2 by the counting hierarchy; HOM with pump-window and capture jitter.")
 
     def supports(self, plan, em, rt):
+        if "turnstile" in plan.inputs:
+            return False, _TURNSTILE_ONLY
         if plan.family not in ("incoherent", "electrical"):
             return False, "incoherent / electrical drives only; use lindblad for coherent drives"
         bad = _bad_needs(plan)
@@ -1010,6 +1016,8 @@ class JCSolver(Solver):
     }
 
     def supports(self, plan, em, rt):
+        if "turnstile" in plan.inputs:
+            return False, _TURNSTILE_ONLY
         if getattr(rt, "kappa_ns", None) is None or getattr(rt, "g_ns", 0.0) <= 0.0:
             return False, "jc needs a cavity mode (kappa and g)"
         for n in sorted(plan.needs):
@@ -1334,14 +1342,14 @@ class JCSolver(Solver):
 
 
 # ---------------------------------------------------------------- registry + select
-for _s in (RateSolver(), LindbladSolver(), IncoherentLindbladSolver(), JCSolver()):
+for _s in (RateSolver(), LindbladSolver(), IncoherentLindbladSolver(), JCSolver(), TurnstileSolver()):
     register(_s)
 from . import polaron as _polaron  # noqa: E402,F401  (registers the "polaron" solver, P9)
 
 
 def select(plan, em, rt, requested="auto", want_hom=True):
     """-> (solver | None, issues). Explicit solver wins if it supports the plan, else an issue (None).
-    auto: phonon-needing plans go to a registered solver with handles_phonons (polaron; if it cannot run
+    auto: turnstile plans go to the turnstile solver before any other rule; phonon-needing plans go to a registered solver with handles_phonons (polaron; if it cannot run
     the plan the issues start with "needs P9 polaron solver" and list its reason); coherent pulsed resonant plans go to jc when rt.jc_recommended (strong
     coupling or 4g/kappa > 0.5), else lindblad; incoherent / electrical pulsed plans go to
     lindblad_incoherent (rate when want_hom is False or lindblad_incoherent cannot run, e.g. cap-2);
@@ -1355,6 +1363,10 @@ def select(plan, em, rt, requested="auto", want_hom=True):
         s = _get("solver", requested)
         ok, why = s.supports(plan, em, rt)
         return (s, issues) if ok else (None, [f"solver {requested!r} cannot run this plan: {why}"])
+    if "turnstile" in plan.inputs:
+        s = _get("solver", "turnstile")
+        ok, why = s.supports(plan, em, rt)
+        return (s, issues) if ok else (None, [f"turnstile: {why}"])
     if "phonons" in plan.needs:
         for n in names:
             s = _get("solver", n)

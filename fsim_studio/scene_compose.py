@@ -30,7 +30,9 @@ import hashlib
 import json
 import math
 
+from fsim_core.compose import rates as rates_mod
 from fsim_core.compose import registry as _registry
+from fsim_core.compose import turnstile_drive
 from fsim_core.compose.params import ParamSpec, central, resolve_leaf
 from fsim_core.compose.spec import T_K_SPEC
 
@@ -887,6 +889,20 @@ def _beam(role, lam_x, delta_mev, label, tag, extra_mev=0.0, **kw):
     return b
 
 
+def _turnstile_f_rep(spec, dent, v, mblk):
+    """Repetition rate (MHz) of the turnstile bias cycle through the engine's own chain (material, structure, rates,
+    turnstile_drive.resolve)."""
+    ment = _registry.get("material", mblk.get("kind"))
+    T_K = float(central(resolve_leaf(spec.get("T_K"), T_K_SPEC, "T_K")))
+    mv = {k: x[0] for k, x in _resolve_block("material", mblk, ment).items()}
+    sblk = spec.get("structure") or {}
+    sent = _registry.get("structure", sblk.get("kind"))
+    sv = {k: x[0] for k, x in _resolve_block("structure", sblk, sent).items()}
+    em = ment.build(mv, T_K)
+    rt = rates_mod.combine(em, sent.response(sv, em, T_K, 0.75), T_K)
+    return turnstile_drive.resolve(dent.plan(v, em, rt), em, rt, T_K, ment.kind).f_rep_MHz
+
+
 def _drive_block(spec, lam, mblk):
     dblk = spec.get("drive") or {}
     kind = dblk.get("kind")
@@ -975,7 +991,17 @@ def _drive_block(spec, lam, mblk):
         out["family"] = "electrical"
         out["temporal"] = "pulsed" if kind == "electrical_pulsed" else "dc"
         el = {"mechanism": v["mechanism"], "T_junction_K": v.get("T_junction_K"), "tag": "A"}
-        if kind == "electrical_pulsed":
+        if kind == "electrical_pulsed" and v["mechanism"] == turnstile_drive.MECHANISM:
+            # the period comes from the bias cycle (f_rep_MHz and I_uA are not turnstile inputs)
+            el.update(protocol=v["turnstile_protocol"])
+            out["pulse"] = {"shape": None, "f_rep_MHz": None, "fwhm_ps": None, "area_pi": None}
+            try:
+                f_rep = _turnstile_f_rep(spec, dent, v, mblk)
+                out["pulse"]["f_rep_MHz"] = f_rep
+                out["numbers"]["period_ns"] = {"value": 1e3 / f_rep, "unit": "ns", "tag": "DR", "label": "period ns"}
+            except Exception as e:                       # a refused bias cycle must not break the device view
+                out["notes"].append(f"turnstile period not available: {type(e).__name__}: {e}")
+        elif kind == "electrical_pulsed":
             pulse("f_rep_MHz", "I_uA")
             el.update(I_uA=v.get("I_uA"), pump_profile=v.get("pump_profile"), t_rise_ps=v.get("t_rise_ps"))
         else:
