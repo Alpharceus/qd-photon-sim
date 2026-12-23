@@ -432,14 +432,17 @@ def _check_clock(clock):
         sc._nonneg(name, getattr(clock, name))
 
 
-def staircase(pair, steps=3) -> tuple:
-    """Levels of a staircase with 1, 3 or 5 steps, highest first."""
+def staircase(pair, steps=3, electrons=2) -> tuple:
+    """Levels of a staircase with 1, 3 or 5 steps, highest first. electrons is the number the injector starts with:
+    with one (see emptied_injector) its level lies per_electron_meV lower, so every level is that much higher."""
     _check_pair(pair)
     h, e = pair.per_hole_meV, pair.per_electron_meV
     table = {1: (0.0,), 3: (h, 0.0, -h), 5: (h + e, e, 0.0, -e, -e - h)}
     if steps not in table:
         raise ValueError(f"steps must be 1, 3 or 5, got {steps!r}")
-    return table[steps]
+    if electrons not in (1, 2):
+        raise ValueError(f"electrons must be 1 or 2, got {electrons!r}")
+    return table[steps] if electrons == 2 else tuple(x + e for x in table[steps])
 
 
 def _gain(pair, E, nA, nB, N):
@@ -465,6 +468,36 @@ class Counting:
     p2: float
     g2: float
     mean_photon_time_ps: float
+
+
+def emptied_injector(pair, rates, residue=3e-3):
+    """(p_electrons, ratio): the injector filled with two electrons and emptied to one through a drain level [DR].
+
+    The drain level is aligned with the second electron; the first one lies U_inj lower and needs that energy from
+    phonons. The drain feeds an empty contact, so nothing comes back [A]. rates are those of the drain hop: the line
+    shape of the hop to the optical dot, without the noise of the hole layer (it is far away) [A]. With
+    ratio r = 2 R(0) / R(-U_inj), p2 = residue (this sets the emptying time) and x = -ln(residue) / r,
+
+        p1 = r / (r - 1) (exp(-x) - p2),  p0 = 1 - p1 - p2
+
+    p_electrons has the format of shell_numbers.
+    """
+    _check_pair(pair)
+    if not isinstance(rates, HopRates):
+        raise ValueError(f"rates must be a HopRates, got {type(rates).__name__}")
+    sc._positive("U_inj_meV", pair.U_inj_meV)
+    sc._finite("residue", residue)
+    if not 1e-9 <= residue <= 0.5:
+        raise ValueError(f"residue must be from 1e-9 to 0.5, got {residue!r}")
+    up, down = rates.rate(-pair.U_inj_meV), 2.0 * rates.rate(0.0)
+    ratio = down / up if up > 0 else float("inf")
+    if not ratio > 1:
+        raise ValueError(f"rates give a ratio r = {ratio:.3g} <= 1: the drain does not tell the two electrons apart")
+    p = np.zeros(_NMAX + 1)
+    p[2] = residue
+    p[1] = 1.0 - residue if np.isinf(ratio) else ratio / (ratio - 1.0) * (residue ** (1.0 / ratio) - residue)
+    p[0] = 1.0 - p[1] - p[2]
+    return p, float(ratio)
 
 
 def _generator(pair, rates, E, photon_ps, hole_contact_ps):

@@ -317,6 +317,51 @@ _, prob = osm.arrivals(pair, rates, clock, p_e, p_h)
 check("arrivals: total = 1 - p0 less the electrons still in B", prob.min() >= -1e-12 and
       -1e-9 <= (1.0 - count.p0) - prob.sum() <= 2e-2, f"{prob.sum():.5f} vs 1 - p0 = {1.0 - count.p0:.5f}")
 
+# ------------------------------------------------------------------ 19. one electron in the injector
+# references of the spec (addendum 2): 1e12, nominal density, tunnel 0.3 meV, 3 x 70 ps, residue 1e-3, LO modes on. The
+# 77 K ratio is from a third code with undamped LO modes: the prototype's damping breaks detailed balance that far out.
+ROWS = ((13, 5.0, 77, 6.16e5, 0.990, 0.00027), (13, 5.0, 150, 16342.0, 0.987, 0.00041),
+        (13, 5.0, 230, 2083.0, 0.965, 0.00059), (13, 5.0, 300, 692.0, 0.940, 0.00075),
+        (10, 7.0, 300, 133.0, 0.908, 0.00096))
+layer = hl.HoleLayer(1e12)
+for d, h, T, r_ref, p1, g2 in ROWS:
+    em = R.get("material", "ingaasp_inp").build({"diameter_nm": float(d), "height_nm": h}, float(T))
+    ph, width, en = em.phonon, em.gamma_star_ns * sc.HBAR / 1000.0, em.solved.energies
+    bare = replace(osm.dot_pair(en, h), tunnel_meV=0.3)
+    modes = osm.lo_modes(osm.lateral_width_nm(bare.U_ee_meV, h), h, float(d))
+    drain = osm.hop_rates(ph, T, width, lo_modes=modes)
+    rates = osm.hop_rates(ph, T, width, extra_density=hl.hop_noise(bare, layer, float(T), h), lo_modes=modes)
+    pair = hl.screened_pair(bare, layer, float(T), h)
+    clock = osm.Clock(osm.staircase(pair, 3, electrons=1), hold_ps=70.0)
+    p_e, ratio = osm.emptied_injector(bare, drain, 1e-3)
+    c = osm.count(pair, rates, clock, p_e, osm.shell_numbers(bare.U_hh_meV, bare.hole_gap_meV, T, 6))
+    check(f"19 drain ratio, {d} x {h:g} nm, {T} K", abs(ratio / r_ref - 1.0) <= 0.25, f"{ratio:.3g} vs {r_ref:.3g}")
+    check(f"19 counting with one electron, {d} x {h:g} nm, {T} K", abs(c.p1 - p1) <= 0.01 and
+          abs(c.g2 - g2) <= 0.12 * g2, f"p1 {c.p1:.4f} vs {p1}, g2 {c.g2:.5f} vs {g2}")
+
+# layer_source takes the distribution (the last row's dot)
+a = hl.layer_source(ph, T, width, en, h, clock, layer, tunnel_meV=0.3, deplete=False, diameter_nm=float(d),
+                    p_electrons=p_e)
+check("19 layer_source with p_electrons counts like count", a.p1 == c.p1 and a.p2 == c.p2 and a.g2 == c.g2,
+      f"p1 {a.p1:.4f}, g2 {a.g2:.5f}, stored {a.stored:.3f}")
+two = osm.shell_numbers(bare.U_inj_meV, bare.inj_gap_meV, T, 2)
+kw = dict(tunnel_meV=0.3, deplete=False, diameter_nm=float(d))
+a = hl.layer_source(ph, T, width, en, h, clock, layer, **kw)
+b = hl.layer_source(ph, T, width, en, h, clock, layer, p_electrons=two, **kw)
+check("19 p_electrons=None is the thermal injector, bit-identical", a == b, f"p1 {a.p1:.4f}, g2 {a.g2:.4f}")
+
+# ------------------------------------------------------------------ 20. level spread of a suddenly added electron
+for d, h, T, order, N, mean, spread in ((13, 5.0, 230, "intermediate", 6, 3.2, 8.5),
+                                        (13, 5.0, 230, "intermediate", 5, 2.3, 8.5),
+                                        (10, 7.0, 300, "hard_wall", 6, 2.3, 9.6)):
+    em = R.get("material", "ingaasp_inp").build({"diameter_nm": float(d), "height_nm": h}, float(T))
+    en = em.solved.energies
+    st = states(en["U_hh"], 0.5 * en["D_h"], order, h)
+    got = hl.level_spread(st, N, float(T))
+    check(f"20 level spread, {d} x {h:g} nm, {T} K, {order}, N = {N}",
+          abs(got[0] - mean) <= 0.3 and abs(got[1] - spread) <= 0.3,
+          f"mean {got[0]:+.2f} vs {mean:+}, spread {got[1]:.2f} vs {spread}")
+
 n_ok = sum(RESULTS)
 print(f"{n_ok}/{len(RESULTS)} hole layer checks passed in {time.time() - T0:.0f} s")
 sys.exit(0 if n_ok == len(RESULTS) else 1)

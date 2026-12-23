@@ -328,6 +328,45 @@ for args, ref in (((None, 77.0, 20.0), (6.978960860781608e-06, 10.36262362035745
         ok = ok and (r.rate(-24.0), r.rate(0.0), r.rate(5.0), float(r.r.sum())) == ref
 check("12 lo_modes=None is bit-identical to the version before", ok)
 
+# ------------------------------------------------------------------ 13. one electron in the injector
+ph, width, pair, length = sized(13, 5.0, 150)
+drain = osm.hop_rates(ph, 150, width, lo_modes=osm.lo_modes(length, 5.0, 13.0))
+p_h = osm.shell_numbers(pair.U_hh_meV, pair.hole_gap_meV, 150, 6)
+for residue in (1e-9, 3e-3, 0.5):
+    p, ratio = osm.emptied_injector(pair, drain, residue)
+    check(f"13 emptied injector, residue {residue:g}: p2 = residue, sum 1",
+          p[2] == residue and abs(p.sum() - 1.0) <= 1e-12 and p.min() >= 0.0 and p.size == osm.shell_numbers(
+              pair.U_inj_meV, pair.inj_gap_meV, 150, 2).size and ratio > 1,
+          f"p {np.round(p[:3], 5)}, r {ratio:.0f}")
+want = 2.0 * drain.rate(0.0) / drain.rate(-pair.U_inj_meV)
+check("13 ratio = 2 R(0) / R(-U_inj)", abs(ratio / want - 1.0) <= 1e-12, f"{ratio:.1f}")
+step = [a - b for a, b in zip(osm.staircase(pair, 3, electrons=1), osm.staircase(pair, 3))]
+check("13 staircase with one electron lies per_electron_meV higher",
+      all(abs(x - pair.per_electron_meV) <= 1e-12 for x in step), f"{np.round(step, 6)} vs {pair.per_electron_meV:.6f}")
+check("13 staircase default is electrons=2",
+      all(osm.staircase(pair, n) == osm.staircase(pair, n, electrons=2) for n in (1, 3, 5))
+      and osm.staircase(pair, 3) == (pair.per_hole_meV, 0.0, -pair.per_hole_meV))
+r = osm.count(pair, drain, osm.Clock(osm.staircase(pair, 3, electrons=1), hold_ps=70.0), [0.0, 1.0], p_h)
+check("13 exactly one electron: p2 = 0", abs(r.p2) <= 1e-12 and r.p1 > 0.5, f"p2 {r.p2:.1e}, p1 {r.p1:.4f}")
+
+flat = osm.HopRates(drain.x_meV, np.where(drain.x_meV < 0, 3.0, 1.0), 150.0)
+BAD = [("residue", lambda: osm.emptied_injector(pair, drain, 1e-10)),
+       ("residue", lambda: osm.emptied_injector(pair, drain, 0.6)),
+       ("rates", lambda: osm.emptied_injector(pair, None)),
+       ("U_inj_meV", lambda: osm.emptied_injector(replace(pair, U_inj_meV=0.0, V_ee_meV=0.0), drain)),
+       ("ratio", lambda: osm.emptied_injector(pair, flat)),
+       ("electrons", lambda: osm.staircase(pair, 3, electrons=3))]
+missed = []
+for name, call in BAD:
+    try:
+        call()
+        missed.append(f"{name}: no error")
+    except ValueError as exc:
+        if name not in str(exc):
+            missed.append(f"{name}: {exc}")
+check("13 bad inputs of the emptied injector raise ValueError", not missed,
+      f"{len(BAD)} cases" + (f", {missed}" if missed else ""))
+
 n_ok = sum(RESULTS)
 print(f"{n_ok}/{len(RESULTS)} checks passed in {time.time() - T0:.0f} s")
 sys.exit(0 if n_ok == len(RESULTS) else 1)

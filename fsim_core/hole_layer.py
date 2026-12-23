@@ -423,6 +423,7 @@ def _phonon_tensor(length_nm, height_nm, material, T_K):
     return out
 
 
+@lru_cache(maxsize=4)
 def _layer_tensor(length_nm, height_nm, resp):
     """The same for Coulomb scattering with the layer, on all of _EGRID."""
     rho = _form_factors(length_nm, _Q[:, None] * np.cos(_PHI), _Q[:, None] * np.sin(_PHI)).reshape(_NORB**2, _Q.size, -1)
@@ -433,6 +434,7 @@ def _layer_tensor(length_nm, height_nm, resp):
     for k, e in enumerate(_EGRID):
         coeff = 2.0 / HBAR * _Q * _WQ / (2.0 * np.pi) * pot * resp.loss(_Q, e) / -np.expm1(-e / (KB * resp.T_K))
         out[k] = np.tensordot(coeff, RQ, axes=1)
+    out.setflags(write=False)
     return out
 
 
@@ -531,6 +533,32 @@ def exit_times(states, T_K, layer=None, material="InP") -> list:
         _check_layer(layer, states.height_nm)
     resp = None if layer is None else response(layer, T_K)
     return _exit_times(states, T_K, _tensor(states, float(T_K), resp, material), states.lines(6))
+
+
+def level_spread(states, N, T_K):
+    """(mean_meV, spread_meV) of the energy an electron costs when it is added suddenly to a thermal N-hole state.
+
+    Weight p_i |<f|i>|^2, i without and f with the electron in the same spin sector; energies E_f - E_i relative to
+    E0(N, e) - E0(N). Mean and standard deviation, states i with thermal weight below 1e-5 left out. Diagnostic only.
+    """
+    if N not in (5, 6, 7):
+        raise ValueError(f"N must be 5, 6 or 7, got {N!r}")
+    sc._positive("T_K", T_K)
+    e0, e0_e = states._ground(N, False), states._ground(N, True)
+    Z = states.partition(N, T_K, False)
+    weights, values = [], []
+    for nu in states._sectors(N):
+        ei, vi = states.sector(N, nu, False)
+        p = np.exp(-(ei - e0) / (KB * T_K)) / Z
+        keep = np.nonzero(p >= 1e-5)[0]
+        if not keep.size:
+            continue
+        ef, vf = states.sector(N, nu, True)
+        weights.append((p[keep] * (vf.T @ vi[:, keep]) ** 2).ravel())
+        values.append((ef[:, None] - ei[None, keep]).ravel() - (e0_e - e0))
+    w, x = np.concatenate(weights), np.concatenate(values)
+    mean = float(w @ x / w.sum())
+    return mean, float(np.sqrt(w @ (x - mean) ** 2 / w.sum()))
 
 
 # ------------------------------------------------------------------ Part D: the cycle with all hole states
@@ -717,6 +745,7 @@ def _screened(pair, resp, height_nm, barrier_nm):
                    V_eh_meV=pair.V_eh_meV + shift(l, lh, 0.0, zB))
 
 
+@lru_cache(maxsize=4)
 def _noise(pair, resp, height_nm, barrier_nm):
     layer = resp.layer
     l = _pair_width(pair, height_nm, layer)
@@ -727,6 +756,7 @@ def _noise(pair, resp, height_nm, barrier_nm):
     A = g * _fzz(q, height_nm, layer.width_nm, -layer.distance_nm - height_nm - barrier_nm)
     coeff = q * w / (2.0 * np.pi) * (2.0 * np.pi * _COULOMB / layer.eps_r / q * (B - A)) ** 2 / (np.pi * HBAR)
     J = np.array([coeff @ resp.loss(q, e) for e in _E_HOP])
+    J.setflags(write=False)
     return _E_HOP.copy(), J
 
 
@@ -777,7 +807,8 @@ class LayerSource:
 
 def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level_order="intermediate",
                  hole_gap_factor=0.5, barrier_nm=7.0, tunnel_meV=0.2, g_ueV=289.0, kappa_int_ueV=1.0, leak_ueV=0.2,
-                 deplete=True, diameter_nm=None, lo=True) -> LayerSource:
+                 deplete=True, diameter_nm=None, lo=True, extra_width_meV=0.6, cutoff_meV=5.0,
+                 p_electrons=None) -> LayerSource:
     """One clock cycle of the one-way source with a hole layer next to the optical dot.
 
     ph, width_ueV and energies are those of the dot (SolvedDot.energies, meV). clock.levels_meV are used as given, so
@@ -787,7 +818,9 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
     [DR]. With deplete True the layer responds with the density felt by the p -> s transition under the dot.
     With lo True the electron hop also couples to the LO phonons (oneway_source.lo_modes, width of the charge from
     U_ee as in dot_pair, not screened by the layer [A]); diameter_nm None means 2.65 times that width [A]. The optical
-    line has no LO term (a nearly neutral transition [A]).
+    line has no LO term (a nearly neutral transition [A]). extra_width_meV and cutoff_meV are those of the electron
+    hop in oneway_source.hop_rates. p_electrons replaces the injector's thermal numbers (see
+    oneway_source.emptied_injector; with one electron build the clock with staircase(..., electrons=1)).
     """
     sc._positive("T_K", T_K)
     _check_layer(layer, height_nm)
@@ -822,15 +855,15 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
 
     # electrons
     pair = _screened(bare, resp, height_nm, barrier_nm)
-    rates = osm.hop_rates(ph, T_K, width_ueV, extra_density=_noise(bare, resp, height_nm, barrier_nm),
-                          lo_modes=modes)
-    p_e = osm.shell_numbers(bare.U_inj_meV, bare.inj_gap_meV, T_K, 2)
+    rates = osm.hop_rates(ph, T_K, width_ueV, extra_width_meV, cutoff_meV,
+                          extra_density=_noise(bare, resp, height_nm, barrier_nm), lo_modes=modes)
+    p_e = osm.shell_numbers(bare.U_inj_meV, bare.inj_gap_meV, T_K, 2) if p_electrons is None else p_electrons
     p_h = osm.shell_numbers(bare.U_hh_meV, bare.hole_gap_meV, T_K, 6)
     count = osm.count(pair, rates, clock, p_e, p_h)
     t_arrive, arrive = osm.arrivals(pair, rates, clock, p_e, p_h)
 
     # holes and photons
-    optical = osm.hop_rates(ph, T_K, width_ueV, extra_width_meV=0.1, phonon_factor=1.0)
+    optical = osm.hop_rates(ph, T_K, width_ueV, extra_width_meV=0.1, cutoff_meV=cutoff_meV, phonon_factor=1.0)
     S = _tensor(states, T_K, resp, "InP")
     lines = states.lines(6)
     if not lines:
