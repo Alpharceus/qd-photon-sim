@@ -35,7 +35,11 @@ Linewidths (linewidth_meV). InAs/GaAs: 0.0005 T + 8.6/(exp(36/kT) - 1),
 (2002) (about 30 ueV at 60 K, about 3 meV at room temperature); E_LO = 36 meV
 [E]; shape [A]. GaN/AlN: (55/76.76) [1 + 0.018 T + 3570/(exp(102/kT) - 1)],
 [V] form and constants of Tamariz et al., ACS Photonics 7, 1515 (2020),
-rescaled [DR] to their ensemble mean of 55 meV at 300 K.
+rescaled [DR] to their ensemble mean of 55 meV at 300 K. InGaAsP/InP:
+0.0005 T + 15.9/(exp(43/kT) - 1), [E], no data for this dot: the 300 K width
+3.87 meV from a 340 fs dephasing time in an InAs/InP amplifier at 1.55 um
+(Khanonkin et al., arXiv:1708.06254); the acoustic slope 0.5 ueV/K from
+InGaAs/GaAs dots (Bayer and Forchel, Phys. Rev. B 65, 041308 (2002)).
 
 NOT in the model: cotunnelling in the dynamics (only estimated in
 error_budget), coherent tunnelling, lead heating, spectral diffusion. The
@@ -190,6 +194,34 @@ GAN_ALN = DotParams(
 )
 
 
+def dot_params_from_levels(levels, *, Gamma_r: float = 1.0, k_nr: float = 0.0, dE_Xminus_meV: float = -0.6,
+                           E_b_meV: float = 3.0, name: str = "InGaAsP/InP") -> DotParams:
+    """DotParams of a dot from its solved levels (a dot_levels.DotLevels). [DR]
+    Charging energies of Gaussian orbitals of in-plane sizes l = <r^2>^{1/2}:
+    U_ee = C sqrt(pi/2)/l_e, U_hh = C sqrt(pi/2)/l_h, U_eh = C
+    sqrt(pi)/hypot(l_e, l_h), C = 0.87 e^2/(4 pi eps0 eps_r); 0.87 corrects the
+    Gaussian form factor. Shell gaps are the s-p splittings, depths the escape
+    energies to the barrier. ValueError when a p shell is not bound."""
+    missing = [c for c, ok in (("electron", levels.p_bound_e), ("hole", levels.p_bound_h)) if not ok]
+    if missing:
+        raise ValueError(f"turnstile: no bound {' or '.join(missing)} p shell in this dot: the shell spacing is "
+                         "undefined (enlarge the dot or enter the energies manually)")
+    l_e, l_h = levels.rms["e_r"], levels.rms["h_r"]
+    C = 0.87 * 1439.96 / levels.eps_r                      # meV nm
+    src = "DR: level solver and Gaussian Coulomb formulas, unmeasured dot (0.87 corrects the Gaussian form factor)"
+    tags = {n: src for n in ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e", "B_h")}
+    tags.update(kappa="A: fixed p-shell Coulomb factor", nu="E: 1 ps capture class", k_rel="E: 5 ps",
+                gamma_sf="E: needs source", d_bd="E: needs source",
+                line_offsets="E: X- entered, X+ +1.0 meV assumed [A]; XX and M at -E_b")
+    return DotParams(
+        U_ee=C * math.sqrt(math.pi / 2) / l_e, U_hh=C * math.sqrt(math.pi / 2) / l_h,
+        U_eh=C * math.sqrt(math.pi) / math.hypot(l_e, l_h), kappa=0.86,
+        D_e=levels.sp_split_e, D_h=levels.sp_split_h, B_e=levels.dE_e_barrier, B_h=levels.dE_h_barrier,
+        nu=1000.0, Gamma_r=Gamma_r, k_rel=200.0, gamma_sf=0.01, d_bd=0.15,
+        line_offsets={"X": 0.0, "X-": float(dE_Xminus_meV), "X+": 1.0, "XX": -float(E_b_meV), "M": -float(E_b_meV)},
+        name=name, tags=tags, k_nr=k_nr)
+
+
 def linewidth_meV(material_name: str, T_K: float) -> float:
     """Homogeneous FWHM w(T) in meV; sources in the module docstring."""
     _require(T_K > 0, "T_K", "> 0")
@@ -198,7 +230,9 @@ def linewidth_meV(material_name: str, T_K: float) -> float:
         return 0.0005 * T_K + 8.6 / math.expm1(36.0 / kT)
     if material_name == "GaN/AlN":
         return (55.0 / 76.76) * (1.0 + 0.018 * T_K + 3570.0 / math.expm1(102.0 / kT))
-    raise ValueError(f"material_name must be 'InAs/GaAs' or 'GaN/AlN', not {material_name!r}")
+    if material_name == "InGaAsP/InP":
+        return 0.0005 * T_K + 15.9 / math.expm1(43.0 / kT)
+    raise ValueError(f"material_name must be 'InAs/GaAs', 'GaN/AlN' or 'InGaAsP/InP', not {material_name!r}")
 
 
 # --------------------------------------------------------------- state space

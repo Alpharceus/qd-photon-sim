@@ -190,6 +190,10 @@ def _notes(ctx) -> list:
     n += [str(x) for x in ctx.res.extra.get("notes", [])]
     n += [r for r in ctx.res.reasons]
     n += list(ctx.d.get("_warnings", []))
+    dot = ctx.em.solved
+    if dot is not None and not any("y_as = " in x for x in n):      # the turnstile drive prints its own, longer version
+        n.append(f"InGaAsP dot in InP (unmeasured; InGaAsP, not InAs): solved y_as = {dot.y_as:.4f}, strain "
+                 f"{100.0 * dot.strain:.2f} %" + (" (above 2 % in magnitude)" if abs(dot.strain) > 0.02 else ""))
     n.append("phonons (tier P0): HOM factor Z^2 unfiltered, efficiency x Z ZPL-filtered, never both")
     ep = ctx.d.get("eta_prep", float("nan"))
     if ctx.plan.timing == "pulsed" and math.isfinite(ep) and ep < 0.05:

@@ -323,6 +323,22 @@ def AlGaInAs(x_al: float, y_III: float = 0.47) -> Material:
                                      f"(Al{x_al:.2f}Ga{1 - x_al:.2f}){y_III:.2f}In{1 - y_III:.2f}As")
 
 
+def InGaAsP(x_ga: float, y_as: float) -> Material:
+    """Ga_x In_1-x As_y P_1-y (x = x_ga, y = y_as): the y-weighted mix of the
+    InGaAs and GaInP ternaries at the same Ga content, plus the As-P pair
+    bowing on the group-V sublattice, weighted by the cation fraction
+    (In-As-P 0.10 eV, Ga-As-P 0.19 eV in E_g Gamma) [V] Vurgaftman, Meyer &
+    Ram-Mohan, JAP 89, 5815 (2001). The bowing enters the gap only, as in
+    AlGaInP."""
+    if not (0.0 <= x_ga <= 1.0 and 0.0 <= y_as <= 1.0):
+        raise ValueError("compositions x_ga and y_as must be in [0,1]")
+    m = quaternary_from_ternaries([InGaAs(1.0 - x_ga), GaInP(x_ga)], [y_as, 1.0 - y_as],
+                                  f"Ga{x_ga:.3f}In{1 - x_ga:.3f}As{y_as:.3f}P{1 - y_as:.3f}")
+    m.bow_terms.append((("InAs", "InP"), y_as, 1.0 - x_ga))
+    m.bow_terms.append((("GaAs", "GaP"), y_as, x_ga))
+    return m
+
+
 # ------------------------------------------------------------------- band gaps etc.
 
 def _varshni(E0, alpha, beta, T):

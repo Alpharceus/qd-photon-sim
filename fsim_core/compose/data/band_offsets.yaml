@@ -443,6 +443,65 @@ materials:
         where: InAs-class 0.04 / 0.33 reused from row 5; class estimate for the inverse-mass level split; the masses of this row are not in the Fable table [E]
     sources:
     - Vurgaftman, Meyer, Ram-Mohan, J. Appl. Phys. 89, 5815 (2001), Tables III, VI
+  ingaasp_inp:
+    dot: Ga0.10In0.90As0.89P0.11 (InGaAsP, not InAs; default composition)
+    barrier: InP
+    type: I
+    flags:
+      polar: false
+      type2_risk: false
+      hard_wall: false
+    Eg_barrier:
+      value: 1.424
+      unit: eV
+      tag: DR
+      where: 'V01 InP E_g(Gamma) at 4 K, 1.4236 eV (stored 1.424)'
+    variants:
+      unstr:
+        Eg_dot:
+          value: 0.589
+          unit: eV
+          tag: DR
+          where: 'InGaAsP (not InAs) gap with the V01 ternary and As-P bowings; strained band edges from the V01 parameters at 4 K, default x_ga 0.10, h 6 nm, d 20 nm, solved y_as 0.888'
+        dE_c:
+          value: 516
+          unit: meV
+          tag: DR
+          where: '(E_g,bar - E_g,dot) - dE_v; strained band edges from the V01 parameters at 4 K, default x_ga 0.10, h 6 nm, d 20 nm, solved y_as 0.888'
+        dE_v:
+          value: 319
+          unit: meV
+          tag: DR
+          where: 'VBO difference, linear VBO mixing; strained band edges from the V01 parameters at 4 K, default x_ga 0.10, h 6 nm, d 20 nm, solved y_as 0.888'
+      strained:
+        Eg_dot:
+          value: 0.638
+          unit: eV
+          tag: DR
+          where: 'heavy-hole gap, biaxial strain eps_par = -2.11 %; strained band edges from the V01 parameters at 4 K, default x_ga 0.10, h 6 nm, d 20 nm, solved y_as 0.888'
+        dE_c:
+          value: 406
+          unit: meV
+          tag: DR
+          where: 'strained conduction offset; strained band edges from the V01 parameters at 4 K, default x_ga 0.10, h 6 nm, d 20 nm, solved y_as 0.888'
+        dE_v:
+          value: 380
+          unit: meV
+          tag: DR
+          where: 'strained heavy-hole offset; strained band edges from the V01 parameters at 4 K, default x_ga 0.10, h 6 nm, d 20 nm, solved y_as 0.888'
+    masses:
+      m_e:
+        value: 0.035
+        unit: m0
+        tag: DR
+        where: 'linear V01 electron mass of the default composition'
+      m_h:
+        value: 0.348
+        unit: m0
+        tag: DR
+        where: 'heavy-hole mass along [001], 1/(g1 - 2 g2) of the default composition'
+    sources:
+    - 'Vurgaftman, Meyer, Ram-Mohan, J. Appl. Phys. 89, 5815 (2001)'
   ingaas_gaas:
     dot: In0.5Ga0.5As
     barrier: GaAs

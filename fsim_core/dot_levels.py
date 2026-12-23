@@ -87,6 +87,7 @@ hbar^2 / (2 m0) = 38.09982 meV nm^2;  e^2/(4 pi eps0) = 1439.964 meV nm.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 import numpy as np
 from scipy.optimize import brentq
@@ -795,6 +796,45 @@ def retention_params(lv: DotLevels, tau_rad_ns: float, channel: str = "pair_half
                 m_star=float(m_star), note=note)
 
 
+# ------------------------------------------------------------- InGaAsP dot in InP
+
+INGAASP_Y_RANGE = (0.2, 1.0)   # [A] arsenic content searched for the target wavelength
+
+
+@lru_cache(maxsize=4096)
+def ingaasp_levels(x_ga: float, y_as: float, height_nm: float, diameter_nm: float, T: float) -> DotLevels:
+    """Levels of a Ga_x In_1-x As_y P_1-y disk dot buried in InP (matrix, barrier
+    and substrate) at fixed composition. Cached; callers must not mutate the
+    returned object."""
+    InP = M.binary("InP")
+    return levels(DotSystem(M.InGaAsP(x_ga, y_as), InP, InP, InP, T,
+                            DotGeometry(height_nm, 0.5 * diameter_nm), name="InGaAsP/InP"))
+
+
+@lru_cache(maxsize=1024)
+def ingaasp_design(x_ga: float, height_nm: float, diameter_nm: float, T: float,
+                   target_nm: float = 1550.0) -> tuple:
+    """(y_as, DotLevels): the arsenic content in [0.2, 1.0] at which the
+    InGaAsP/InP dot emits at target_nm at temperature T. The wavelength rises
+    with y_as. ValueError when the target is outside what the composition
+    range reaches."""
+    if not (height_nm > 0.0 and diameter_nm > 0.0 and T > 0.0 and target_nm > 0.0):
+        raise ValueError("ingaasp_design needs height_nm, diameter_nm, T and target_nm > 0")
+
+    def miss(y):
+        return ingaasp_levels(x_ga, y, height_nm, diameter_nm, T).lambda_nm - target_nm
+
+    lo, hi = INGAASP_Y_RANGE
+    f_lo, f_hi = miss(lo), miss(hi)
+    if f_lo > 0.0 or f_hi < 0.0:
+        lam_lo, lam_hi = f_lo + target_nm, f_hi + target_nm
+        raise ValueError(f"no InGaAsP/InP design: height {height_nm:g} nm, diameter {diameter_nm:g} nm, x_ga "
+                         f"{x_ga:g} at {T:g} K cannot emit at the target {target_nm:g} nm (y_as {lo:g} to {hi:g} "
+                         f"covers {lam_lo:.0f} nm up to the longest reachable wavelength {lam_hi:.0f} nm)")
+    y = float(brentq(miss, lo, hi, xtol=1e-10))
+    return y, ingaasp_levels(x_ga, y, height_nm, diameter_nm, T)
+
+
 # ------------------------------------------------------------------------ presets
 
 def _quaternary_Q(lambda_um: float, T: float = 300.0, label: str | None = None) -> M.Material:
@@ -802,7 +842,8 @@ def _quaternary_Q(lambda_um: float, T: float = 300.0, label: str | None = None) 
     as the linear mix of In0.532Ga0.468As and InP (both lattice-matched to
     InP, so the mix is too); the weight is solved so that bandgap(., T) hits
     the target. Quaternary bowing is neglected [E] -- adequate for the
-    Q1.15 barrier used as a dot matrix (its role is a ~0.3 eV step)."""
+    Q1.15 barrier used as a dot matrix (its role is a ~0.3 eV step). For a
+    quaternary of arbitrary composition with bowing see materials.InGaAsP."""
     Eg_target = HC_EV_NM / (lambda_um * 1e3)
     t_ingaas, t_inp = M.InGaAs(0.532), M.binary("InP")
     E1, E2 = M.bandgap(t_ingaas, T), M.bandgap(t_inp, T)

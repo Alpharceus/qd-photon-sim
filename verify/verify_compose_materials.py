@@ -35,7 +35,7 @@ def check(name, ok, detail=""):
 
 KINDS = ["inas_gaas_sk", "ingaas_gaas", "gaas_algaas_droplet", "inas_inp_cband",
          "inas_ingaas_metamorphic_cband", "inp_gainp_red", "ingan_gan", "gan_aln", "cdse_znse",
-         "cspbbr3_colloidal"]
+         "cspbbr3_colloidal", "ingaasp_inp"]
 REQUIRED = ["lambda_nm", "tau_bare_ns", "E_b_meV", "gamma_xx_ratio", "gamma_star_4K_ns",
             "a_ac_ns_per_K", "alpha_ps2", "D_c_eV", "D_v_eV", "rho_kg_m3", "c_LA_m_s", "l_xy_nm", "l_z_nm",
             "n_host", "E_LO_meV", "k_nr_ns", "sigma_sd_ueV", "tau_sd_ns", "charge_state", "dipole"]
@@ -44,7 +44,7 @@ HC_MEV_NM = 1239841.98                # hc in meV nm (spec value)
 
 # 1. registration and payload ------------------------------------------------------------------
 kinds = R.kinds("material")
-check("all 10 material kinds registered on import", all(k in kinds for k in KINDS), str(kinds))
+check("all 11 material kinds registered on import", all(k in kinds for k in KINDS), str(kinds))
 payload = R.registry_payload()
 try:
     js = json.dumps(payload)
@@ -141,7 +141,8 @@ check("Z(4 K) from qd_gf.zpl_weight with explicit GaAs constants, l = (4, 1.5) n
 worst = 0.0
 for k in KINDS:
     e = R.get("material", k)
-    for lam in (e.param("lambda_nm").default, 310.0, 1310.0, 1550.0):
+    # ingaasp_inp: lambda_nm is the TARGET of the composition solve; 310 and 1310 nm have no InGaAsP design at this size
+    for lam in ((1550.0, 1500.0) if k == "ingaasp_inp" else (e.param("lambda_nm").default, 310.0, 1310.0, 1550.0)):
         em = e.build({"lambda_nm": lam}, 4.0)
         worst = max(worst, abs(em.E_X_meV - HC_MEV_NM / lam))
 check("E_X(lambda) = 1239841.98 / lambda_nm meV to 1e-9 for every kind", worst < 1e-9, f"{worst}")
@@ -164,9 +165,11 @@ for k in KINDS:
     e = R.get("material", k)
     g4 = e.param("gamma_star_4K_ns").default
     a = e.param("a_ac_ns_per_K").default
-    ok4 = e.build({}, 4.0).gamma_star_ns == g4
-    ok40 = abs(e.build({}, 40.0).gamma_star_ns - (g4 + a * 36.0)) < 1e-9
-    ok300 = abs(e.build({}, 300.0).gamma_star_ns - (g4 + a * 296.0)) < 1e-9
+    # ingaasp_inp defaults to lo_phonon (checked in verify_ingaasp_inp); its linear model is asked for explicitly here
+    lin = {"gamma_T_model": "linear"} if k == "ingaasp_inp" else {}
+    ok4 = e.build(lin, 4.0).gamma_star_ns == g4
+    ok40 = abs(e.build(lin, 40.0).gamma_star_ns - (g4 + a * 36.0)) < 1e-9
+    ok300 = abs(e.build(lin, 300.0).gamma_star_ns - (g4 + a * 296.0)) < 1e-9
     check(f"{k}: gamma*(4 K) equals the param; linear T model at 40 and 300 K", ok4 and ok40 and ok300)
 check("gamma* is clipped at 0",
       mu.build({"gamma_star_4K_ns": 0.0, "a_ac_ns_per_K": 1.0}, 1.0).gamma_star_ns == 0.0)
@@ -244,7 +247,7 @@ def _leaves(b):
     return out
 
 
-check("band block: all 10 materials expose a band block in the registry payload (display-only)",
+check("band block: all 11 materials expose a band block in the registry payload (display-only)",
       all(isinstance(b, dict) for b in _bands.values()) and set(_bands) == set(KINDS))
 _complete = True
 _why = ""
@@ -312,7 +315,7 @@ for k_, b_ in _bands.items():
             diff = round(abs(gap - b_["Eg_barrier"]["value"] * 1000.0), 3)                         # rounded: float hygiene only
             if diff > 5.0:
                 _bad.append((k_, vn_, diff))
-check(f"band block: dE_c + dE_v + E_g,dot = E_g,barrier within 5 meV for each of the {_closed} closed variants", _closed == 16 and not _bad, str(_bad))
+check(f"band block: dE_c + dE_v + E_g,dot = E_g,barrier within 5 meV for each of the {_closed} closed variants", _closed == 18 and not _bad, str(_bad))
 check("band block: flags follow the answer (polar: gan_aln, ingan_gan; type2_risk: inp_gainp_red; hard_wall: cspbbr3_colloidal)",
       {k_ for k_, b_ in _bands.items() if b_["flags"]["polar"]} == {"gan_aln", "ingan_gan"}
       and {k_ for k_, b_ in _bands.items() if b_["flags"]["type2_risk"]} == {"inp_gainp_red"}

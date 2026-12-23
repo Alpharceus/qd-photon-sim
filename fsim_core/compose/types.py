@@ -29,6 +29,17 @@ class EmitterModel:
     sigma_sd_ueV: float              # spectral diffusion width
     tau_sd_ns: float
     inputs: dict = field(default_factory=dict)
+    solved: Optional["SolvedDot"] = None     # level-solver dot (ingaasp_inp); None = every energy comes from presets
+
+
+@dataclass(frozen=True)
+class SolvedDot:
+    """A dot whose composition and energies come from the level solver (EmitterModel.solved)."""
+    y_as: float                      # solved arsenic content
+    strain: float                    # in-plane strain eps_par of the dot (negative = compressive)
+    energies: dict                   # U_ee, U_hh, U_eh, D_e, D_h, B_e, B_h [meV]; empty when params is None
+    params: Any = None               # turnstile.DotParams (Gamma_r = 1; the turnstile drive sets the rates)
+    error: str = ""                  # why params is None (no bound p shell)
 
 
 @dataclass(frozen=True)

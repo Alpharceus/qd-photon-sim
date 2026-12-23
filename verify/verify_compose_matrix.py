@@ -490,6 +490,8 @@ def main():
             if axis in ("material", "setup"):
                 chains += [((m, "bulk_planar", ref_d), {}), ((m, "phc_waveguide", ref_d), {}), ((m, s, "phonon_assisted"), {}), ((m, "bulk_planar", "tpe"), {}),
                            ((m, "bulk_planar", "above_band"), {}), ((m, "bulk_planar", "cw_resonant"), {}), ((m, s, ref_d), {"T_K": 50.0})]
+                if any(q.name == "dE_Xminus_meV" for q in ent.params):   # a level-solved dot: some params act on the turnstile only
+                    chains += [((m, "bulk_planar", "electrical_pulsed"), {"drive.mechanism": "M-4 SET/turnstile", "drive.bias_edge_ps": 0.0})]
             elif axis == "structure":
                 chains += [((m, kind, "phonon_assisted"), {}), ((m, kind, "above_band"), {}), ((m, kind, "tpe"), {}), ((m, kind, ref_d), {"T_K": 50.0})]
             elif axis == "drive":

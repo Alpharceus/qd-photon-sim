@@ -451,8 +451,8 @@ inc = sorted({mk for (mk, _T), (_r, why, _e) in mat_status.items() if why})
 ok_mats = sorted({mk for (mk, _T), (_r, why, _e) in mat_status.items() if not why})
 check("an incompatible pair carries a named reason in extra['incompatible'] (== structures.incompatibility), a compatible one does not",
       all((bool(why) == ("incompatible" in rr_.extra)) and (not why or rr_.extra["incompatible"] == why) for rr_, why, _e in mat_status.values()))
-check("compatible: the 7 epitaxial dots (red InP, GaAs droplet, InAs/InGaAs on GaAs, both C-band, InGaN); incompatible: GaN/AlN UV, CdSe/ZnSe, CsPbBr3",
-      set(ok_mats) == {"gaas_algaas_droplet", "inas_gaas_sk", "inas_ingaas_metamorphic_cband", "inas_inp_cband", "ingaas_gaas",
+check("compatible: the 8 epitaxial dots (red InP, GaAs droplet, InAs/InGaAs on GaAs, both C-band, InGaAsP/InP, InGaN); incompatible: GaN/AlN UV, CdSe/ZnSe, CsPbBr3",
+      set(ok_mats) == {"ingaasp_inp", "gaas_algaas_droplet", "inas_gaas_sk", "inas_ingaas_metamorphic_cband", "inas_inp_cband", "ingaas_gaas",
                        "ingan_gan", "inp_gainp_red"} and set(inc) == {"cdse_znse", "cspbbr3_colloidal", "gan_aln"}, f"ok {ok_mats} inc {inc}")
 check("the incompatibility reason names the wavelength", all(("nm" in why) for _r, why, _e in mat_status.values() if why))
 # anchor: n_eff between cladding and core indices, mode size in the known class (a few 0.1 um vertically, ~um laterally)

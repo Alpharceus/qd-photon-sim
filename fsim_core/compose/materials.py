@@ -12,7 +12,7 @@ band, E_LO) are imported at load time, not copied.
 Conventions: rates 1/ns, energies meV, hbar = 6.582e-4 meV ns; gamma* is the
 repo convention (coherence decays at (Gamma + gamma*)/2, so a measured excess
 Lorentzian FWHM of W gives gamma* = W / hbar). The gamma*(T) model is linear by
-default, gamma*(4 K) + a_ac (T - 4 K), clipped at 0, with no LO-phonon term. devlib-p10e adds the switch
+default (lo_phonon for ingaasp_inp), gamma*(4 K) + a_ac (T - 4 K), clipped at 0, with no LO-phonon term. devlib-p10e adds the switch
 `gamma_T_model = "lo_phonon"`: the TOTAL non-resonant width of spectral.gamma_of_T,
 Gamma(T) = Gamma0 + a_ac T + b_LO / (exp(E_LO/kT) - 1) with Gamma0 = gamma*(4 K) read as the T -> 0 width, a_ac the
 slope and (b_LO_meV, E_LO_meV) the LO constants of the entry; gamma* = Gamma(T)/hbar (width_kind = "total": right for
@@ -22,20 +22,23 @@ to the 4 K reference. Tamariz et al., 2020 (GaN/AlN single dot, 76.8 meV at 300 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar
 
 import yaml
 
 from .. import cavity as _cavity
+from .. import dot_levels as _dot_levels
 from .. import linewidth as _linewidth
+from .. import materials as _materials
 from .. import nitride_materials as _nitride
 from .. import presets as _presets
 from .. import qd_gf
+from .. import turnstile as _turnstile
 from ..spectral import gamma_of_T as _gamma_of_T
 from .params import Leaf, ParamSpec, central
 from .registry import REGISTRY, Material, register
-from .types import EmitterModel
+from .types import EmitterModel, SolvedDot
 
 HBAR_MEV_NS = 6.582119569e-4          # meV ns (repo value, lindblad.HBAR_MEV_NS)
 HC_MEV_NM = 1239841.98                # meV nm
@@ -59,6 +62,8 @@ _TEX = {
     "n_host": r"n_{\mathrm{host}}", "E_LO_meV": r"E_{\mathrm{LO}}", "k_nr_ns": r"k_{\mathrm{nr}}",
     "sigma_sd_ueV": r"\sigma_{\mathrm{sd}}", "tau_sd_ns": r"\tau_{\mathrm{sd}}", "b_LO_meV": r"b_{\mathrm{LO}}",
     "fss_ueV": r"\delta_{\mathrm{FSS}}",
+    "height_nm": r"h", "diameter_nm": r"d", "x_ga": r"x_{\mathrm{Ga}}", "T_design_K": r"T_{\mathrm{des}}",
+    "dE_Xminus_meV": r"\Delta E_{X^-}",
 }
 # name -> (ParamSpec unit, group, help). Order = display order.
 _PARAMS = {
@@ -125,6 +130,25 @@ _BLINK = ParamSpec(
          r"6, eabc8268 (2020) $\eta_{\mathrm{rad}}$ 0.98 [V-from cards]; Wang et al., Phys. Rev. Lett. 122, 113602 (2019) 35 % "
          r"blinking loss [V-from cards] (on-fraction 0.65).", tex=r"\eta_{\mathrm{blink}}")
 
+# extra parameters of a level-solved dot (yaml `dot:` section): name -> (ParamSpec unit, group, help)
+_DOT_PARAMS = {
+    "height_nm": ("nm", "main", r"Height $h$ of the InGaAsP dot (disk in InP)."),
+    "diameter_nm": ("nm", "main", r"Base diameter $d$ of the InGaAsP dot."),
+    "x_ga": ("1", "main", r"Gallium content $x_{\mathrm{Ga}}$ of Ga$_x$In$_{1-x}$As$_y$P$_{1-y}$ (InGaAsP, not InAs), 0 to 0.47; "
+                          r"$y$ is solved for the target wavelength."),
+    "T_design_K": ("K", "main", r"Design temperature $T_{\mathrm{des}}$: 0 = solve the composition at the run temperature; otherwise "
+                                r"solve at $T_{\mathrm{des}}$ and let the wavelength shift at the run temperature (level solver)."),
+    "dE_Xminus_meV": ("meV", "main", r"X$^-$ line relative to X, used by the turnstile. -0.6 meV [E] (Musial et al., "
+                                     r"arXiv:2509.24500, InAsP/InP) or -4.7 meV [V] (Reimer et al., Appl. Phys. Lett. 94, "
+                                     r"011108 (2009), InAs/InP)."),
+}
+# help text of the shared parameters that means something else for a level-solved dot
+_DOT_HELP = {
+    "lambda_nm": r"TARGET emission wavelength $\lambda$ of the InGaAsP/InP dot: the arsenic content is solved to reach it.",
+    "l_xy_nm": r"In-plane Gaussian confinement length $\ell_{xy}$: 0 = from the level solver; $> 0$ pins it.",
+    "l_z_nm": r"Growth-axis Gaussian confinement length $\ell_z$: 0 = from the level solver; $> 0$ pins it.",
+}
+
 # EmitterModel field -> contributing parameter names (for EmitterModel.inputs)
 _INPUT_FIELDS = {
     "E_X_meV": "lambda_nm", "lambda_nm": "lambda_nm", "n_host": "n_host", "gamma0_ns": "tau_bare_ns",
@@ -190,8 +214,9 @@ def leaf_numbers(leaf: dict) -> tuple:
     raise ValueError(f"leaf has no value/range: {leaf}")
 
 
-def _spec_from_leaf(name: str, leaf: dict) -> ParamSpec:
-    unit, group, base_help = {**_PARAMS, **_OPT_PARAMS}[name]
+def _spec_from_leaf(name: str, leaf: dict, help_override: str | None = None) -> ParamSpec:
+    unit, group, base_help = {**_PARAMS, **_OPT_PARAMS, **_DOT_PARAMS}[name]
+    base_help = help_override or base_help
     kind, num = leaf_numbers(leaf)
     scale = leaf.get("scale", "lin")
     help_ = base_help
@@ -271,22 +296,72 @@ class DataMaterial(Material):
             tau_sd_ns=float(g("tau_sd_ns")), inputs=inputs)
 
 
+@dataclass(frozen=True)
+class SolvedDotMaterial(DataMaterial):
+    """InGaAsP (not InAs) dot in InP: the composition is solved for the target wavelength and the confinement lengths,
+    transition energy and turnstile energies come from dot_levels (unmeasured dot)."""
+
+    def build(self, vals: dict, T_K: float) -> EmitterModel:
+        vals = vals or {}
+
+        def g(n):
+            return vals.get(n, self.param(n).default)
+
+        em = super().build(vals, T_K)
+        T = float(T_K)
+        x, h, d = float(g("x_ga")), float(g("height_nm")), float(g("diameter_nm"))
+        T_des, lam = float(g("T_design_K")), float(g("lambda_nm"))
+        if not 0.0 <= x <= 0.47:
+            raise ValueError(f"{self.kind}: x_ga must be in [0, 0.47], got {x}")
+        for name, v in (("height_nm", h), ("diameter_nm", d)):
+            if not v > 0.0:
+                raise ValueError(f"{self.kind}: {name} must be > 0, got {v}")
+        if not T_des >= 0.0:
+            raise ValueError(f"{self.kind}: T_design_K must be >= 0, got {T_des}")
+        y, lv = _dot_levels.ingaasp_design(x, h, d, T_des if T_des > 0.0 else T, lam)
+        E_X = em.E_X_meV
+        if T_des > 0.0 and T_des != T:
+            lv = _dot_levels.ingaasp_levels(x, y, h, d, T)
+            E_X = 1.0e3 * lv.E_X_eV
+            lam = HC_MEV_NM / E_X
+        l_xy, l_z = float(g("l_xy_nm")), float(g("l_z_nm"))
+        phonon = replace(em.phonon, l_xy_nm=l_xy if l_xy > 0.0 else lv.l_xy_nm, l_z_nm=l_z if l_z > 0.0 else lv.l_z_nm)
+        strain = _materials.mismatch(lv.system.dot, lv.system.substrate, T)
+        try:
+            params = _turnstile.dot_params_from_levels(lv, dE_Xminus_meV=float(g("dE_Xminus_meV")),
+                                                       E_b_meV=float(g("E_b_meV")))
+            energies = {n: getattr(params, n) for n in ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e", "B_h")}
+            solved = SolvedDot(y, strain, energies, params)
+        except ValueError as exc:                    # only the turnstile needs the shells: it raises this
+            solved = SolvedDot(y, strain, {}, None, str(exc))
+        dot_in = "+".join(("material.x_ga", "height_nm", "diameter_nm", "T_design_K", "lambda_nm"))
+        inputs = {**em.inputs, "E_X_meV": dot_in, "lambda_nm": dot_in, "solved": dot_in + "+dE_Xminus_meV+E_b_meV",
+                  "phonon": em.inputs["phonon"] + "+x_ga+height_nm+diameter_nm+T_design_K+lambda_nm"}
+        return replace(em, E_X_meV=E_X, lambda_nm=lam, phonon=phonon, solved=solved, inputs=inputs)
+
+
 def build_entries(path: str = DATA_PATH) -> list:
     """Fresh DataMaterial entries from the yaml (for tests that want a private Registry)."""
     data = load_data(path)
     out = []
     for kind, m in data["materials"].items():
-        specs = [_spec_from_leaf(n, m["params"][n]) for n in _PARAMS]
+        dot = m.get("dot")                             # extra params: a level-solved dot (SolvedDotMaterial)
+        specs = [_spec_from_leaf(n, m["params"][n], _DOT_HELP.get(n) if dot else None) for n in _PARAMS]
         # devlib-p10e: the optional LO coupling lives in a separate `lo_phonon:` yaml section (the `params:` block
         # keeps exactly the core parameter set); entries without it get "no LO coupling"
         specs += [_spec_from_leaf(n, m.get("lo_phonon", {}).get(n, _OPTIONAL[n])) for n in _OPT_PARAMS]
         missing = set(m["params"]) - set(_PARAMS)
         if missing:
             raise ValueError(f"{kind}: unknown yaml params {sorted(missing)}")
-        out.append(DataMaterial(kind=kind, label=m["label"], summary=m["summary"],
-                                params=tuple(specs) + (_BLINK,) + _ENUMS, refs=tuple(m.get("refs", ())),
-                                status="ready", varshni=m["varshni"],
-                                provides=frozenset({"X", "XX", "X+", "X-"})))
+        enums = _ENUMS
+        if "gamma_T_model" in m:                       # per-kind default of the dephasing temperature model
+            enums = tuple(replace(p, default=m["gamma_T_model"]) if p.name == "gamma_T_model" else p for p in _ENUMS)
+        specs += [_spec_from_leaf(n, dot[n]) for n in _DOT_PARAMS] if dot else []
+        cls = SolvedDotMaterial if dot else DataMaterial
+        out.append(cls(kind=kind, label=m["label"], summary=m["summary"],
+                       params=tuple(specs) + (_BLINK,) + enums, refs=tuple(m.get("refs", ())),
+                       status="ready", varshni=m["varshni"],
+                       provides=frozenset({"X", "XX", "X+", "X-"})))
     return out
 
 

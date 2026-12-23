@@ -26,6 +26,7 @@ MECHANISM = "M-4 SET/turnstile"
 NAN = float("nan")
 
 _PRESETS = {"inas_gaas_sk": ts.INAS_GAAS, "gan_aln": ts.GAN_ALN}       # material kind -> energies on file
+_WIDTH_CURVES = {**{k: d.name for k, d in _PRESETS.items()}, "ingaasp_inp": "InGaAsP/InP"}    # -> linewidth_meV name
 _ENERGY_NAMES = ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e", "B_h")
 _SEED_NAMES = ("x_seed_meV", "x_hold_meV", "y_hold_meV", "t_reset_ns", "t_seed_ns", "t_hold_ns")
 _TWO_NAMES = ("x0_meV", "y0_meV", "dV_meV", "lever_arm", "t1_ns", "t2_ns")
@@ -97,7 +98,8 @@ def params() -> list:
            extra_if=_TWO),
         _P("turnstile_energies", "", "material", r"\mathrm{energies}",
            "Charging energies and level positions: material = the values on file (InAs/GaAs, GaN/AlN; for GaN/AlN the "
-           "charging energies, hole shell gap and level depths are unsourced estimates); manual = the entries below.", choices=("material", "manual")),
+           "charging energies, hole shell gap and level depths are unsourced estimates) or, for the InGaAsP/InP dot, "
+           "from its level solver; manual = the entries below.", choices=("material", "manual")),
         _energy_param("U_ee", r"U_{ee}", "Electron-electron charging energy."),
         _energy_param("U_hh", r"U_{hh}", "Hole-hole charging energy."),
         _energy_param("U_eh", r"U_{eh}", "Electron-hole attraction."),
@@ -129,6 +131,10 @@ def _dot(p, em, rt, material_kind):
         offsets = {**ts.INAS_GAAS.line_offsets, "X-": v["U_ee"] - v["U_eh"], "X+": v["U_hh"] - v["U_eh"]}
         base = replace(ts.INAS_GAAS, **v, line_offsets=offsets, name="manual",
                        tags={n: "A: entered by the user" for n in _ENERGY_NAMES})
+    elif em.solved is not None:
+        if em.solved.params is None:
+            raise ValueError(em.solved.error)
+        base = em.solved.params
     else:
         base = _PRESETS.get(material_kind)
         if base is None:
@@ -193,6 +199,13 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePla
             or any(dot.tags.get(n, "").split(":", 1)[0] in ("E", "DR") for n in _ENERGY_NAMES)):
         notes.append(f"turnstile: [E]/[DR] energies ({dot.name}): the charging energies, shell gaps and depths are not "
                      "measured values")
+    if em.solved is not None:
+        e = ", ".join(f"{n} {v:.1f}" for n, v in em.solved.energies.items())
+        notes.append(f"turnstile: InGaAsP dot in InP (unmeasured; InGaAsP, not InAs): y_as = {em.solved.y_as:.4f}, "
+                     f"level-solver energies [meV] {e or 'unavailable'}"
+                     + (" (not used: manual energies)" if p["turnstile_energies"] == "manual" else ""))
+        if abs(em.solved.strain) > 0.02:
+            notes.append(f"turnstile: InGaAsP dot strain {100.0 * em.solved.strain:.2f} % exceeds 2.0 % in magnitude")
     resolved = {"dot": dot, "res": res, "phases": phases, "regime": regime, "protocol": protocol,
                 "material_kind": material_kind, "notes": notes}
     return replace(plan, f_rep_MHz=1e3 / sum(ph.dt_ns for ph in phases),
@@ -292,12 +305,12 @@ class TurnstileSolver(Solver):
                          "lines [A]")
 
         reasons = []
-        preset = _PRESETS.get(r["material_kind"])
-        if preset is not None and T > 60.0:
-            curve = ts.linewidth_meV(preset.name, T)
+        curve_name = _WIDTH_CURVES.get(r["material_kind"])
+        if curve_name is not None and T > 60.0:
+            curve = ts.linewidth_meV(curve_name, T)
             if fwhm < 0.5 * curve:
                 reasons.append(f"turnstile: the engine linewidth {fwhm:.3g} meV at {T:g} K is below half the "
-                               f"{preset.name} linewidth curve ({curve:.3g} meV); set material.gamma_T_model = "
+                               f"{curve_name} linewidth curve ({curve:.3g} meV); set material.gamma_T_model = "
                                "\"lo_phonon\" with material.b_LO_meV, or enter the measured width")
         if not math.isfinite(g2_sig):
             reasons.append("turnstile: no detected photons, g2 is undefined")
