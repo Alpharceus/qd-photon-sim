@@ -261,7 +261,49 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
     probes.push(a.clone().lerp(z, 0.36));
     pumpPaths.unshift({ src: a.clone(), end: dot.clone(), rgb: [1.0, 0.82, 0.3] });
     info.hasContacts = true;
-    const iTxt = e.I_uA != null ? `I = ${nice(e.I_uA, 3)} µA` : e.mu != null ? `μ = ${nice(e.mu, 3)} carriers per period` : String(e.mechanism);
+    const oneWay = e.mechanism === 'one-way' && e.pair;
+    if (oneWay) {
+      // the second (injector) dot beside the optical dot along the current path, on the n side (display geometry)
+      const rInj = Math.max(dotR * 1.4, 0.09);
+      const gap = Math.max(dotR * 4.5, 0.32);
+      const inj = new THREE.Mesh(new THREE.SphereGeometry(rInj, 24, 14), glowMaterial([0.45, 0.8, 1.0], { opacity: 0.95 }));
+      inj.position.set(dot.x + gap, dot.y, dot.z);
+      inj.scale.y = 0.55;
+      inj.renderOrder = 7;
+      inj.material.depthTest = false;
+      inj.name = 'drive-injector-dot';
+      stage.markBloom(inj, 1.6);
+      rig.add(inj);
+      stage.addPickable(inj, {
+        title: 'injector dot', tag: e.tag || 'A',
+        rows: [['barrier to the optical dot', `${nice(e.pair.barrier_nm, 3)} nm`],
+          ['tunnel coupling', e.pair.tunnel_meV != null ? `${nice(e.pair.tunnel_meV, 3)} meV` : 'n/a'],
+          ['steps of the level', String(e.steps)],
+          ['electrons at the start', e.pair.electrons === 1 ? 'one, second removed through a drain level' : 'two']],
+        note: 'display geometry; passes one electron to the optical dot per clock cycle',
+      });
+      labels.add(rig, [dot.x + gap, dot.y + rInj + 0.04, dot.z], 'injector dot', { tag: e.tag || 'A', anchor: 'left', priority: 74 });
+      if (e.pair.layer) {
+        // thin hole layer on the side of the optical dot away from the injector (display geometry)
+        const rLay = Math.max(dotR * 2.4, 0.18);
+        const lay = new THREE.Mesh(new THREE.CylinderGeometry(rLay, rLay, Math.max(dotR * 0.35, 0.02), 40), glowMaterial([1.0, 0.45, 0.45], { opacity: 0.45 }));
+        lay.position.set(dot.x - gap * 0.8, dot.y, dot.z);
+        lay.rotation.z = Math.PI / 2;
+        lay.renderOrder = 7;
+        lay.material.depthTest = false;
+        lay.name = 'drive-hole-layer';
+        rig.add(lay);
+        stage.addPickable(lay, {
+          title: 'hole layer', tag: 'A',
+          rows: [['hole density', `${Number(e.pair.layer.density_cm2).toExponential(2)} cm^-2`],
+            ['InP spacer to the dot', `${nice(e.pair.layer.spacer_nm, 3)} nm`]],
+          note: 'display geometry; a patch of holes that refills the used hole shell',
+        });
+        labels.add(rig, [dot.x - gap * 0.8, dot.y - rLay - 0.04, dot.z], 'hole layer', { tag: 'A', anchor: 'right', priority: 73 });
+      }
+    }
+    const iTxt = oneWay ? 'one electron per clock cycle'
+      : e.I_uA != null ? `I = ${nice(e.I_uA, 3)} µA` : e.mu != null ? `μ = ${nice(e.mu, 3)} carriers per period` : String(e.mechanism);
     labels.add(rig, [dot.x - px, dot.y + ph / 2 + 0.05, dot.z], 'p contact', { tag: 'A', anchor: 'right', priority: 70 });
     labels.add(rig, [dot.x + px, dot.y + ph / 2 + 0.05, dot.z], 'n contact', { tag: 'A', anchor: 'left', priority: 70 });
     labels.add(rig, [dot.x, dot.y - ph / 2 - 0.1, dot.z], `${iTxt} · ${tempoText(d)}`,

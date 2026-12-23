@@ -36,6 +36,13 @@ excluded:
     drive: [arp, dichromatic, phonon_assisted, stark_gated_resonant, super, tpe]
     reason: "the default phc_cavity (Q 1e4, V 0.7) is in the strong-coupling regime, the weak-coupling Purcell model is invalid there, and the jc solver supports only coherent single-colour pulsed drives (resonant_pulse): polaron (phonon-dressed), Stark-gate (time-dependent detuning) and TPE (biexciton ladder) drives with a cavity mode are flagged invalid with that reason"
 
+  - structure: [bulk_planar, edge_ridge, hybrid_waveguide, mesa_reflector, nitride_planar_cavity, phc_waveguide, photonic_nanowire, planar_dbr, sil_mesa]
+    drive: electrical_one_way
+    reason: "the one-way source needs a cavity mode with the dot on resonance: structures without a coupling g and width kappa, and the detuned nitride planar cavity, are refused with a named reason"
+  - material: inas_gaas_sk
+    drive: electrical_one_way
+    reason: "the InAs/GaAs preset (hole depth 100 meV, U_hh 30.4 meV) binds no sixth hole: the run is flagged invalid with the named 'sixth hole escapes' reason"
+
 # Solver x drive: the drives each solver is declared to accept (bulk_planar, reference material). Every other pairing must
 # be refused with SolverUnavailable. jc additionally needs a cavity (declared separately below).
 solver_drives:
@@ -44,6 +51,7 @@ solver_drives:
   lindblad_incoherent: [above_band, electrical_pulsed, p_shell]
   polaron: [arp, dichromatic, phonon_assisted, resonant_pulse, stark_gated_resonant, super]
   jc: []                               # none at bulk_planar (no cavity mode); see jc_cavity_drives
+  oneway: []                           # electrical_one_way only, and only with a cavity (bulk_planar is refused)
   turnstile: []                        # only electrical_pulsed with drive.mechanism "M-4 SET/turnstile" (not the drive default M-3)
 jc_cavity_structure: micropillar       # a weak-coupling cavity that hosts jc
 jc_cavity_drives: [resonant_pulse]
@@ -55,6 +63,7 @@ auto_solver_bulk:
   cw_resonant: lindblad
   dichromatic: polaron
   electrical_cw: rate
+  electrical_one_way: null             # auto picks 'oneway', but bulk_planar is refused (no cavity mode): no solver here
   electrical_pulsed: lindblad_incoherent
   p_shell: lindblad_incoherent
   phonon_assisted: polaron
@@ -161,6 +170,10 @@ dead_control:
     structure.resonant_mode: {material.fss_ueV: 5.0, drive.cross_pol: true, structure.F_P_ratio_VH: 3.0}
     # excess_loss = scattering changes eta_mirror only when a measured Q below the planar-mirror Q is entered (r4-cavity B)
     structure.micropillar.excess_loss: {structure.Q_measured: 300.0}
+    # the exact mixture differs from the most likely start only when more than one charge number is populated (warm)
+    drive.electrical_one_way.mixture: {T_K: 150.0}
+    drive.electrical_one_way.refill_ps: {drive.refill_model: fixed}
+    drive.electrical_one_way.residue: {drive.injector: one}
   # extra values to try for a parameter BEFORE the generic grid (the grid is lo..hi of the ParamSpec). A parameter that acts only in a narrow
   # regime of its own range names that regime here; the generic candidates are still tried afterwards.
   candidates:

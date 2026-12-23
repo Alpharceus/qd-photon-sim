@@ -1100,9 +1100,15 @@ def main():
                 "drive": {"kind": drv, "params": {}},
                 "setup": {"kind": "lens_fibre_det", "params": {}}, "solver": solver}
     bad_all, n_jc, n_inv, det18 = [], 0, 0, []
+    OWN_SOLVER = {"electrical_one_way": "oneway"}          # drives whose own solver treats g exactly; jc never takes their plans
     for dk in R.kinds("drive"):
         sc_ = engine.evaluate_spec(sc_spec(dk))["scalars"]
         assert sc_["regime"] == "strong", (dk, sc_["regime"])
+        if dk in OWN_SOLVER:
+            why_ = " ".join(sc_["invalid_reasons"])
+            if sc_["solver"] != OWN_SOLVER[dk] or (not sc_["valid"] and (not why_ or "use solver 'jc'" in why_)):
+                bad_all.append(f"{dk}: solver {sc_['solver']}, valid {sc_['valid']}, reason {why_[:80]!r}")
+            continue
         if sc_["valid"]:
             n_jc += 1
             if sc_["solver"] != "jc":

@@ -32,6 +32,7 @@ import math
 
 from fsim_core.compose import rates as rates_mod
 from fsim_core.compose import registry as _registry
+from fsim_core.compose import oneway_drive
 from fsim_core.compose import turnstile_drive
 from fsim_core.compose.params import ParamSpec, central, resolve_leaf
 from fsim_core.compose.spec import T_K_SPEC
@@ -874,7 +875,7 @@ _ABOVE_BAND_MEV = 250.0          # display offset of an above-band pump over the
 _P_SHELL_MEV = 40.0              # display offset of a p-shell pump over the s-shell line [A]
 _OPTICAL_PULSED = ("resonant_pulse", "tpe", "phonon_assisted", "super", "dichromatic", "arp")
 _DRIVE_KINDS = _OPTICAL_PULSED + ("cw_resonant", "above_band", "p_shell", "electrical_pulsed", "electrical_cw",
-                                  "stark_gated_resonant")
+                                  "electrical_one_way", "stark_gated_resonant")
 
 
 def _beam(role, lam_x, delta_mev, label, tag, extra_mev=0.0, **kw):
@@ -889,9 +890,8 @@ def _beam(role, lam_x, delta_mev, label, tag, extra_mev=0.0, **kw):
     return b
 
 
-def _turnstile_f_rep(spec, dent, v, mblk):
-    """Repetition rate (MHz) of the turnstile bias cycle through the engine's own chain (material, structure, rates,
-    turnstile_drive.resolve)."""
+def _emitter_rates(spec, mblk):
+    """(material entry, resolved material values, T_K, emitter, rates) through the engine's own chain."""
     ment = _registry.get("material", mblk.get("kind"))
     T_K = float(central(resolve_leaf(spec.get("T_K"), T_K_SPEC, "T_K")))
     mv = {k: x[0] for k, x in _resolve_block("material", mblk, ment).items()}
@@ -900,6 +900,12 @@ def _turnstile_f_rep(spec, dent, v, mblk):
     sv = {k: x[0] for k, x in _resolve_block("structure", sblk, sent).items()}
     em = ment.build(mv, T_K)
     rt = rates_mod.combine(em, sent.response(sv, em, T_K, 0.75), T_K)
+    return ment, mv, T_K, em, rt
+
+
+def _turnstile_f_rep(spec, dent, v, mblk):
+    """Repetition rate (MHz) of the turnstile bias cycle (turnstile_drive.resolve)."""
+    ment, _mv, T_K, em, rt = _emitter_rates(spec, mblk)
     return turnstile_drive.resolve(dent.plan(v, em, rt), em, rt, T_K, ment.kind).f_rep_MHz
 
 
@@ -987,6 +993,21 @@ def _drive_block(spec, lam, mblk):
         out["beams"] = [_beam("laser", lam, v["det_on_meV"], "cw laser, on resonance when the gate is on", "A")]
         out["gate"] = {"det_off_meV": v["det_off_meV"], "det_on_meV": v["det_on_meV"], "t_gate_ps": v["t_gate_ps"],
                        "f_rep_MHz": v["f_rep_MHz"], "tag": "A"}
+    elif kind == "electrical_one_way":
+        out["family"], out["temporal"] = "electrical", "pulsed"
+        num("f_rep_MHz", "barrier_nm", "hold_ps", "layer_density_cm2", "layer_spacer_nm")
+        out["pulse"] = {"shape": None, "f_rep_MHz": v["f_rep_MHz"], "fwhm_ps": None, "area_pi": None}
+        pair = {"barrier_nm": v["barrier_nm"], "dot_height_nm": None, "tunnel_meV": None,
+                "layer": {"density_cm2": v["layer_density_cm2"], "spacer_nm": v["layer_spacer_nm"]}
+                if v["refill_model"] == "layer" else None,
+                "electrons": 1 if v["injector"] == "one" else 2}
+        try:
+            ment, mv, _T, em, rt = _emitter_rates(spec, mblk)
+            dp, _own, height, _w, _n = oneway_drive.pair_of(em, rt, v, ment.kind, mv.get("height_nm"))
+            pair.update(dot_height_nm=height, tunnel_meV=dp.tunnel_meV)
+        except Exception as e:                           # a refused dot pair must not break the device view
+            out["notes"].append(f"injector coupling not available: {type(e).__name__}: {e}")
+        out["electrical"] = {"mechanism": oneway_drive.MECHANISM, "pair": pair, "steps": int(v["steps"]), "tag": "A"}
     else:       # electrical_pulsed / electrical_cw
         out["family"] = "electrical"
         out["temporal"] = "pulsed" if kind == "electrical_pulsed" else "dc"

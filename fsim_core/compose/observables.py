@@ -641,6 +641,11 @@ def _derive(c: Context) -> dict:
                                      lb_hbar_ueV() * 1e-3 * (Gamma + k + float(rt.gamma_star_ns)),
                                      str(_read(c, "setup", "filter_shape", "lorentzian")))
             Zf, q = wp["Zf"], Z * wp["T_zpl"] / wp["Zf"]
+    if res.extra.get("phonons_exact"):            # the solver's overlap and photon number already contain the phonons
+        Zf, q = 1.0, 1.0
+        if su.zpl_filter or float(_read(c, "setup", "filter_width_meV", 0.0) or 0.0) > 0.0:
+            warnings.append("the setup's spectral filter is not applied to this solver's photons (the phonons are already "
+                            "inside its overlap and photon number)")
     beta = float(res.extra.get("beta", rt.beta))
     eta_pol = float(su.eta_pol) * float(sr.pol_factor)
     pX = float(plan.inputs.get("p_X", 1.0) or 1.0)     # r4-incoh: X share of the loaded pairs (non-resonant pump); 1 = bit-identical
@@ -1135,7 +1140,8 @@ _o("hom_gate_fraction", "Fraction of the emitted photons inside the HOM detectio
    _ALL)
 _o("F_dot", "Delivered pump Fano factor $F_{\\mathrm{dot}} = 1 - \\eta_{\\mathrm{cap}}(1 - F_{\\mathrm{pump}})$ of the electrical carrier supply "
    "(reported; the counting solvers do not feed it back into $g^{(2)}$; the turnstile solver reports the counted "
-   "$1 + N (g^{(2)}_{\\mathrm{all}} - 1)$ of the photons of all lines)", "1", ("drive",))
+   "$1 + N (g^{(2)}_{\\mathrm{all}} - 1)$ of the photons of all lines; the one-way solver reports the counted "
+   "Fano factor of its photon number)", "1", ("drive",))
 _o("linewidth_ueV", "Emitter linewidth $\\hbar(\\Gamma + k + \\Gamma_{\\mathrm{ph}})$", "ueV", _MS)
 _o("detuning_ueV", "Emitter minus cavity detuning $\\delta_{\\mathrm{EC}}$", "ueV", _MS)
 _o("g2_0", "$g^{(2)}(0)$", "1", _ALL + ("setup.laser_leak", "setup.dark_cps"), ("intrinsic", "raw", "bg_corrected"),

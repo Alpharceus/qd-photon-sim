@@ -295,7 +295,8 @@ check("ridge incompatible (c): falls back with the structure's own reason, not K
 # --- R2 FIN2: the drive layer (a `drive` block) and the colour band of the emission wavelength
 HC_MEV_NM = 1239841.98          # h c in meV nm, written out here (the module's constant is not reused)
 DRIVE_KINDS = ("resonant_pulse", "tpe", "phonon_assisted", "super", "dichromatic", "arp", "cw_resonant", "above_band", "p_shell",
-               "electrical_pulsed", "electrical_cw", "stark_gated_resonant")
+               "electrical_pulsed", "electrical_cw", "stark_gated_resonant",
+               "electrical_one_way")
 
 
 def dspec(kind, dparams=None, mat="ingaas_gaas", skind="micropillar"):
@@ -305,20 +306,21 @@ def dspec(kind, dparams=None, mat="ingaas_gaas", skind="micropillar"):
 
 
 blocks = {k: describe(dspec(k))["drive"] for k in DRIVE_KINDS}
-check("drive: all 12 drive kinds carry a drive block of their own kind",
+check("drive: all 13 drive kinds carry a drive block of their own kind",
       all(blocks[k]["kind"] == k and blocks[k]["family"] != "none" for k in DRIVE_KINDS))
 dumped = {k: json.dumps(b, sort_keys=True, default=str) for k, b in blocks.items()}
-check("drive: the 12 drive blocks are pairwise different", len(set(dumped.values())) == len(DRIVE_KINDS))
+check("drive: the 13 drive blocks are pairwise different", len(set(dumped.values())) == len(DRIVE_KINDS))
 check("drive: block is JSON-safe", all(json.loads(json.dumps(b)) == b for b in blocks.values()))
 fam = {"resonant_pulse": "optical", "tpe": "optical", "phonon_assisted": "optical", "super": "optical", "dichromatic": "optical",
        "arp": "optical", "cw_resonant": "optical", "above_band": "optical", "p_shell": "optical",
-       "electrical_pulsed": "electrical", "electrical_cw": "electrical", "stark_gated_resonant": "stark_gated"}
+       "electrical_pulsed": "electrical", "electrical_cw": "electrical", "stark_gated_resonant": "stark_gated",
+       "electrical_one_way": "electrical"}
 check("drive: family per kind (optical / electrical / stark_gated)", all(blocks[k]["family"] == fam[k] for k in DRIVE_KINDS))
 check("drive: beam count (2 for super and dichromatic, 1 other optical, 0 electrical, 1 laser for stark_gated)",
       all(len(blocks[k]["beams"]) == (2 if k in ("super", "dichromatic") else 0 if fam[k] == "electrical" else 1) for k in DRIVE_KINDS))
 check("drive: pulsed vs cw: cw_resonant and the gated laser are cw, pulse drives are pulsed, electrical_cw is dc",
       blocks["cw_resonant"]["temporal"] == "cw" and blocks["stark_gated_resonant"]["temporal"] == "cw" and blocks["electrical_cw"]["temporal"] == "dc"
-      and all(blocks[k]["temporal"] == "pulsed" for k in ("resonant_pulse", "tpe", "phonon_assisted", "super", "dichromatic", "arp", "electrical_pulsed")))
+      and all(blocks[k]["temporal"] == "pulsed" for k in ("resonant_pulse", "tpe", "phonon_assisted", "super", "dichromatic", "arp", "electrical_pulsed", "electrical_one_way")))
 check("drive: above_band with cw=True turns cw", describe(dspec("above_band", {"cw": True}))["drive"]["temporal"] == "cw")
 lamX = describe(dspec("resonant_pulse"))["overlays"]["emission"]["lambda_nm"]
 eX = HC_MEV_NM / lamX
@@ -349,6 +351,11 @@ check("drive: TPE laser sits at the two-photon resonance E_X + delta_xx/2 (half 
 check("drive: electrical drives have contacts + current, no beam; the gated laser has a gate",
       blocks["electrical_pulsed"]["electrical"]["I_uA"] == 10.0 and blocks["electrical_cw"]["electrical"]["mu"] == 0.5
       and not blocks["electrical_pulsed"]["beams"] and blocks["stark_gated_resonant"]["gate"]["det_off_meV"] == 5.0)
+ow_ = describe(dspec("electrical_one_way"))["drive"]["electrical"]["pair"]
+ow1 = describe(dspec("electrical_one_way", {"injector": "one", "refill_model": "fixed"}))["drive"]["electrical"]["pair"]
+check("drive: one-way pair carries the hole layer (layer mode only) and the electron number of the injector",
+      ow_["layer"] == {"density_cm2": 1e12, "spacer_nm": 4.0} and ow_["electrons"] == 2 and ow1["layer"] is None
+      and ow1["electrons"] == 1)
 check("drive: above-band and p-shell pumps are flagged display defaults [A]",
       blocks["above_band"]["beams"][0]["display_default"] is True and blocks["p_shell"]["beams"][0]["tag"] == "A")
 d_x = describe(spec("micropillar"))

@@ -114,9 +114,9 @@ print(json.dumps(out))
 }
 
 
-// ---- R2 FIN2: the drive layer (12 drive kinds), the colour-band labels (GaN/AlN at 290 nm must say UV)
+// ---- R2 FIN2: the drive layer (13 drive kinds), the colour-band labels (GaN/AlN at 290 nm must say UV)
 const DRIVE_KINDS = ['resonant_pulse', 'tpe', 'phonon_assisted', 'super', 'dichromatic', 'arp', 'cw_resonant', 'above_band', 'p_shell',
-  'electrical_pulsed', 'electrical_cw', 'stark_gated_resonant'];
+  'electrical_pulsed', 'electrical_cw', 'stark_gated_resonant', 'electrical_one_way'];
 // [name, structure kind, structure params, material, drive kind]
 const DRIVE_CASES = [
   ...DRIVE_KINDS.map((k) => ['drive-' + k, 'micropillar', {}, 'ingaas_gaas', k]),
@@ -399,7 +399,7 @@ print(json.dumps(out))
         check(false, `${name}: run`, String(err).slice(0, 300));
       }
     }
-    // pairwise pixel difference of the 12 drive scenes (same structure, material and camera)
+    // pairwise pixel difference of the 13 drive scenes (same structure, material and camera)
     const diffs = await page.evaluate((n) => {
       const arr = window.__imgs;
       const out = [];
@@ -412,7 +412,7 @@ print(json.dumps(out))
       return out;
     }, DRIVE_KINDS.length);
     const worst = diffs.reduce((m, d) => (d[2] < m[2] ? d : m), [0, 0, 1]);
-    check(diffs.length === 66 && diffs.every((d) => d[2] >= 0.001), 'drive scenes: all 12 are pairwise different by pixel diff (>= 0.1% of the viewport differs by > 40/255)',
+    check(diffs.length === 78 && diffs.every((d) => d[2] >= 0.001), 'drive scenes: all 13 are pairwise different by pixel diff (>= 0.1% of the viewport differs by > 40/255)',
       `${diffs.length} pairs, least different ${DRIVE_KINDS[worst[0]]} vs ${DRIVE_KINDS[worst[1]]}: ${(worst[2] * 100).toFixed(2)}%`);
     // visible dot: a green 530 nm pump draws in true colour (not the deep-red NIR stand-in); no "false colour" label
     const v = vis['drive-visible-resonant_pulse'];
