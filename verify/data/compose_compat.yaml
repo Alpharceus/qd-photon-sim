@@ -174,10 +174,15 @@ dead_control:
     drive.electrical_one_way.mixture: {T_K: 150.0}
     drive.electrical_one_way.refill_ps: {drive.refill_model: fixed}
     drive.electrical_one_way.residue: {drive.injector: one}
+    drive.electrical_one_way.drain: {drive.injector: one}
+    drive.electrical_one_way.edge_meV: {drive.injector: one}
   # extra values to try for a parameter BEFORE the generic grid (the grid is lo..hi of the ParamSpec). A parameter that acts only in a narrow
   # regime of its own range names that regime here; the generic candidates are still tried afterwards.
   candidates:
     drive.gate_ps: [1000.0, 3000.0]     # a counting gate acts when it is comparable to the lifetimes (~1 ns); the range goes to 100 ns
   exempt:
+    drive.electrical_one_way.fill_ps: "counts in the cycle length only (period check and the block's period_used_ps); verify_compose_oneway checks it"
+    drive.electrical_one_way.set_ps: "counts in the cycle length only (period check and the block's period_used_ps); verify_compose_oneway checks it"
+    drive.electrical_one_way.layer_patch_nm: "sets the layer's absorption, which only feeds the block and the Q_closed validity reason; Q_closed is the total loss"
     drive.resonant_pulse.target: "the X+ choice needs a charged-exciton transition the default material does not have (refused with a named reason)"
     material.*.charge_state: "only enables a transition for drive.target X+/X-; judged by the charge_state pair check"

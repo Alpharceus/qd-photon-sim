@@ -41,7 +41,9 @@ def check(name, ok, detail=""):
 
 G, KAPPA, LEAK = 289.0, 84.0, 0.2
 TAIL = 8.0 * sc.HBAR / KAPPA
-FIXED = {"refill_model": "fixed", "lo_phonons": "off", "barrier_nm": 7.0}     # the model before the hole layer
+FIXED = {"refill_model": "fixed", "lo_phonons": "off", "barrier_nm": 7.0,     # the model before the hole layer
+         "hole_contact_ns": 0.0, "steps": "3", "hold_ps": 45.0}
+OLD_LAYER = {"hole_contact_ns": 0.0, "layer_spacer_nm": 4.0, "layer_density_cm2": 1e12, "steps": "3", "hold_ps": 45.0}   # before the hole contact
 
 
 def emitter(d, T):
@@ -67,7 +69,7 @@ def reference_spec(d, T, refill, mixture="quick"):
 def layer_spec(d, h, T, **dp):
     """Hole-layer mode (the default); internal loss 1 ueV."""
     em = R.get("material", "ingaasp_inp").build({"diameter_nm": d, "height_nm": h}, T)
-    return spec(T, mp={"diameter_nm": d, "height_nm": h}, dp={"Q_closed": em.E_X_meV * 1000.0, **dp})
+    return spec(T, mp={"diameter_nm": d, "height_nm": h}, dp={"Q_closed": em.E_X_meV * 1000.0, **OLD_LAYER, **dp})
 
 
 def run(sp):
@@ -209,12 +211,12 @@ for name, sp, needle in (
     check(f"4. {name}: clean refusal", ok, det)
 
 # ------------------------------------------------------------------ 5. validity
-s = run(spec(300.0))
+s = run(spec(300.0, dp=dict(FIXED)))
 check("5. 300 K, 15 nm dot: flagged invalid because of the hole dwell time",
       not s["valid"] and any("sixth hole escapes" in r for r in s["invalid_reasons"]), "; ".join(s["invalid_reasons"])[:200])
 
 # ------------------------------------------------------------------ 6. sweep
-sw = engine.series(spec(), "drive.Q_closed", [5e4, 2e5, 8e5], ["n_ph", "hom_I"])
+sw = engine.series(spec(dp=dict(FIXED)), "drive.Q_closed", [5e4, 2e5, 8e5], ["n_ph", "hom_I"])
 n = sw["y"]["n_ph"]
 check("6. sweep over Q_closed runs and the photon number rises with it", not sw["failed"] and n[0] < n[1] < n[2],
       ", ".join(f"{v:.4f}" for v in n))
@@ -242,7 +244,7 @@ for (d, h, T, dens, hold), (stored, p1, g2, m, n) in PROTO.items():
           f"photons {s['n_ph']:.4f} ({n})")
 
 # ------------------------------------------------------------------ 9. one-electron injector
-HOT = dict(layer_density_cm2=2e12, barrier_nm=7.5, hold_ps=70.0)
+HOT = dict(layer_density_cm2=2e12, barrier_nm=7.5, hold_ps=70.0, drain="level")
 one = run(layer_spec(13.0, 5.0, 230.0, injector="one", **HOT))
 two = run(layer_spec(13.0, 5.0, 230.0, **HOT))
 check("9. 13 x 5 nm, 230 K, one electron: overlap 0.96 to 0.985, photons 0.55 to 0.67, g2 below 0.005",
@@ -262,9 +264,9 @@ for (d, h, T, dens, barrier, hold, inj), s in (((13.0, 5.0, 150.0, 1e12, 8.0, 45
     check(f"10. injector {inj}: count g2 equals layer_source g2 with the hole contact off (1e-9)",
           abs(s["g2_0"] - src.g2) <= 1e-9, f"{abs(s['g2_0'] - src.g2):.2e}")
 em_ = emitter(15.0, 150.0)
-fx = run(spec(150.0, dp={"refill_model": "fixed", "injector": "one", "refill_ps": 20.0}))
+fx = run(spec(150.0, dp={"refill_model": "fixed", "injector": "one", "refill_ps": 20.0, "drain": "level"}))
 check("10. fixed mode, injector one: runs, emptying ratio and drain note reported",
-      fx["oneway"]["emptying_ratio"] > 1.0 and "drain and its empty contact are not designed" in " ".join(fx["notes"]),
+      fx["oneway"]["emptying_ratio"] > 1.0 and "through a drain level aligned with it" in " ".join(fx["notes"]),
       f"g2 {fx['g2_0']:.5f}, ratio {fx['oneway']['emptying_ratio']:.3g}")
 
 
@@ -285,7 +287,8 @@ n_layer, n_off = " ".join(base["notes"]), " ".join(off["notes"])
 check("11. notes: computed refill time, g2 counts electrons, second electron, LO off",
       "calculated for a hole layer of 1e+12 cm^-2 behind 4 nm of InP" in n_layer
       and "no measurement of this process is known" in n_layer and "refill time is an assumption" not in n_layer
-      and "g2 counts electrons" in n_layer and "drive.injector = one removes it" in n_layer
+      and "g2 counts electrons" in n_layer and "thin well whose band bottom" in n_layer
+      and "no hole contact" in n_layer and "the layer's holes absorb" in n_layer
       and "LO phonons are switched off" in n_off and "LO phonons are switched off" not in n_layer)
 o = one["oneway"]
 try:
@@ -295,10 +298,199 @@ except (TypeError, ValueError):
 check("11. JSON round trip in layer mode; the block carries the layer, LO modes, injector and electron dwell",
       ok and o["injector"] == "one" and o["lo_phonons"] and o["layer_felt_cm2"] > 0 and o["electron_dwell_ns"] > 0
       and o["refill_model"] == "layer" and o["photons_one_state"] > 0)
-for path, values in (("drive.layer_density_cm2", [5e11, 1e12, 2e12]), ("T_K", [77.0, 110.0, 150.0])):
-    sw = engine.series(spec(), path, values, ["n_ph", "g2_0"])
+for path, values, base_spec in (("drive.layer_density_cm2", [5e11, 1e12, 2e12], layer_spec(13.0, 5.0, 150.0)),
+                                ("T_K", [77.0, 110.0, 150.0], spec(dp=dict(FIXED)))):
+    sw = engine.series(base_spec, path, values, ["n_ph", "g2_0"])
     check(f"11. sweep over {path} runs", not sw["failed"] and all(math.isfinite(v) for v in sw["y"]["n_ph"]),
           ", ".join(f"{v:.4f}" for v in sw["y"]["n_ph"]))
+
+# ------------------------------------------------------------------ 12. hole side
+def new_layer(d, h, T, **dp):
+    """Present defaults (hole contact, 1.6 nm spacer, 3e12), internal loss 1 ueV."""
+    em = R.get("material", "ingaasp_inp").build({"diameter_nm": d, "height_nm": h}, T)
+    return spec(T, mp={"diameter_nm": d, "height_nm": h},
+                dp={"Q_closed": em.E_X_meV * 1000.0, "steps": "3", "hold_ps": 45.0, **dp})
+
+
+def new_13(**dp):
+    return run(new_layer(13.0, 5.0, 150.0, **dp))
+
+
+two_on = new_13()                                                                # all defaults, loss 1 ueV
+o = two_on["oneway"]
+em13 = R.get("material", "ingaasp_inp").build({"diameter_nm": 13.0, "height_nm": 5.0}, 150.0)
+ref_abs = 0.64 * (em13.E_X_meV / 800.0) * (3e12 / 4e12)
+check("12. layer absorption against the reference 0.64 ueV (4e12 cm^-2, 50 nm, 800 meV)",
+      abs(o["layer_absorption_ueV"] / ref_abs - 1.0) <= 0.01, f"{o['layer_absorption_ueV']:.4f} vs {ref_abs:.4f} ueV")
+lossy = run(spec(150.0, dp={"Q_closed": 5e6}))
+check("12. Q_closed below the layer's own loss: validity reason with both numbers",
+      not lossy["valid"] and any("less loss than the hole layer alone causes" in r for r in lossy["invalid_reasons"]))
+
+
+def hole_reason(dp):
+    s_ = run(new_layer(10.0, 7.0, 150.0, layer_density_cm2=2e12, hold_ps=70.0, **dp))
+    return any("sixth hole escapes" in r for r in s_["invalid_reasons"]), s_
+
+
+off_ = any("sixth hole escapes" in r for r in layer_runs[(10.0, 7.0, 150.0, "intermediate")]["invalid_reasons"])
+fast_, s_fast = hole_reason({})
+slow_, s_slow = hole_reason({"hole_contact_ns": 0.2})
+check("12. sixth-hole rule, 10 x 7 nm 150 K: contact off flagged, fast contact valid, slow contact flagged",
+      off_ and not fast_ and s_fast["valid"] and slow_,
+      f"dwell {s_fast['oneway']['hole_dwell_ns']:.3g} ns; fast reasons {s_fast['invalid_reasons']}")
+two_off = run(new_layer(13.0, 5.0, 150.0, hole_contact_ns=0.0))
+FX = dict(refill_model="fixed", barrier_nm=8.0)
+fx_on, fx_off = run(new_layer(13.0, 5.0, 150.0, **FX)), run(new_layer(13.0, 5.0, 150.0, hole_contact_ns=0.0, **FX))
+o = fx_on["oneway"]
+bare_ = osm.dot_pair(dict(em13.solved.energies), 5.0, barrier_nm=8.0, hole_gap_factor=0.5)
+wid_ = em13.gamma_star_ns * ts.HBAR_MEV_NS * 1000.0
+rates_ = osm.hop_rates(em13.phonon, 150.0, wid_, 0.6, 5.0,
+                       lo_modes=osm.lo_modes(osm.lateral_width_nm(bare_.U_ee_meV, 5.0), 5.0, 13.0, 8.0))
+clk_ = osm.Clock(osm.staircase(bare_, 3), hold_ps=45.0, shift_meV=10.0, shift_ps=20.0, open_rise_ps=50.0)
+cnt_ = osm.count(bare_, rates_, clk_, osm.shell_numbers(bare_.U_inj_meV, bare_.inj_gap_meV, 150.0, 2),
+                 osm.shell_numbers(bare_.U_hh_meV, bare_.hole_gap_meV, 150.0, 6), hole_contact_ps=10.0)
+check("12. fixed mode: the 10 ps contact raises g2 and the block's g2 equals count(..., hole_contact_ps=10) (1e-9)",
+      fx_on["g2_0"] > fx_off["g2_0"] and abs(o["g2"] - cnt_.g2) <= 1e-9 and "always-on tunnel contact in 10 ps" in
+      " ".join(fx_on["notes"]), f"{fx_on['g2_0']:.5f} > {fx_off['g2_0']:.5f}; difference {abs(o['g2'] - cnt_.g2):.2e}")
+o = two_on["oneway"]
+two_off = run(new_layer(13.0, 5.0, 150.0, hole_contact_ns=0.0))
+slow_set = run(new_layer(13.0, 5.0, 150.0, set_ps=200.0))
+check("12. set_ps changes only the cycle length", numbers(slow_set) == numbers(two_on)
+      and slow_set["oneway"]["period_used_ps"] - o["period_used_ps"] == 100.0)
+n_ = " ".join(two_on["notes"])
+check("12. notes: hole contact, pause, absorption, electron contact",
+      "the hole contact stays on (10 ps through 1.6 nm of InP)" in n_ and "pause of 100 ps" in n_.lower()
+      and "the layer's holes absorb" in n_ and "within 40 ps" in n_ and "no hole contact" not in n_
+      and "no hole contact" in " ".join(two_off["notes"]))
+
+# ------------------------------------------------------------------ 13. drains and fill time
+for T, want in ((150.0, 345.0), (230.0, 110.0), (300.0, 62.0)):
+    s_ = run(new_layer(13.0, 5.0, T, injector="one", refill_model="fixed"))
+    o_ = s_["oneway"]
+    em_ = R.get("material", "ingaasp_inp").build({"diameter_nm": 13.0, "height_nm": 5.0}, T)
+    b_ = osm.dot_pair(dict(em_.solved.energies), 5.0, barrier_nm=8.0, hole_gap_factor=0.5)
+    w_ = em_.gamma_star_ns * ts.HBAR_MEV_NS * 1000.0
+    drain_ = osm.hop_rates(em_.phonon, T, w_, 0.6, 5.0,
+                           lo_modes=osm.lo_modes(osm.lateral_width_nm(b_.U_ee_meV, 5.0), 5.0, 13.0, 8.0))
+    p_, r_ = osm.emptied_injector(b_, drain_, 3e-3, edge_meV=18.0)
+    check(f"13. edge drain, {T:g} K: emptying ratio and injector numbers",
+          abs(o_["emptying_ratio"] / want - 1.0) <= 0.03 and abs(o_["emptying_ratio"] - r_) <= 1e-9 * r_
+          and max(abs(a - b) for a, b in zip(o_["p_electrons"], p_[:6])) <= 1e-12 and o_["drain"] == "edge"
+          and o_["edge_meV"] == 18.0, f"ratio {o_['emptying_ratio']:.1f} (ref {want:g})")
+edge_stored = {}
+for order, ref in (("equal", 0.565), ("intermediate", 0.579), ("hard_wall", 0.584)):
+    s_ = edge_stored[order] = run(new_layer(13.0, 5.0, 230.0, injector="one", layer_density_cm2=2e12, barrier_nm=7.0,
+                                            hold_ps=70.0, residue=0.0015, shift_meV=15.0, level_order=order,
+                                            layer_spacer_nm=4.0, hole_contact_ns=0.0))
+    v = s_["oneway"]["stored_all_states"] * 0.955
+    check(f"13. edge drain, 230 K, {order}: stored x 0.955", abs(v - ref) <= 0.012, f"{v:.4f} (ref {ref})")
+o_ = edge_stored["intermediate"]["oneway"]
+
+
+def count_230(tunnel):
+    """p1 and g2 of this case through the core only; tunnel None = the pair's own coupling."""
+    em_ = R.get("material", "ingaasp_inp").build({"diameter_nm": 13.0, "height_nm": 5.0}, 230.0)
+    bare_ = osm.dot_pair(dict(em_.solved.energies), 5.0, barrier_nm=7.0, hole_gap_factor=0.5)
+    if tunnel is not None:
+        bare_ = osm.DotPair(**{**bare_.__dict__, "tunnel_meV": tunnel})
+    lay_ = hl.HoleLayer(2e12, distance_nm=2.5 + 4.0 + 2.0)
+    st_ = hl.hole_states(em_.solved.energies["U_hh"], bare_.hole_gap_meV, 5.0, *hl.LEVEL_ORDERS["intermediate"])
+    felt_ = hl.density_under_dot(lay_, 230.0, injector_distance_nm=12.0, dot_height_nm=5.0,
+                                 transition_length_nm=st_.length_nm)[2]
+    under_ = hl.HoleLayer(felt_, distance_nm=lay_.distance_nm)
+    pair_ = hl.screened_pair(bare_, under_, 230.0, 5.0, 7.0)
+    w_ = em_.gamma_star_ns * ts.HBAR_MEV_NS * 1000.0
+    modes_ = osm.lo_modes(osm.lateral_width_nm(bare_.U_ee_meV, 5.0), 5.0, 13.0, 7.0)
+    rates_ = osm.hop_rates(em_.phonon, 230.0, w_, 0.6, 5.0,
+                           extra_density=hl.hop_noise(bare_, under_, 230.0, 5.0, 7.0), lo_modes=modes_)
+    pe_, _r = osm.emptied_injector(bare_, osm.hop_rates(em_.phonon, 230.0, w_, 0.6, 5.0, lo_modes=modes_), 0.0015,
+                                   edge_meV=18.0)
+    ck_ = osm.Clock(osm.staircase(pair_, 3, 1), hold_ps=70.0, shift_meV=15.0, shift_ps=20.0, open_rise_ps=50.0)
+    return osm.count(pair_, rates_, ck_, pe_, osm.shell_numbers(bare_.U_hh_meV, bare_.hole_gap_meV, 230.0, 6))
+
+
+# The reference script uses a tunnel coupling of 0.4 meV; the drive uses the pair's own 0.452 meV, which raises g2.
+at_ref, own = count_230(0.4), count_230(None)
+check("13. edge drain, 230 K: core at the reference's tunnel coupling 0.4 meV gives p1 and g2 of the reference",
+      abs(at_ref.p1 - 0.935) <= 0.006 and abs(at_ref.g2 / 0.0015 - 1.0) <= 0.10,
+      f"p1 {at_ref.p1:.4f} (0.935), g2 {at_ref.g2:.5f} (0.0015)")
+check("13. edge drain, 230 K: the drive (pair's own coupling) gives the reference p1 and equals the core (1e-9)",
+      abs(o_["p1"] - 0.935) <= 0.006 and abs(o_["p1"] - own.p1) <= 1e-9 and abs(o_["g2"] - own.g2) <= 1e-9,
+      f"p1 {o_['p1']:.4f}, g2 {o_['g2']:.5f} (reference 0.0015 at 0.4 meV), tunnel {o_['tunnel_meV']:.3f} meV")
+ok, det = refused(spec(dp={"fill_ps": 800.0}), "longer than the period")
+check("13. period shorter than fill + cycle: refused with both numbers", ok and "fill 800 ps" in det and "(1000 ps)" in det, det)
+long_fill = run(new_layer(13.0, 5.0, 150.0, fill_ps=400.0))
+check("13. fill_ps changes no photon number, g2 or overlap", numbers(long_fill) == numbers(two_on))
+b_ = osm.dot_pair(dict(emitter(15.0, 77.0).solved.energies), 5.0, barrier_nm=8.0, hole_gap_factor=0.5)
+ok, det = refused(spec(dp={"injector": "one", "edge_meV": b_.U_inj_meV + 5.0}), "edge_meV")
+ok = ok and f"{b_.U_inj_meV:.3g}" in det
+check("13. an edge at or above U_inj is refused with both numbers", ok, det[:160])
+one_edge = " ".join(edge_stored["intermediate"]["notes"])
+try:
+    ok = json.loads(json.dumps(o_, allow_nan=False)) == o_
+except (TypeError, ValueError):
+    ok = False
+check("13. edge notes and JSON round trip", ok and "back gate; a design on paper" in one_edge
+      and "thin well whose band bottom" not in one_edge)
+
+# ------------------------------------------------------------------ 14. two-way hole contact, one step
+def direct_contact(d, h, T, hold):
+    """All defaults of the drive (one step, 10 ps contact, 1.6 nm, 3e12) through the core only."""
+    em_ = R.get("material", "ingaasp_inp").build({"diameter_nm": d, "height_nm": h}, T)
+    en_ = dict(em_.solved.energies)
+    b_ = osm.dot_pair(en_, h, barrier_nm=8.0, hole_gap_factor=0.5)
+    w_ = em_.gamma_star_ns * ts.HBAR_MEV_NS * 1000.0
+    cap = 0.35 * (w_ * 1e-3 + 0.6)
+    if b_.tunnel_meV > cap:
+        b_ = osm.DotPair(**{**b_.__dict__, "tunnel_meV": cap})
+    lay_ = hl.HoleLayer(3e12, distance_nm=h / 2.0 + 1.6 + 2.0)
+    st_ = hl.hole_states(en_["U_hh"], b_.hole_gap_meV, h, *hl.LEVEL_ORDERS["intermediate"])
+    felt_ = hl.density_under_dot(lay_, T, injector_distance_nm=h + 8.0, dot_height_nm=h,
+                                 transition_length_nm=st_.length_nm)[2]
+    under_ = hl.HoleLayer(felt_, distance_nm=lay_.distance_nm)
+    pair_ = hl.screened_pair(b_, under_, T, h, 8.0)
+    clock = osm.Clock(osm.staircase(pair_, 1), hold_ps=hold, shift_meV=10.0, shift_ps=20.0, open_rise_ps=50.0)
+    contact = osm.HoleContact(tau_ps=10.0)
+    src = hl.layer_source(em_.phonon, T, w_, en_, h, clock, lay_, level_order="intermediate", barrier_nm=8.0,
+                          tunnel_meV=b_.tunnel_meV, g_ueV=G, kappa_int_ueV=1.0, leak_ueV=LEAK, diameter_nm=d,
+                          hole_contact=contact)
+    rates_ = osm.hop_rates(em_.phonon, T, w_, 0.6, 5.0, extra_density=hl.hop_noise(b_, under_, T, h, 8.0),
+                           lo_modes=osm.lo_modes(osm.lateral_width_nm(b_.U_ee_meV, h), h, d, 8.0))
+    cavity = ow.Cycle(g_ueV=G, kappa_out_ueV=KAPPA - 1.0, kappa_int_ueV=1.0, kappa_closed_ueV=LEAK, tail_ps=TAIL)
+    res = osm.run_source(sc.bath(em_.phonon, T, dt_ps=0.2, memory_ps=12, width_ueV=w_, cutoff_meV=5.0), pair_, rates_,
+                         clock, cavity, src.refill_ps, p_electrons=osm.shell_numbers(b_.U_inj_meV, b_.inj_gap_meV, T, 2),
+                         p_holes=[0.0] * 6 + [1.0])
+    kept = math.exp(-hold / (math.exp(en_["B_e"] / (ts.KB_MEV_K * T)) / 1000.0 * 1000.0))
+    return src, res.overlap, src.stored * res.photons / res.stored_at_open * kept
+
+
+contact_runs = {}
+for d, h, T, hold, six in ((13.0, 5.0, 77.0, 60.0, 0.95), (10.0, 7.0, 150.0, 80.0, 0.85)):
+    em_ = R.get("material", "ingaasp_inp").build({"diameter_nm": d, "height_nm": h}, T)
+    s_ = contact_runs[T] = run(spec(T, mp={"diameter_nm": d, "height_nm": h},
+                                    dp={"Q_closed": em_.E_X_meV * 1000.0, "hold_ps": hold}))
+    o_ = s_["oneway"]
+    src, m, n = direct_contact(d, h, T, hold)
+    diff = max(abs(o_["p1"] - src.p1), abs(o_["g2"] - src.g2), abs(s_["n_ph"] - n), abs(s_["hom_I"] - m),
+               max(abs(a - b) for a, b in zip(o_["holes_at_photon"], src.holes_at_photon[5:8])))
+    check(f"14. contact, {d:g} x {h:g} nm, {T:g} K: block equals the direct layer_source call (1e-9)", diff <= 1e-9,
+          f"difference {diff:.2e}; p1 {o_['p1']:.4f}, g2 {o_['g2']:.5f}, overlap {s_['hom_I']:.4f}, photons "
+          f"{s_['n_ph']:.4f}, valid {s_['valid']}")
+    check(f"14. {T:g} K: photons are made with six holes above {six:g}", o_["holes_at_photon"][1] > six,
+          f"5/6/7 holes: {', '.join(f'{v:.4f}' for v in o_['holes_at_photon'])}")
+dflt = run(spec(77.0, mp={"diameter_nm": 13.0, "height_nm": 5.0}))
+three = run(spec(77.0, mp={"diameter_nm": 13.0, "height_nm": 5.0}, dp={"steps": "3", "hold_ps": 45.0,
+                                                                      "hole_contact_ns": 0.0}))
+check("14. default drive, 13 x 5 nm, 77 K: valid, with the contact note",
+      dflt["valid"] and "holes come and go, and the electron hops only while six are there" in " ".join(dflt["notes"])
+      and "one step serves only" not in " ".join(dflt["notes"]), f"{dflt['invalid_reasons']}")
+check("14. one step with the contact gives more photons than three steps of 45 ps without it",
+      dflt["n_ph"] > three["n_ph"], f"{dflt['n_ph']:.4f} > {three['n_ph']:.4f}")
+check("14. one step in fixed mode shows the hint",
+      "one step serves only cycles that start with six holes" in
+      " ".join(run(spec(dp={"refill_model": "fixed"}))["notes"]))
+check("14. injector two with g2 above 0.02 points to injector one",
+      two["g2_0"] > 0.02 and "drive.injector = one removes it" in " ".join(two["notes"]), f"g2 {two['g2_0']:.4f}")
 
 # ------------------------------------------------------------------ 7. JSON
 s = runs[(77.0, 20.0, "quick")]

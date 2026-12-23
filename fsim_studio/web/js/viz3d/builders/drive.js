@@ -22,6 +22,12 @@ const UP = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
 const SRC_DIR = new THREE.Vector3(-0.84, 0.3, 0.46).normalize();     // from the dot towards the laser head
 const hex = (rgb) => new THREE.Color(rgb[0], rgb[1], rgb[2]).getHex();
+const SUP = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+// a sheet density as 1 × 10¹² cm⁻²
+const sheetDensity = (v) => {
+  const [m, e] = Number(v).toExponential(2).split('e');
+  return `${Number(m)} × 10${[...String(Number(e))].map((c) => SUP[c]).join('')} cm⁻²`;
+};
 const fmtSigned = (v) => (v === 0 ? '0' : `${v > 0 ? '+' : '-'}${nice(Math.abs(v), 3)}`);
 
 function orientY(obj, dir) { obj.quaternion.setFromUnitVectors(UP, dir.clone().normalize()); return obj; }
@@ -295,11 +301,40 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
         rig.add(lay);
         stage.addPickable(lay, {
           title: 'hole layer', tag: 'A',
-          rows: [['hole density', `${Number(e.pair.layer.density_cm2).toExponential(2)} cm^-2`],
+          rows: [['hole density', sheetDensity(e.pair.layer.density_cm2)],
             ['InP spacer to the dot', `${nice(e.pair.layer.spacer_nm, 3)} nm`]],
           note: 'display geometry; a patch of holes that refills the used hole shell',
         });
         labels.add(rig, [dot.x - gap * 0.8, dot.y - rLay - 0.04, dot.z], 'hole layer', { tag: 'A', anchor: 'right', priority: 73 });
+      }
+      const res = e.pair.reservoir;
+      if (res) {
+        // electron reservoir well on the far side of the injector (below it in the layer stack), with its back gate (display geometry)
+        const rRes = Math.max(dotR * 2.4, 0.18);
+        const tRes = Math.max(dotR * 0.5, 0.03);
+        const slab = new THREE.Mesh(new THREE.CylinderGeometry(rRes, rRes, tRes, 40), glowMaterial([0.45, 0.8, 1.0], { opacity: 0.4 }));
+        slab.position.set(dot.x + gap * 1.8, dot.y, dot.z);
+        slab.rotation.z = Math.PI / 2;
+        slab.renderOrder = 7;
+        slab.material.depthTest = false;
+        slab.name = 'drive-reservoir';
+        rig.add(slab);
+        stage.addPickable(slab, {
+          title: 'electron reservoir well', tag: 'A',
+          rows: [['thickness', `${nice(res.thickness_nm, 3)} nm`], ['InP spacer to the injector', `${nice(res.spacer_nm, 3)} nm`],
+            ['electron density', sheetDensity(res.density_cm2)]],
+          note: 'display geometry; a thin n-type well that fills the injector before the steps',
+        });
+        labels.add(rig, [dot.x + gap * 1.8, dot.y - rRes - 0.04, dot.z], 'electron reservoir well', { tag: 'A', anchor: 'left', priority: 72 });
+        if (res.gate) {
+          const plate = new THREE.Mesh(new THREE.BoxGeometry(Math.max(tRes * 0.6, 0.02), rRes * 1.8, rRes * 1.8),
+            new THREE.MeshStandardMaterial({ color: 0xe0b84f, metalness: 0.6, roughness: 0.4 }));
+          plate.position.set(dot.x + gap * 2.3, dot.y, dot.z);
+          plate.name = 'drive-back-gate';
+          rig.add(plate);
+          stage.addPickable(plate, { title: 'back gate', tag: 'A', rows: [['role', 'empties the reservoir well']], note: 'display geometry; the third terminal, a design on paper' });
+          labels.add(rig, [dot.x + gap * 2.3, dot.y + rRes + 0.04, dot.z], 'back gate', { tag: 'A', anchor: 'left', priority: 71 });
+        }
       }
     }
     const iTxt = oneWay ? 'one electron per clock cycle'

@@ -759,9 +759,9 @@ def _lumped_cavity(vals, lam, S, resp):
     S.disp("lumped_cavity", "plate_um")
     S.geometry["lumped"] = True
     S.src["lumped"] = {"tag": "DR", "display_default": False, "kind": "derived", "unit": "", "from": [],
-                       "note": "generic_cavity is a lumped model: F_P, kappa, beta, eta_out; there is no geometry"}
+                       "note": "this cavity is a lumped model: Purcell factor, kappa, beta, output efficiency; there is no geometry"}
     layers = [_layer("lumped mode", 1000.0, "core", "A", "schematic only, not a model quantity")]
-    labels = ["NO GEOMETRY IN THIS MODEL: generic_cavity is lumped (F_P, kappa, detuning, beta, eta_out)",
+    labels = ["NO GEOMETRY IN THIS MODEL: the cavity is lumped (Purcell factor, linewidth, detuning, coupling and output efficiency)",
               "mirror gap, plate size and the mode glow are a schematic, not to scale; no mode volume is modelled"]
     return layers, labels, ["F_P", "kappa_ueV", "Q_eff", "eta_out", "beta0", "lambda_nm"]
 
@@ -1000,7 +1000,8 @@ def _drive_block(spec, lam, mblk):
         pair = {"barrier_nm": v["barrier_nm"], "dot_height_nm": None, "tunnel_meV": None,
                 "layer": {"density_cm2": v["layer_density_cm2"], "spacer_nm": v["layer_spacer_nm"]}
                 if v["refill_model"] == "layer" else None,
-                "electrons": 1 if v["injector"] == "one" else 2}
+                "electrons": 1 if v["injector"] == "one" else 2,
+                "reservoir": {"thickness_nm": 8.0, "spacer_nm": 6.5, "density_cm2": 2e12, "gate": v["injector"] == "one"}}
         try:
             ment, mv, _T, em, rt = _emitter_rates(spec, mblk)
             dp, _own, height, _w, _n = oneway_drive.pair_of(em, rt, v, ment.kind, mv.get("height_nm"))

@@ -2,6 +2,12 @@
 `oneway` solver. The physics is fsim_core/oneway_source.py (vertical dot pair, charge statistics, tunnelling, staircase
 clock, cavity cycle with exact phonons); this module only wires the engine's emitter, cavity and rates into it.
 
+The used hole is replaced through an always-on tunnel contact to the hole layer, after a fill time and a settling pause
+that lengthen the cycle: in layer mode the contact works both ways (oneway_source.HoleContact, inside
+hole_layer.layer_source) and one clock step is enough; in fixed mode it only replaces missing holes in the g2 count.
+With one electron the second one leaves through the band edge of the emptied
+reservoir well ("edge", a design on paper) or through an aligned drain level ("level", ideal case).
+
 Two refill models: "layer" (default) computes the refill time and the stored photons from a thin hole layer next to the
 dot (fsim_core/hole_layer.py), "fixed" takes the entered time. The injector holds two electrons, or one (the second
 removed through a drain level, oneway_source.emptied_injector).
@@ -42,11 +48,16 @@ _TUNNEL_CAP = 0.35                             # [A] tunnel coupling at most thi
 _WINDOW = 8.0                                  # [A] photons are counted 8 hbar / (kappa_out + loss) past the opening
 _REFILL_RANGE = "15 to 160 ps"
 _REFILL_REFS = ("Yan et al., arXiv:2212.10749; Loebl et al., arXiv:1911.11784; Suzuki et al., arXiv:1808.07527")
+_ABS_DENSITY_CM2 = 1.3e17                      # [E] layer absorption: E_X n / this x patch area / mode area
+_MODE_AREA_UM2 = 0.3                           # [E]
+_RESERVOIR_NOTE = ("one-way: the electron contact must be a thin well whose band bottom lies just under the injector's "
+                   "levels, and the injector must wait about 165 meV below resonance during the fill; a plain contact would refill "
+                   "it within 40 ps")
 _LAYER_OFFSET_NM = 2.0                         # half the layer width: centre distance = height / 2 + spacer + this
-_PARAM_NAMES = ("refill_model", "layer_density_cm2", "layer_spacer_nm", "level_order", "lo_phonons", "injector",
-                "residue", "Q_closed", "f_rep_MHz", "steps", "hold_ps", "barrier_nm", "refill_ps", "hole_gap_factor",
-                "extra_width_meV", "noise_cutoff_meV", "leak_ueV", "open_rise_ps", "shift_meV", "shift_ps",
-                "hole_contact_ns", "mixture")
+_PARAM_NAMES = ("drain", "edge_meV", "fill_ps", "layer_patch_nm", "set_ps", "refill_model", "layer_density_cm2",
+                "layer_spacer_nm", "level_order", "lo_phonons", "injector", "residue", "Q_closed", "f_rep_MHz",
+                "steps", "hold_ps", "barrier_nm", "refill_ps", "hole_gap_factor", "extra_width_meV",
+                "noise_cutoff_meV", "leak_ueV", "open_rise_ps", "shift_meV", "shift_ps", "hole_contact_ns", "mixture")
 
 
 # ------------------------------------------------------------------ parameters
@@ -64,29 +75,41 @@ def params() -> list:
         _P("refill_model", "", "layer", r"\mathrm{refill}",
            "Refill time and photons computed from a thin hole layer next to the dot (layer), or the time entered in "
            "refill_ps (fixed).", choices=("layer", "fixed")),
-        _P("layer_density_cm2", "cm^-2", 1e12, r"n_{\mathrm{lay}}", f"Hole density of the layer. {patch}", lo=1e11,
+        _P("layer_density_cm2", "cm^-2", 3e12, r"n_{\mathrm{lay}}", f"Hole density of the layer. {patch}", lo=1e11,
            hi=1e13, scale="log", visible_if=layer),
-        _P("layer_spacer_nm", "nm", 4.0, r"d_{\mathrm{sp}}",
-           f"InP between the dot and the layer; centre distance = height / 2 + spacer + 2 nm. {patch}", lo=3.0, hi=12.0,
+        _P("layer_spacer_nm", "nm", 1.6, r"d_{\mathrm{sp}}",
+           "InP between the dot and the layer; centre distance = height / 2 + spacer + 2 nm. At 1.6 nm the layer is also "
+           f"the hole contact (about 10 ps); 4 nm of InP would need 0.04 to 0.45 us. {patch}", lo=1.5, hi=12.0,
            visible_if=layer),
+        _P("layer_patch_nm", "nm", 50.0, r"r_{\mathrm{lay}}",
+           "Radius of the hole-layer patch; its holes absorb light.", lo=20.0, hi=200.0, visible_if=layer),
         _P("level_order", "", "intermediate", r"\mathrm{levels}",
            f"Order of the hole d and 2s levels, unmeasured. {patch}", choices=tuple(hl.LEVEL_ORDERS), visible_if=layer),
         _P("lo_phonons", "", "on", r"\mathrm{LO}", "Optical (LO) phonons in the electron hop.", choices=("on", "off")),
         _P("injector", "", "two", r"N_{\mathrm{inj}}",
            "Electrons in the injector at the start: the filled shell in equilibrium (two), or one, the second removed "
-           "through a drain level. Above 150 K an optical phonon lets a second electron into the dot; with one electron "
-           "there is no second one. The drain level and its empty contact are assumed.", choices=("two", "one")),
+           "through a drain. Above 150 K an optical phonon lets a second electron into the dot; with one electron "
+           "there is no second one. The second electron leaves through the emptied reservoir well (three terminals); a "
+           "design on paper.", choices=("two", "one")),
+        _P("drain", "", "edge", r"\mathrm{drain}",
+           "How the second electron leaves: the band edge of the emptied reservoir well (edge), or a drain level aligned "
+           "with it (level: ideal case, needs one more aligned dot layer).", choices=("edge", "level"),
+           visible_if={"injector": ["one"]}),
+        _P("edge_meV", "meV", 18.0, r"E_{\mathrm{edge}}", "Height of the well's band edge above the first electron.",
+           lo=2.0, hi=30.0, visible_if={"injector": ["one"], "drain": ["edge"]}),
         _P("residue", "1", 3e-3, r"p_{\mathrm{res}}", "Chance that the second electron was not removed.", lo=1e-6,
            hi=0.1, scale="log", visible_if={"injector": ["one"]}),
         _P("Q_closed", "1", 8e5, r"Q_{\mathrm{cl}}",
-           r"Quality factor $Q_{\mathrm{cl}}$ of the cavity with the output closed; the internal loss is "
-           r"$E_X/Q_{\mathrm{cl}}$.", lo=1e4, hi=1e8, scale="log"),
+           r"Quality factor $Q_{\mathrm{cl}}$ of the cavity with the output closed; the TOTAL internal loss is "
+           r"$E_X/Q_{\mathrm{cl}}$, including the absorption of the hole layer.", lo=1e4, hi=1e8, scale="log"),
         _P("f_rep_MHz", "MHz", 1000.0, r"f_{\mathrm{rep}}",
            "Clock rate. The cycle (steps, delay, opening, counting window) must fit into the period.", lo=1.0, hi=5000.0,
            scale="log"),
-        _P("steps", "", "3", r"N_{\mathrm{step}}",
-           "Number of steps of the injector level, spaced by the level change per charge.", choices=("1", "3", "5")),
-        _P("hold_ps", "ps", 45.0, r"t_{\mathrm{hold}}", "Length of each step.", lo=5.0, hi=500.0),
+        _P("steps", "", "1", r"N_{\mathrm{step}}",
+           "Number of steps of the injector level. With the hole contact on, one step is enough, because the electron hops "
+           "only while the dot holds six holes. Without it, three steps serve five, six and seven holes.",
+           choices=("1", "3", "5")),
+        _P("hold_ps", "ps", 60.0, r"t_{\mathrm{hold}}", "Length of each step.", lo=5.0, hi=500.0),
         _P("barrier_nm", "nm", 8.0, r"d_{\mathrm b}",
            "InP barrier between the injector dot and the optical dot.", lo=3.0, hi=12.0),
         _P("refill_ps", "ps", 20.0, r"\tau_{\mathrm{ref}}",
@@ -104,9 +127,16 @@ def params() -> list:
         _P("shift_meV", "meV", 10.0, r"\Delta_{\mathrm{sh}}",
            "Line shift away from the cavity before the opening.", lo=0.0, hi=50.0),
         _P("shift_ps", "ps", 20.0, r"t_{\mathrm{sh}}", "Duration of the line shift.", lo=0.0, hi=500.0),
-        _P("hole_contact_ns", "ns", 0.0, r"\tau_{\mathrm h}",
-           "Time in which the contact replaces a used hole (enters the g2 counting only); 0 = contact off during the "
-           "steps.", lo=0.0, hi=1000.0),
+        _P("hole_contact_ns", "ns", 0.01, r"\tau_{\mathrm h}",
+           "Time in which the always-on tunnel contact to the hole layer moves one hole (in layer mode both ways; in "
+           "fixed mode it only replaces a missing hole in the g2 count); 0 = no contact, then nothing replaces the used "
+           "hole.", lo=0.0, hi=1000.0),
+        _P("fill_ps", "ps", 200.0, r"t_{\mathrm{fill}}",
+           "Time before the steps in which the reservoir fills the injector (99 % after about 180 ps with a tunnelling "
+           "time of 40 ps); counts in the cycle length only.", lo=20.0, hi=2000.0),
+        _P("set_ps", "ps", 100.0, r"t_{\mathrm{set}}",
+           "Pause before the steps in which the hole number settles; counts in the cycle length only.", lo=0.0,
+           hi=1000.0),
         _P("mixture", "", "quick", r"\mathrm{mixture}",
            "Overlap from the most likely charge numbers (quick) or from the full mixture of starts (exact).",
            choices=("quick", "exact")),
@@ -208,11 +238,12 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, height_nm=N
                       shift_ps=float(p["shift_ps"]), open_rise_ps=float(p["open_rise_ps"]))
     tail = min(_WINDOW * sc.HBAR / (out + loss), 1500.0)
     t_steps = steps * clock.hold_ps
-    cycle_ps = max(t_steps + clock.shift_ps, t_steps + clock.open_delay_ps + clock.open_rise_ps) + tail
+    fill, settle = float(p["fill_ps"]), float(p["set_ps"])
+    cycle_ps = fill + settle + max(t_steps + clock.shift_ps, t_steps + clock.open_delay_ps + clock.open_rise_ps) + tail
     period_ps = 1e6 / float(plan.f_rep_MHz)
     if cycle_ps > period_ps:
-        _refuse(f"the clock cycle ({cycle_ps:.4g} ps: steps, delay, opening and counting window) is longer than the "
-                f"period ({period_ps:.4g} ps) at f_rep_MHz = {plan.f_rep_MHz:g}")
+        _refuse(f"the clock cycle ({cycle_ps:.4g} ps: fill {fill:g} ps, pause {settle:g} ps, steps, delay, opening and "
+                f"counting window) is longer than the period ({period_ps:.4g} ps) at f_rep_MHz = {plan.f_rep_MHz:g}")
     cavity = ow.Cycle(g_ueV=g_ueV, kappa_out_ueV=out, kappa_int_ueV=loss, kappa_closed_ueV=float(p["leak_ueV"]),
                       tail_ps=tail)
     p_h = osm.shell_numbers(bare.U_hh_meV, bare.hole_gap_meV, T, 6)     # charge numbers from the unscreened pair
@@ -222,7 +253,12 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, height_nm=N
     dwell_ns = math.exp(min(room / (ts.KB_MEV_K * T), 690.0)) / 1000.0
     # [DR] thermionic escape of the waiting electron over the barrier, same attempt rate
     dwell_e_ns = math.exp(min(energies["B_e"] / (ts.KB_MEV_K * T), 690.0)) / 1000.0
-    resolved = {"pair": pair, "bare": bare, "layer": layer, "felt_cm2": felt, "energies": energies,
+    absorption = None
+    if layer is not None:                                        # [E] free-hole absorption of the patch, in ueV
+        area = math.pi * (float(p["layer_patch_nm"]) * 1e-3) ** 2
+        absorption = 1000.0 * float(em.E_X_meV) * layer.density_cm2 / _ABS_DENSITY_CM2 * area / _MODE_AREA_UM2
+    resolved = {"absorption_ueV": absorption, "pair": pair, "bare": bare, "layer": layer, "felt_cm2": felt,
+                "energies": energies,
                 "diameter_nm": None if diameter_nm is None else float(diameter_nm), "electrons": electrons,
                 "electron_dwell_ns": dwell_e_ns, "tunnel_pair_meV": own, "clock": clock, "cavity": cavity,
                 "p_holes": p_h, "width_total_meV": width, "height_nm": height, "steps": steps, "cycle_ps": cycle_ps,
@@ -257,6 +293,9 @@ class OneWaySolver(Solver):
         # the photon's dephasing follows the rates passed in (setup.hom_fast_fraction); the tunnelling keeps the resolved width
         width_ueV = _HBAR_UEV_NS * float(rt.gamma_star_ns)
         src, ratio, modes = None, None, None
+        contact_ps = float(p["hole_contact_ns"]) * 1000.0
+        contact = osm.HoleContact(tau_ps=contact_ps) if layered and contact_ps > 0.0 else None      # two-way contact
+        p_h, p_start = r["p_holes"], r["p_holes"]
         try:
             if lo:
                 length = osm.lateral_width_nm(bare.U_ee_meV, height)
@@ -267,7 +306,8 @@ class OneWaySolver(Solver):
                                   lo_modes=modes)
             if r["electrons"] == 1:                     # drain hop: same line shape, no noise of the layer
                 drain = osm.hop_rates(em.phonon, T, r["linewidth_ueV"], extra_width, cutoff, lo_modes=modes)
-                p_e, ratio = osm.emptied_injector(bare, drain, float(p["residue"]))
+                edge = float(p["edge_meV"]) if p["drain"] == "edge" else None
+                p_e, ratio = osm.emptied_injector(bare, drain, float(p["residue"]), edge_meV=edge)
             else:
                 p_e = osm.shell_numbers(bare.U_inj_meV, bare.inj_gap_meV, T, 2)
             refill = float(p["refill_ps"])
@@ -277,15 +317,21 @@ class OneWaySolver(Solver):
                     level_order=p["level_order"], hole_gap_factor=float(p["hole_gap_factor"]), barrier_nm=barrier,
                     tunnel_meV=bare.tunnel_meV, g_ueV=cavity.g_ueV, kappa_int_ueV=cavity.kappa_int_ueV,
                     leak_ueV=cavity.kappa_closed_ueV, diameter_nm=r["diameter_nm"], lo=lo,
-                    extra_width_meV=extra_width, cutoff_meV=cutoff, p_electrons=p_e)
+                    extra_width_meV=extra_width, cutoff_meV=cutoff, p_electrons=p_e, hole_contact=contact)
                 refill = float(src.refill_ps)
                 if not (math.isfinite(refill) and refill > 0.0):
                     _refuse(f"the hole layer gives no finite refill time ({refill!r} ps)")
+            if contact is not None:
+                p_h = osm.contact_holes(pair, contact, T, r["electrons"])
+                p_start = [0.0] * 6 + [1.0]                     # the overlap is that of six holes
             bath = sc.bath(em.phonon, T, dt_ps=0.2, memory_ps=12, width_ueV=width_ueV, cutoff_meV=cutoff)
-            res = osm.run_source(bath, pair, rates, clock, cavity, refill, p_electrons=p_e, p_holes=r["p_holes"],
+            res = osm.run_source(bath, pair, rates, clock, cavity, refill, p_electrons=p_e, p_holes=p_start,
                                  exact_mixture=p["mixture"] == "exact")
-            contact = float(p["hole_contact_ns"]) * 1000.0
-            cnt = osm.count(pair, rates, clock, p_e, r["p_holes"], hole_contact_ps=contact or None)
+            if contact is not None:                             # the electron count of layer_source
+                cnt = osm.Counting(p0=1.0 - src.p1 - src.p2, p1=src.p1, p2=src.p2, g2=src.g2,
+                                   mean_photon_time_ps=float("nan"))
+            else:
+                cnt = osm.count(pair, rates, clock, p_e, p_h, hole_contact_ps=contact_ps or None)
         except ValueError as exc:
             if str(exc).startswith("one-way source:"):
                 raise
@@ -305,7 +351,6 @@ class OneWaySolver(Solver):
         bg = float(plan.inputs.get("bg_frac", 0.0) or 0.0)
         g2 = 1.0 - (1.0 - bg) ** 2 * (1.0 - g2_sig) if bg > 0.0 else g2_sig
 
-        p_h = r["p_holes"]
         notes = [
             "one-way: this is a calculation for a device nobody has made; the closed-cavity Q with contacts and the "
             "electrically opened output are assumed, not shown to be buildable",
@@ -323,12 +368,37 @@ class OneWaySolver(Solver):
             notes += [f"one-way: {n}" for n in src.notes]
         if not lo:
             notes.append("one-way: LO phonons are switched off in the electron hop; g2 above 100 K is then too low")
-        if r["electrons"] == 1:
-            notes.append(f"one-way: the injector is assumed to hold one electron, the second removed through a drain "
-                         f"level (rates differ by a factor {ratio:.3g}); the drain and its empty contact are not designed")
-        elif g2_sig > 0.01:
-            notes.append("one-way: an optical phonon lets a second electron in at this temperature; drive.injector = one "
-                         "removes it on paper")
+        one_e = r["electrons"] == 1
+        if one_e and p["drain"] == "edge":
+            notes.append("one-way: the injector starts with one electron; the second leaves through the band edge of the "
+                         f"emptied reservoir well (rates differ by a factor {ratio:.3g}). This needs a third terminal, a "
+                         "back gate; a design on paper")
+        elif one_e:
+            notes.append("one-way: the injector starts with one electron; the second leaves through a drain level aligned "
+                         f"with it (rates differ by a factor {ratio:.3g}), an ideal case without a worked-out layer stack")
+        else:
+            notes.append(_RESERVOIR_NOTE)
+            if g2_sig > 0.02:
+                notes.append("one-way: an optical phonon lets a second electron in at this temperature; drive.injector = "
+                             "one removes it on paper")
+        if contact_ps <= 0.0:
+            notes.append("one-way: no hole contact: nothing replaces the used hole, the run describes a single shot")
+        elif contact is not None:
+            notes.append(f"one-way: the hole contact stays on ({contact_ps:g} ps through "
+                         f"{float(p['layer_spacer_nm']):g} nm of InP): holes come and go, and the electron hops only while "
+                         f"six are there; {100.0 * src.holes_at_photon[6]:.1f} % of the photons are made with six holes, "
+                         f"and the overlap is that of six holes; calculated, nothing measured. A pause of "
+                         f"{float(p['set_ps']):g} ps before the steps lets the hole number settle")
+        else:
+            notes.append(f"one-way: the used hole is replaced through an always-on tunnel contact in {contact_ps:g} ps "
+                         f"during a pause of {float(p['set_ps']):g} ps before the steps; this gives the thermal hole "
+                         "number, calculated, nothing measured")
+        if r["steps"] == 1 and contact is None:
+            notes.append("one-way: one step serves only cycles that start with six holes; use three steps or switch the "
+                         "hole contact on")
+        if layered:
+            notes.append(f"one-way: the layer's holes absorb {r['absorption_ueV']:.3g} ueV within a patch of "
+                         f"{float(p['layer_patch_nm']):g} nm radius; Q_closed is the total loss and includes this")
         if res.lost_inside > 0.1 * (res.photons + res.lost_inside):
             notes.append(f"one-way: more than one tenth of the photons are lost inside the cavity ({res.lost_inside:.3f} "
                          f"per cycle against {res.photons:.3f} out); raise drive.Q_closed")
@@ -337,7 +407,11 @@ class OneWaySolver(Solver):
                          "signal-only values [A]")
 
         reasons = []
-        if r["hole_dwell_ns"] < r["period_ns"]:
+        if layered and cavity.kappa_int_ueV < r["absorption_ueV"]:
+            reasons.append(f"one-way: Q_closed asks for less loss than the hole layer alone causes (E_X / Q_closed = "
+                           f"{cavity.kappa_int_ueV:.3g} ueV, layer absorption {r['absorption_ueV']:.3g} ueV)")
+        contact_ns = float(p["hole_contact_ns"])
+        if r["hole_dwell_ns"] < r["period_ns"] and (contact_ns <= 0.0 or contact_ns > 0.1 * r["hole_dwell_ns"]):
             reasons.append(f"one-way: the sixth hole escapes within the cycle (dwell time {r['hole_dwell_ns']:.3g} ns "
                            f"< period {r['period_ns']:.3g} ns at {T:g} K)")
         t_steps_ns = r["steps"] * clock.hold_ps * 1e-3
@@ -379,7 +453,12 @@ class OneWaySolver(Solver):
             left_at_end=res.left_at_end, p_loaded_starts=res.p_loaded,
             steps=r["steps"], levels_meV=list(clock.levels_meV), hold_ps=clock.hold_ps, shift_meV=clock.shift_meV,
             shift_ps=clock.shift_ps, open_delay_ps=clock.open_delay_ps, open_rise_ps=clock.open_rise_ps,
-            cycle_ps=res.cycle_ps, period_ns=r["period_ns"], hole_dwell_ns=r["hole_dwell_ns"],
+            cycle_ps=res.cycle_ps, fill_ps=float(p["fill_ps"]), set_ps=float(p["set_ps"]),
+            period_used_ps=r["cycle_ps"], drain=p["drain"] if one_e else None,
+            edge_meV=float(p["edge_meV"]) if one_e and p["drain"] == "edge" else None,
+            hole_contact_ns=float(p["hole_contact_ns"]),
+            holes_at_photon=list(src.holes_at_photon[5:8]) if contact is not None else None,
+            layer_absorption_ueV=r["absorption_ueV"], period_ns=r["period_ns"], hole_dwell_ns=r["hole_dwell_ns"],
             refill_ps=refill, g_ueV=cavity.g_ueV, kappa_out_ueV=cavity.kappa_out_ueV,
             loss_ueV=cavity.kappa_int_ueV, leak_ueV=cavity.kappa_closed_ueV, mixture=p["mixture"])
         extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": cnt.p1 + cnt.p2, "g2_signal": g2_sig,

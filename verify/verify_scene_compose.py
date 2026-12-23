@@ -354,8 +354,11 @@ check("drive: electrical drives have contacts + current, no beam; the gated lase
 ow_ = describe(dspec("electrical_one_way"))["drive"]["electrical"]["pair"]
 ow1 = describe(dspec("electrical_one_way", {"injector": "one", "refill_model": "fixed"}))["drive"]["electrical"]["pair"]
 check("drive: one-way pair carries the hole layer (layer mode only) and the electron number of the injector",
-      ow_["layer"] == {"density_cm2": 1e12, "spacer_nm": 4.0} and ow_["electrons"] == 2 and ow1["layer"] is None
+      ow_["layer"] == {"density_cm2": 3e12, "spacer_nm": 1.6} and ow_["electrons"] == 2 and ow1["layer"] is None
       and ow1["electrons"] == 1)
+check("drive: one-way pair carries the electron reservoir well; a back gate only for injector one",
+      ow_["reservoir"] == {"thickness_nm": 8.0, "spacer_nm": 6.5, "density_cm2": 2e12, "gate": False}
+      and ow1["reservoir"]["gate"] is True)
 check("drive: above-band and p-shell pumps are flagged display defaults [A]",
       blocks["above_band"]["beams"][0]["display_default"] is True and blocks["p_shell"]["beams"][0]["tag"] == "A")
 d_x = describe(spec("micropillar"))
