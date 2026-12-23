@@ -1,8 +1,8 @@
 """One-way electrical single-photon source: one electron into a dot with full hole shells, inside a cavity.
 
 The cycle: the hole shells are kept full and exactly one electron is injected. Recombination puts a photon into a
-closed cavity and leaves a vacancy in the hole s shell. The other holes refill the vacancy in picoseconds, and the
-full shell then blocks reabsorption, so the transfer is one-way. The dot can be parked on the cavity resonance;
+closed cavity and leaves a vacancy in the hole s shell. The other holes refill the vacancy (how fast is an
+assumption, see Refill), and the full shell then blocks reabsorption, so the transfer is one-way. The dot can be parked on the cavity resonance;
 for the release it is shifted off resonance by a small bias step and the cavity output is opened by a clock.
 The acoustic phonons (and, if the bath carries it, the zero-phonon linewidth) are treated by the process tensor of
 fsim_core.swept_cavity.
@@ -53,7 +53,13 @@ _J = np.array([0, 1, 2, 3, 0])              # bath tensor of each, j = 2 s + s' 
 
 @dataclass(frozen=True)
 class Refill:
-    """Refill of the hole s shell by the other holes."""
+    """Refill of the hole s shell by the other holes.
+
+    The 5 ps are assumed [A]; nobody has measured the refill of a dot with five holes that we know of. Measured in
+    related dots at low temperature, with one or two carriers: one hole 161 ps at 4.4 meV and 47 ps at 2.9 meV (Yan
+    et al., arXiv:2212.10749 [V]), one electron about 85 ps at 17.7 meV (Loebl et al., arXiv:1911.11784 [V]), the
+    p-shell exciton 110 ps at 20 meV (Suzuki et al., arXiv:1808.07527 [V]).
+    """
     time_ps: float = 5.0            # [A]
     gap_meV: float = 25.0           # s-p gap of the majority carriers [A]
     carriers: int = 6               # majority carriers before recombination, 3 to 6
