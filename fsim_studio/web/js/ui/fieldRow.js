@@ -17,8 +17,12 @@ const CHOICE_LABELS = {
   sinc_gauss: "Sinc × Gaussian (flat-top spectrum)",
 };
 
-/** A number for an input box: five significant figures, so "0.759633" or 0.30000000000000004 never clip the field. */
-export function sigFig(v, n = 5) { return String(Number(Number(v).toPrecision(n))); }
+/** A number for an input box: five significant figures, so "0.759633" or 0.30000000000000004 never clip the field;
+ *  from 1e7 in exponent form ("3e12"), which the box holds without cutting digits off. */
+export function sigFig(v, n = 5) {
+  const x = Number(Number(v).toPrecision(n));
+  return Math.abs(x) >= 1e7 ? x.toExponential().replace("e+", "e") : String(x);
+}
 
 function sliderable(band) {
   if (!Array.isArray(band) || !isNum(band[0]) || !isNum(band[1]) || band[1] <= band[0]) return false;
@@ -94,7 +98,7 @@ export function fieldRow({ path, meta, value, ranged, envDefault, onChange, onRa
         dataset: { scale: smap.log ? "log" : "lin" },
         "aria-label": `${plainName} slider`,
         on: {
-          input: (e) => { const v = sv(e); num.value = String(Number(v.toPrecision(5))); checkBand(v); if (signature) onChange(Number(v.toPrecision(6)), { live: true }); },
+          input: (e) => { const v = sv(e); num.value = sigFig(v); checkBand(v); if (signature) onChange(Number(v.toPrecision(6)), { live: true }); },
           change: (e) => { const v = Number(sv(e).toPrecision(6)); onChange(v); },
         },
       });

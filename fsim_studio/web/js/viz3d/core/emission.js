@@ -239,8 +239,10 @@ export class EmissionAnimator {
         else { this.periodD = clamp(one, PERIOD_RANGE[0], PERIOD_RANGE[1]); sPulse = this.periodD / perNs; }
       } else this.periodD = Math.max(GENERIC.periodD, this.tauD * 2.2);
       this.periodD = Math.max(this.periodD, this.tauD * 1.6);
+      if (!sDecay && perNs) sPulse = this.periodD / perNs;                  // no decay time: only the pulse spacing has a scale
       const parts = [];
       if (sDecay) parts.push(`decay τ = ${fmt(p.tau_ps)} ps: ${scaleText(sDecay)}`);
+      else parts.push('glow not to scale');
       if (perNs && sPulse && sPulse !== sDecay) parts.push(`pulses ${fmt(p.f_rep_MHz)} MHz: ${scaleText(sPulse)}`);
       else if (perNs) parts.push(`pulses ${fmt(p.f_rep_MHz)} MHz, same scale`);
       else parts.push('pulse spacing schematic (no repetition rate)');

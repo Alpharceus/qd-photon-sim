@@ -1205,6 +1205,83 @@ async function waitRun(page, timeout = 120000) {
       await page.screenshot({ path: path.join(SHOTS, "composer-pulseend-karli-optimum-dark-1440.png") });
     }
 
+    // ---------------------------------------------------------------- one-way source: its own tiles, no Purcell lifetime, the density box
+    {
+      const errStart = errors.length;
+      const leaf = (value, unit) => ({ value, unit, tag: "A", source: "composer verifier" });
+      const spec = {
+        schema: "fsim-composed/1", solver: "auto", T_K: leaf(77, "K"),
+        material: { kind: "ingaasp_inp", params: { diameter_nm: leaf(11, "nm"), height_nm: leaf(6, "nm") } },
+        structure: { kind: "open_cavity", params: { g_ueV: leaf(289, "ueV"), kappa_ueV: leaf(84, "ueV") } },
+        drive: { kind: "electrical_one_way", params: {} }, setup: { kind: "lens_fibre_det", params: {} },
+      };
+      const FIVE = "g2_0,hom_I,n_ph,B_first_lens,rate_detected_Hz", SIX = "g2_0,hom_I,B_first_lens,rate_detected_Hz,F_P_eff,tau_ps";
+      const tiles = () => page.$$eval(".ws-compose .readout", (els) => els.map((e) => ({ k: e.dataset.readout, state: e.dataset.state, tag: !!e.querySelector(".tag"), value: e.querySelector(".ro-value")?.textContent || "" })));
+      const keys = async () => (await tiles()).map((t) => t.k).join(",");
+      const runNow = async () => {
+        await page.waitForFunction(() => document.querySelector(".ws-compose .plaque")?.dataset.ok === "true" && !document.querySelector(".ws-compose .run-key").disabled, null, { timeout: 90000 });
+        const respP = page.waitForResponse((r) => r.url().endsWith("/api/compose/run") && r.request().method() === "POST", { timeout: 120000 });
+        await page.click(".ws-compose .run-key");
+        const body = await (await respP).json();
+        const state = await waitRun(page, 600000);
+        const result = body.result || (await (await fetch(`${BASE}/api/jobs/${body.job_id}`)).json()).result;
+        await settle(page);
+        return { state, result };
+      };
+      const swapDrive = async (kind) => {
+        await page.click('.ws-compose .kind-chip[data-axis="drive"]');
+        await page.waitForSelector(".cp-entry", { timeout: 15000 });
+        await page.waitForFunction(() => !/Checking/.test(document.querySelector(".cp-note")?.textContent || ""), null, { timeout: 120000 });
+        await page.click(`.cp-entry[data-kind="${kind}"]`);
+        await page.waitForFunction((k) => document.querySelector('.ws-compose .kind-chip[data-axis="drive"]')?.dataset.kind === k, kind, { timeout: 10000 });
+      };
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${BASE}/#/start`, { waitUntil: "load" });
+      await page.evaluate((s) => sessionStorage.setItem("fsim-studio:compose-seed", JSON.stringify(s)), { design: { composed: spec }, label: "one-way" });
+      await page.goto("about:blank");
+      await page.goto(`${BASE}/#/compose`, { waitUntil: "load" });
+      await page.waitForFunction(() => document.querySelector('.ws-compose .kind-chip[data-axis="drive"]')?.dataset.kind === "electrical_one_way", null, { timeout: 60000 });
+      check("one-way: before any run the shelf has the usual six tiles", (await keys()) === SIX, await keys());
+      const one = await runNow();
+      const five = await tiles();
+      check("one-way: RUN gives five tiles, in order", one.state === "done" && five.map((t) => t.k).join(",") === FIVE, `${one.state}: ${five.map((t) => t.k).join(",")}`);
+      check("one-way: each of the five has a value and a provenance tag", five.every((t) => t.state === "value" && t.value && t.tag), JSON.stringify(five));
+      const shownNph = await page.evaluate(async (v) => {
+        const { fmt } = await import("/js/ui/format.js");
+        return { got: document.querySelector('.ws-compose .readout[data-readout="n_ph"] .ro-value')?.textContent, want: fmt(v) };
+      }, one.result?.scalars?.n_ph);
+      const norm = (t) => String(t).replace(/\s+/g, "");
+      check("one-way: n_ph on the page equals the n_ph of the API answer of that run", norm(shownNph.got) === norm(shownNph.want) && shownNph.want !== "n/a", JSON.stringify(shownNph));
+      check("one-way: no F_P_eff tile and no tau_ps tile", !five.some((t) => t.k === "F_P_eff" || t.k === "tau_ps"));
+      await page.click('.ws-compose .readout[data-readout="n_ph"] .ro-why');
+      await page.waitForSelector(".why", { timeout: 5000 });
+      const why = await page.$eval(".why", (e) => ({ katex: e.querySelectorAll(".katex").length, bad: e.querySelectorAll(".katex-error").length, text: e.textContent }));
+      check("one-way: the why of n_ph is typeset and names the hole states", why.katex >= 2 && !why.bad && /averaged over all hole states/.test(why.text), JSON.stringify({ katex: why.katex, bad: why.bad }));
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => /emitted [1-9]/.test(document.querySelector('.ws-compose .v3-emission[data-state="result"] .v3-em-count')?.textContent || ""), null, { timeout: 30000 }).catch(() => {});
+      const em = await page.evaluate(() => { const e = document.querySelector(".ws-compose .v3-emission"); return e ? { state: e.dataset.state, count: e.querySelector(".v3-em-count").textContent, scale: e.querySelector(".v3-em-scale").textContent } : null; });
+      check("one-way: the emission animation plays and shows no decay time", em?.state === "result" && /emitted [1-9]/.test(em.count) && !/decay|τ/.test(em.scale), JSON.stringify(em));
+      check("one-way: with no decay time the plate still gives the scale of the pulse spacing", /pulses .* MHz: 1 ns = /.test(em?.scale || "") && !/same scale/.test(em?.scale || ""), em?.scale);
+      await page.click('.ws-compose .mount-body[data-axis="drive"]');
+      await page.waitForSelector(".ws-compose .sheet[data-axis=drive] .fr-num", { timeout: 15000 });
+      await settle(page, 900);
+      const cut = await page.$$eval(".ws-compose .sheet .fr-num", (els) => els.filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.value));
+      check("one-way: no numeric field in the drive sheet clips its value", cut.length === 0, JSON.stringify(cut.slice(0, 4)));
+      const checked = await page.evaluate(async (sp) => (await import("/js/api.js")).composeValidate(sp), spec);
+      const [densPath, dens] = Object.entries(checked.resolved || {}).find(([k]) => k.endsWith("layer_density_cm2")) || [null, null];
+      const box = await page.$eval('.ws-compose .sheet .field-row[data-path$="layer_density_cm2"] .fr-point .fr-num', (e) => e.value).catch(() => "");
+      check("one-way: the density box holds the resolved value, in exponent form", !!densPath && box !== "" && Number(box) === dens.value && /^[0-9.]+e[0-9]+$/.test(box), `box ${box}, resolved ${dens?.value}`);
+      await swapDrive("electrical_pulsed");
+      check("one-way: after the drive swap the usual six tiles are back before RUN", (await keys()) === SIX, await keys());
+      const two = await runNow();
+      check("one-way: RUN with electrical_pulsed shows the usual six tiles", two.state === "done" && (await keys()) === SIX, `${two.state}: ${await keys()}`);
+      await swapDrive("electrical_one_way");
+      const three = await runNow();
+      const back = await tiles();
+      check("one-way: swapped back, RUN shows the five tiles with values again", three.state === "done" && back.map((t) => t.k).join(",") === FIVE && back.every((t) => t.state === "value"), `${three.state}: ${back.map((t) => `${t.k}:${t.state}`).join(" ")}`);
+      check("one-way: no console errors", errors.length === errStart, errors.slice(errStart, errStart + 3).join(" | "));
+    }
+
     // R2 audit 14: every screenshot THIS run wrote must be a real image (pixel variance, colour share), not just exist
     {
       const { assertPng } = require("./png_check.cjs");

@@ -43,6 +43,11 @@ const READOUTS = [
   { key: "F_P_eff", label: "F_P L", tex: String.raw`F_{\mathrm P}L`, unit: "" },
   { key: "tau_ps", label: "τ", tex: String.raw`\tau`, unit: "ps" },
 ];
+// The one-way source stores the photon in a closed cavity: its results show photons per cycle instead of F_P L and τ.
+const ALL_READOUTS = [...READOUTS, { key: "n_ph", label: "n_ph", tex: String.raw`n_{\mathrm{ph}}`, unit: "" }];
+const ONEWAY_READOUTS = ["g2_0", "hom_I", "n_ph", "B_first_lens", "rate_detected_Hz"].map((k) => ALL_READOUTS.find((r) => r.key === k));
+/** The tiles of the shelf for the solver of the result shown (none yet: the usual six). */
+const readoutsFor = (solver) => (solver === "oneway" ? ONEWAY_READOUTS : READOUTS);
 const DEFAULT_OBS = ["g2_0", "hom_I", "B_first_lens"];
 const DEFAULT_EXAMPLE = "example-pillar-resonant";
 // P1-10: the server's per-point estimate is calibrated by the last measured run (wall time / estimate, per run mode), kept per browser.
@@ -1066,7 +1071,8 @@ function syncStale() {
 
 /**
  * P1-9: the 3D scene's emission animator. RUN plays generic pulses as progress feedback; a result plays the run's own numbers:
- * beta (else the first-lens efficiency) as the in-mode share, tau_ps as the glow decay, the drive's f_rep for the pulse spacing.
+ * beta (else the first-lens efficiency) as the in-mode share, tau_ps as the glow decay (none for the one-way source), the drive's f_rep
+ * for the pulse spacing.
  */
 function syncEmission() {
   const sc = S?.scene;
@@ -1080,7 +1086,7 @@ function syncEmission() {
   sc.setEmission({
     state: "result", beta: v, betaSym: useBeta ? "β" : "η",
     betaWhat: hy ? "into the beam mode" : useBeta ? "into the mode" : "collected at the first lens", betaShort: hy ? "into the beam mode" : useBeta ? "into the mode" : "collected",
-    tau_ps: s.tau_ps, f_rep_MHz: S.sceneSpec?.drive?.pulse?.f_rep_MHz,
+    tau_ps: s.solver === "oneway" ? null : s.tau_ps, f_rep_MHz: S.sceneSpec?.drive?.pulse?.f_rep_MHz,
     stages: hy && v > 0 ? S.hy?.stages() : null,
   });
 }
@@ -1098,8 +1104,8 @@ function renderShelf() {
   // beta: one line under the six tiles (the 3D emission counter reads this number)
   S.dom.betaLine = h("p.beta-line", { hidden: true, title: "Share of the dot's emission that enters the cavity or guided mode; the 3D view sends this share of its photons along the mode." });
   S.readouts = {};
-  S.dom.readouts = h("div.readouts", { role: "group", "aria-label": "Key readouts" },
-    READOUTS.map((r) => (S.readouts[r.key] = createReadout({ key: r.key, label: r.tex ? tex(r.tex) : r.label, labelText: r.label, onInspect: inspectKpi })).el));
+  for (const r of ALL_READOUTS) S.readouts[r.key] = createReadout({ key: r.key, label: r.tex ? tex(r.tex) : r.label, labelText: r.label, onInspect: inspectKpi });
+  S.dom.readouts = h("div.readouts", { role: "group", "aria-label": "Key readouts" }, READOUTS.map((r) => S.readouts[r.key].el));
   S.charts.series = chartCard({
     title: "Series", height: 280,
     build: () => buildSeries(), table: () => seriesTable(), filename: () => `${S?.run?.run_id || "fsim"}-series`,
@@ -1159,7 +1165,7 @@ function exportArgs() {
 
 function inspectKpi(key, last) {
   const s = S.run?.scalars || {};
-  const spec = READOUTS.find((r) => r.key === key);
+  const spec = ALL_READOUTS.find((r) => r.key === key);
   const prov = S.run?.provenance?.[key];
   S.ctx.inspector.number({
     label: spec?.label || key, key,
@@ -1259,7 +1265,10 @@ function renderResults() {
   const labels = r?.labels || [];
   if (labels.length) S.dom.labels.append(...labels.map((l) => h("span.label-chip", l)));
   const mid = labels.some((l) => /midpoint/i.test(l));
-  for (const ro of READOUTS) {
+  const shown = readoutsFor(s.solver);
+  const tiles = shown.map((ro) => S.readouts[ro.key].el);
+  if (tiles.length !== S.dom.readouts.children.length || tiles.some((t, i) => S.dom.readouts.children[i] !== t)) S.dom.readouts.replaceChildren(...tiles);
+  for (const ro of shown) {
     const R = S.readouts[ro.key];
     if (!r) { R.update(null); continue; }
     const v = s[ro.key];
@@ -1276,7 +1285,7 @@ function renderResults() {
   S.dom.betaLine.hidden = !isNum(bv);
   if (isNum(bv)) S.dom.betaLine.replaceChildren(tex(String.raw`\beta`), h("span.bl-eq", " = "), h("span.bl-v", fmt(bv)), " ",
     tagChip(normTag(r.provenance?.beta?.tag) || normTag(r.tag_chain), { size: "sm" }), h("span.bl-cap", "share of emission into the mode"));
-  const odd = READOUTS.length % 2;
+  const odd = shown.length % 2;
   S.dom.readouts.classList.toggle("is-odd", !!odd);
   // charts
   const tag = r ? r.tag_chain : null;
@@ -1350,6 +1359,7 @@ function captionFor(key, s) {
   if (key === "B_first_lens") return { line: `${Conv} brightness, first lens`, why: String(s.brightness_convention || `${conv} brightness at the first collection lens`).replace(/;\s*/g, ". ") };
   if (key === "hom_I") return { line: `${Conv} photon overlap`, why: String.raw`${conv} overlap of two photons. The pure-dephasing linewidth is $\Gamma_{\mathrm{ph}} = 2\gamma_{\mathrm{ph}}$.` };
   if (key === "g2_0") return { line: `${Conv}: source only`, why: String.raw`${conv} $g^{(2)}(0)$: no laser leakage and no dark counts are added.` };
+  if (key === "n_ph") return { line: "Photons out per clock cycle", why: String.raw`Photons that leave the cavity through the opened output in one clock cycle, averaged over all hole states. $B_{\mathrm{lens}}$ multiplies this by $\eta_{\mathrm{pol}}\,\beta\,\eta_{\mathrm{out}}$; the structure's $\eta_{\mathrm{out}}$ in this run is ` + `${fmt(s.eta_out)}.` };
   const engine = s.captions?.[key];   // the engine's formula caption, chosen from the solver and the pulse/cw timing (audit 17)
   if (engine && (key === "rate_detected_Hz" || key === "tau_ps")) {
     return { line: key === "tau_ps" ? "Emission lifetime" : "Photons counted per second", why: captionRich(engine) };

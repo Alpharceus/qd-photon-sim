@@ -520,6 +520,24 @@ check("15. the hint names a smaller injector dot at factor 1.0, not at 1.1",
       half in text[1.0] and "drive.injector = one removes it" in text[1.0] and half not in text[1.1],
       f"g2 {inj[1.0]['g2_0']:.4f} and {inj[1.1]['g2_0']:.4f}")
 
+# ------------------------------------------------------------------ 16. what the page shows: caption and loss note
+cap = dflt["captions"]["tau_ps"]
+check("16. the one-way caption names the storage in the closed cavity, not the Purcell lifetime",
+      "stored in the closed cavity" in cap and "does not use it" in cap and "Purcell" not in cap, cap)
+
+
+def loss_note(**dp):
+    s_ = run(spec(dp={"Q_closed": 5e4, **dp}))
+    return " ".join(n for n in s_["notes"] if "lost inside the cavity" in n)
+
+
+on_, off_ = loss_note(), loss_note(refill_model="fixed")
+check("16. the loss note names its run, contact on: the six-hole run; n_ph averages over all hole states",
+      "out, in the exact run that starts with six holes; n_ph averages over all hole states); raise drive.Q_closed" in on_,
+      on_)
+check("16. the loss note names its run, without the two-way contact: the exact run only",
+      "out, in the exact run); raise drive.Q_closed" in off_, off_)
+
 # ------------------------------------------------------------------ 7. JSON
 s = runs[(77.0, 20.0, "quick")]
 try:

@@ -408,8 +408,10 @@ class OneWaySolver(Solver):
             notes.append(f"one-way: the layer's holes absorb {r['absorption_ueV']:.3g} ueV within a patch of "
                          f"{float(p['layer_patch_nm']):g} nm radius; Q_closed is the total loss and includes this")
         if res.lost_inside > 0.1 * (res.photons + res.lost_inside):
+            run_of = ("in the exact run that starts with six holes; n_ph averages over all hole states"
+                      if contact is not None else "in the exact run")
             notes.append(f"one-way: more than one tenth of the photons are lost inside the cavity ({res.lost_inside:.3f} "
-                         f"per cycle against {res.photons:.3f} out); raise drive.Q_closed")
+                         f"per cycle against {res.photons:.3f} out, {run_of}); raise drive.Q_closed")
         if bg > 0.0:
             notes.append("one-way: bg_frac: g2 = 1 - rho^2 (1 - g2_signal), rho = 1 - bg_frac; overlap and n_ph are the "
                          "signal-only values [A]")

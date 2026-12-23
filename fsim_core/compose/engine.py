@@ -334,6 +334,9 @@ def captions(ctx) -> dict:
     tau = ("tau = slowest decay time of the one-excitation Liouvillian sector of the dot + cavity system (JC solver); "
            "it is NOT 1/(Gamma + k_nr) in the strong-coupling regime" if ctx.solver.name == "jc"
            else "tau = 1/(Gamma + k_nr), Gamma = Gamma0 (F_bg + F_P L) (Purcell lifetime)")
+    if ctx.solver.name == "oneway":
+        tau = ("1/(Gamma + k_nr) is the lifetime of a weakly coupled dot and this drive does not use it: the photon is "
+               "stored in the closed cavity and leaves when the output opens")
     if ctx.plan.timing == "pulsed":
         rate = "Detected rate = f_rep . B_fibre . eta_optics . eta_det"
     else:
