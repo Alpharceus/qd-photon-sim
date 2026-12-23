@@ -255,6 +255,26 @@ for name, T, w, m_ref, n_ref in (("large", 77.0, 62.9, 0.998, 0.602), ("large", 
     check(f"13 store and release {name} {T:.0f} K", abs(r.overlap - m_ref) <= 0.006 and abs(r.photons - n_ref) <= 0.006,
           f"overlap {r.overlap:.4f} vs {m_ref}, photons {r.photons:.4f} vs {n_ref}")
 
+# ------------------------------------------------------------------ 14. store and release with the linewidth bath
+# Same sweep as check 13, with the zero-phonon width in the bath (sweep width 0). Reference values from HEOM.
+W_LONG = (np.arange(22500) + 0.5) * 90.0 / 22500       # rad/ps, long enough for the Drude tail
+
+
+def density_long(name):
+    alpha, sr, sz = DOTS[name]
+    mu, wm = np.polynomial.legendre.leggauss(60)
+    x = np.multiply.outer((W_LONG / C_S) ** 2, sz**2 * mu**2 + sr**2 * (1.0 - mu**2))
+    return alpha * W_LONG**3 * (np.exp(-x) @ wm) / 2.0
+
+
+for T, w, m_ref, n_ref in ((77.0, 62.91, 0.999, 0.615), (150.0, 667.3, 0.997, 0.475)):
+    J = density_long("large") + sc.linewidth_spectral_density(W_LONG, T, w, cutoff_meV=2.0)
+    r = sc.run(sc.bath_from_spectral_density(W_LONG, J, T, dt_ps=0.1, memory_ps=14.0), replace(STORE, width_ueV=0.0),
+               start="load")
+    check(f"14 store and release with linewidth bath, large {T:.0f} K",
+          abs(r.overlap - m_ref) <= 0.006 and abs(r.photons - n_ref) <= 0.006,
+          f"overlap {r.overlap:.4f} vs {m_ref}, photons {r.photons:.4f} vs {n_ref}")
+
 n_ok = sum(RESULTS)
 print(f"{n_ok}/{len(RESULTS)} checks passed in {time.time() - T0:.0f} s")
 sys.exit(0 if n_ok == len(RESULTS) else 1)

@@ -5,8 +5,9 @@ sweeps it through the cavity resonance and out the other side, and the photon le
 No golden rule and no polaron approximation is used for the phonons. The phonon influence functional is
 contracted by iTEBD over the memory depth into a uniform matrix-product form (Link, Tu, Strunz, Phys. Rev.
 Lett. 132, 200403 (2024), arXiv:2307.01802; method [RECALLED], reference [V]). That leaves an auxiliary space of dimension chi, after which the dynamics
-and the two-time function of the photon are ordinary linear algebra. The zero-phonon broadening w is kept as
-white pure dephasing.
+and the two-time function of the photon are ordinary linear algebra. The zero-phonon broadening w is either
+white pure dephasing (Sweep.width_ueV) or an ohmic bath with detailed balance (bath(..., width_ueV=w)); use one of
+the two, not both.
 
 States of the one-excitation sector: C (cavity photon, dot empty) = 0 and X (exciton, no photon) = 1. G is the
 ground state after the photon has left. The density matrix is a vector over j = 2 s + s', ket s and bra s'.
@@ -39,6 +40,8 @@ _BRA = np.array([0, 1, 0, 1])      # s'
 _DW = 0.002               # rad/ps, frequency step for the phonon card [A: numerical]
 _MEMORY_MIN_PS = 6.0      # [A: numerical]
 _MEMORY_MAX_PS = 30.0     # [A: numerical]
+_DW_LINEWIDTH = 0.004     # rad/ps, frequency step when the linewidth bath is on [A: numerical]
+_WMAX_LINEWIDTH = 90.0    # rad/ps, the Drude tail is long [A: numerical]
 
 
 # ------------------------------------------------------------------ validation
@@ -200,6 +203,24 @@ def _card_spectral_density(ph):
     return w, qd_gf.spectral_density(hbar_meV * w, ph) / hbar_meV
 
 
+def linewidth_spectral_density(omega, T_K, width_ueV, cutoff_meV=2.0):
+    """Ohmic (Drude) spectral density [1/ps] of a bath that gives the zero-phonon full width width_ueV [DR]:
+
+        J_w(omega) = [w / (2 pi k_B T)] omega / (1 + (omega / omega_c)^2),   omega_c = cutoff / hbar
+
+    omega in rad/ps. The bare-dot coherence decays at late times as exp(-w t / 2 hbar), as for white noise, and
+    the bath obeys detailed balance. The cutoff (default 2 meV) is [A]: the true spectrum is unknown, 2 to 5 meV
+    is the scale of the acoustic band.
+    """
+    w = np.asarray(omega, dtype=float)
+    _nonneg("omega", w)
+    _positive("T_K", T_K)
+    _nonneg("width_ueV", width_ueV)
+    _positive("cutoff_meV", cutoff_meV)
+    omega_c = 1000.0 * cutoff_meV / HBAR
+    return width_ueV / (2.0 * np.pi * KB * T_K) * w / (1.0 + (w / omega_c) ** 2)
+
+
 def _auto_memory(omega, J, T_K, dt_ps):
     """Smallest multiple of dt after which |eta_m| < 1e-6 |eta_0|, within [6, 30] ps [A: numerical]."""
     K_max = max(1, int(round(_MEMORY_MAX_PS / dt_ps)))
@@ -211,21 +232,38 @@ def _auto_memory(omega, J, T_K, dt_ps):
 
 
 @lru_cache(maxsize=16)
-def _cached_bath(ph, T_K, dt_ps, memory_ps, tol, chi_max):
-    if ph is None:
+def _cached_bath(ph, T_K, dt_ps, memory_ps, tol, chi_max, width_ueV, cutoff_meV):
+    if ph is None and width_ueV == 0:
         info = {"chi": 1, "coherence_error": 0.0, "trace_error": 0.0}
         return _freeze(Bath(np.ones((4, 1, 1), complex), np.ones(1, complex), np.ones(1, complex), 0.0, 1.0,
                             dt_ps, T_K, info))
-    w, J = _card_spectral_density(ph)
+    if width_ueV == 0:
+        w, J = _card_spectral_density(ph)
+    else:
+        w_max = _WMAX_LINEWIDTH
+        if ph is not None:
+            w_max = max(w_max, float(_card_spectral_density(ph)[0][-1]))
+        n = int(np.ceil(w_max / _DW_LINEWIDTH))
+        w = (np.arange(n) + 0.5) * w_max / n
+        J = linewidth_spectral_density(w, T_K, width_ueV, cutoff_meV)
+        if ph is not None:
+            hbar_meV = HBAR * 1e-3
+            J = J + qd_gf.spectral_density(hbar_meV * w, ph) / hbar_meV
     mem = _auto_memory(w, J, T_K, dt_ps) if memory_ps is None else memory_ps
     return bath_from_spectral_density(w, J, T_K, dt_ps, mem, tol, chi_max)
 
 
-def bath(ph, T_K, dt_ps=0.2, memory_ps=None, tol=1e-8, chi_max=110) -> Bath:
-    """Cached process tensor for a qd_gf.PhononParams card; ph = None means no phonons (chi = 1)."""
+def bath(ph, T_K, dt_ps=0.2, memory_ps=None, tol=1e-8, chi_max=110, width_ueV=0.0, cutoff_meV=2.0) -> Bath:
+    """Cached process tensor for a qd_gf.PhononParams card; ph = None means no phonons (chi = 1).
+
+    width_ueV > 0 adds linewidth_spectral_density to the card's J (with ph = None it is the whole bath); the
+    polaron shift then includes the Drude part, since detunings are zero-phonon energies.
+    """
     _check_bath_args(T_K, dt_ps, memory_ps, tol, chi_max)
+    _nonneg("width_ueV", width_ueV)
+    _positive("cutoff_meV", cutoff_meV)
     return _cached_bath(ph, float(T_K), float(dt_ps), None if memory_ps is None else float(memory_ps),
-                        float(tol), int(chi_max))
+                        float(tol), int(chi_max), float(width_ueV), float(cutoff_meV))
 
 
 # ------------------------------------------------------------------ sweep
