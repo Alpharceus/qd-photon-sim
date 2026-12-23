@@ -26,6 +26,13 @@ Part E: the cycle with exact phonons. The states are S (electron still in A) and
     rho_EV and the first two-time component O1 decay by an extra h_out / 2
     h_in = min(nA, 2) tunnel^2 R(gain),   h_out = tunnel^2 R(-gain),   gain with nB = 0
 
+Part C also holds the polar optical (LO) phonons of the hop. The moving charge rho_B - rho_A has a field energy
+C_vac W_r in region r (the two dot discs, or the rest), C_vac = e^2 / (4 pi eps0) = 1439.96 meV nm, and [DR]
+
+    lam_r = C_vac W_r (1 / eps_inf - 1 / eps_0),   S = lam / hbar w,   J_LO(w) = sum S w^2 p(w)
+
+with p a normalised Gaussian at the mode, full width 1 / lifetime, cut at 6 sigma.
+
 S does not couple to the bath. The light is a mixture of the starting charge numbers (nA, N): G1(t', t) is the sum
 of weight x G1 of each start. The two-time recursion runs over pairs of starts whose later propagators differ, in a
 bath reduced by balanced truncation of the process tensor [A: numerical].
@@ -36,11 +43,12 @@ clock. Nothing here is wired into the composable engine or the Studio.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 import numpy as np
 from scipy.linalg import expm
 from scipy.optimize import brentq
-from scipy.special import erfcx
+from scipy.special import erfcx, j0, j1
 
 from fsim_core import oneway_cavity as ow
 from fsim_core import qd_gf
@@ -241,17 +249,122 @@ class HopRates:
         return float(v) if np.ndim(v) == 0 else v
 
 
-def hop_rates(ph, T_K, width_ueV, extra_width_meV=0.6, cutoff_meV=5.0, phonon_factor=2.0) -> HopRates:
+# Froehlich constants [E: recalled values, to be checked]; modes are (energy meV, share of the region's lam).
+# The dot takes In0.53Ga0.47As values (InAs-like and GaAs-like LO).
+LO_INP = dict(eps_inf=9.61, eps_0=12.5, modes=((42.8, 1.0),))
+LO_DOT = dict(eps_inf=11.6, eps_0=13.9, modes=((29.0, 0.35), (33.3, 0.65)))
+
+
+@dataclass(frozen=True)
+class LOMode:
+    """One LO mode of the hop: energy, Huang-Rhys factor and lifetime."""
+    energy_meV: float
+    huang_rhys: float
+    lifetime_ps: float = 3.0        # [A]
+
+
+@lru_cache(maxsize=16)
+def _field(length_nm, height_nm, diameter_nm, barrier_nm):
+    """(W, share inside the dots): field energy of rho_B - rho_A in units C_vac / nm, homogeneous dielectric.
+
+    Gaussians of density exp(-r^2 / l^2), vertical cos^2 of height h, centres h + barrier apart; grid in (r, z).
+    """
+    q = (np.arange(400) + 0.5) * 4.0 / 400
+    r = (np.arange(240) + 0.5) * 60.0 / 240
+    z = -60.0 + (np.arange(960) + 0.5) * 120.0 / 960
+    dq, dr, dz = q[1] - q[0], r[1] - r[0], z[1] - z[0]
+    zc = 0.5 * (height_nm + barrier_nm)
+    u = (np.arange(24) + 0.5) / 24 - 0.5
+    wu = np.cos(np.pi * u) ** 2
+    wu /= wu.sum()
+    P, Pz = np.zeros((q.size, z.size)), np.zeros((q.size, z.size))
+    for sign, centre in ((1.0, zc), (-1.0, -zc)):
+        for ui, wi in zip(u, wu):
+            x = z - centre - ui * height_nm
+            e = np.exp(-np.outer(q, np.abs(x)))
+            P += sign * wi * e
+            Pz += sign * wi * e * np.sign(x)
+    kernel = dq * q * np.exp(-q * q * length_nm**2 / 4.0)
+    Er = (j1(np.outer(r, q)) * kernel) @ P
+    Ez = (j0(np.outer(r, q)) * kernel) @ Pz
+    W = (Er**2 + Ez**2) / (8.0 * np.pi) * 2.0 * np.pi * r[:, None] * dr * dz
+    inside = (r[:, None] < 0.5 * diameter_nm) & ((np.abs(z - zc) < 0.5 * height_nm)
+                                                 | (np.abs(z + zc) < 0.5 * height_nm))[None]
+    return float(W.sum()), float(W[inside].sum() / W.sum())
+
+
+def field_energy(length_nm, height_nm, diameter_nm, barrier_nm=7.0, eps_r=12.5):
+    """(energy_meV, share inside the dots) of the field of rho_B - rho_A at the dielectric constant eps_r [DR].
+
+    The energy equals U_ee - V_ee of the same charges.
+    """
+    for name, v in (("length_nm", length_nm), ("height_nm", height_nm), ("diameter_nm", diameter_nm),
+                    ("barrier_nm", barrier_nm), ("eps_r", eps_r)):
+        sc._positive(name, v)
+    W, share = _field(float(length_nm), float(height_nm), float(diameter_nm), float(barrier_nm))
+    return _COULOMB / eps_r * W, share
+
+
+def lo_modes(length_nm, height_nm, diameter_nm, barrier_nm=7.0, *, dot=LO_DOT, barrier=LO_INP,
+             lifetime_ps=3.0) -> tuple:
+    """The LOModes of a hop between two dots of this size: the dot's modes, then the barrier's [DR]."""
+    sc._positive("lifetime_ps", lifetime_ps)
+    vacuum, share = field_energy(length_nm, height_nm, diameter_nm, barrier_nm, eps_r=1.0)
+    out = []
+    for name, m, part in (("dot", dot, share), ("barrier", barrier, 1.0 - share)):
+        sc._positive(f"{name} eps_inf", m["eps_inf"])
+        sc._positive(f"{name} eps_0", m["eps_0"])
+        lam = vacuum * part * (1.0 / m["eps_inf"] - 1.0 / m["eps_0"])
+        sc._nonneg(f"{name} eps_0 - eps_inf", lam)
+        out += [LOMode(float(hw), float(lam * a / hw), float(lifetime_ps)) for hw, a in m["modes"]]
+    return tuple(out)
+
+
+def _lo_density(w, modes):
+    """J_LO on the frequency grid w (uniform, first point dw / 2) [1/ps]."""
+    J = np.zeros_like(w)
+    dw = w[1] - w[0]
+    for m in modes:
+        if not isinstance(m, LOMode):
+            raise ValueError(f"lo_modes must be LOMode entries, got {type(m).__name__}")
+        sc._positive("lo_modes energy_meV", m.energy_meV)
+        sc._nonneg("lo_modes huang_rhys", m.huang_rhys)
+        sc._positive("lo_modes lifetime_ps", m.lifetime_ps)
+        w0 = m.energy_meV / HBAR_MEV
+        sigma = 1.0 / m.lifetime_ps / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+        if sigma > 2.0 * dw:
+            near = np.abs(w - w0) <= 6.0 * sigma
+            p = np.exp(-0.5 * ((w[near] - w0) / sigma) ** 2)
+        else:                                           # narrower than the grid: two points with the right mean
+            i = int(np.searchsorted(w, w0)) - 1
+            near = [i, i + 1]
+            a = (w0 - w[i]) / dw
+            p = np.array([1.0 - a, a])
+        J[near] += m.huang_rhys * w[near] ** 2 * p / (p.sum() * dw)
+    return J
+
+
+def hop_rates(ph, T_K, width_ueV, extra_width_meV=0.6, cutoff_meV=5.0, phonon_factor=2.0,
+              extra_density=None, lo_modes=None) -> HopRates:
     """Hop rates of one electron from the phonon line shape [DR, golden rule]; ph = None means no phonons.
 
     J = phonon_factor J_card + ohmic J of the full width width_ueV + 1000 extra_width_meV. The factor 2 stands for two
     dots coupled to the lattice without interference [A]; the extra 0.6 meV is the width of the injector level [A].
+    extra_density = (E_meV, J_per_ps) is added to J (see hole_layer.hop_noise): linear between the points and down to
+    zero at E = 0, zero beyond the last point.
+    lo_modes is a sequence of LOMode (see the function lo_modes): the polar optical phonons of the hop.
     """
     sc._positive("T_K", T_K)
     sc._nonneg("width_ueV", width_ueV)
     sc._nonneg("extra_width_meV", extra_width_meV)
     sc._positive("cutoff_meV", cutoff_meV)
     sc._nonneg("phonon_factor", phonon_factor)
+    if extra_density is not None:
+        E_x, J_x = (np.asarray(a, dtype=float) for a in extra_density)
+        sc._nonneg("extra_density", E_x)
+        sc._nonneg("extra_density", J_x)
+        if E_x.ndim != 1 or E_x.shape != J_x.shape or E_x.size < 1 or not (np.diff(np.r_[0.0, E_x]) > 0).all():
+            raise ValueError("extra_density must be (E_meV, J_per_ps): equal length, E_meV positive and increasing")
     width = width_ueV + 1000.0 * extra_width_meV
     if width == 0 and (ph is None or phonon_factor == 0):
         raise ValueError("width_ueV and extra_width_meV are both zero and there are no phonons: the line is a delta")
@@ -263,6 +376,10 @@ def hop_rates(ph, T_K, width_ueV, extra_width_meV=0.6, cutoff_meV=5.0, phonon_fa
     J = sc.linewidth_spectral_density(w, T_K, width, cutoff_meV)
     if ph is not None:
         J = J + phonon_factor * qd_gf.spectral_density(HBAR_MEV * w, ph) / HBAR_MEV
+    if extra_density is not None:
+        J = J + np.interp(HBAR_MEV * w, np.r_[0.0, E_x], np.r_[0.0, J_x], right=0.0)
+    if lo_modes is not None:
+        J = J + _lo_density(w, lo_modes)
     f = J / w**2 * dw
     coth = 1.0 / np.tanh(HBAR * w / (2.0 * KB * T_K))
     nt = int(round(_RATE_T / dt)) + 1
@@ -422,6 +539,53 @@ def count(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, hole_conta
     mean = p1 + 2.0 * p2
     g2 = 2.0 * p2 / mean**2 if mean > 0 else float("nan")
     return Counting(p0, p1, p2, float(g2), float(mean_t))
+
+
+def arrivals(pair, rates, clock, p_electrons, p_holes, *, photon_ps=5.0, dt_ps=0.4):
+    """(t_ps, prob): probability per time step of the FIRST photon-making event, by the hole number before it.
+
+    Same generator, start and segments as count (no hole contact). t_ps are the step midpoints; a segment is cut into
+    round(span / dt_ps) equal steps. prob[time, N] sums to 1 - p0 of count minus the probability that an electron
+    still sits in B at the end without having made a photon.
+    """
+    _check_pair(pair)
+    _check_clock(clock)
+    if not isinstance(rates, HopRates):
+        raise ValueError(f"rates must be a HopRates, got {type(rates).__name__}")
+    sc._positive("photon_ps", photon_ps)
+    sc._positive("dt_ps", dt_ps)
+    pe = _distribution("p_electrons", p_electrons)[:5]
+    ph_ = _distribution("p_holes", p_holes)[3:10]
+    if not (pe.sum() > 0 and ph_.sum() > 0):
+        raise ValueError("p_electrons needs weight on 0..4 and p_holes on 3..9")
+    start = np.zeros((_NA, _NB, _NN, _PHOTON_STATES))
+    start[:5, 0, 1:8, 0] = np.outer(pe / pe.sum(), ph_ / ph_.sum())
+    size = start.size
+    a, nB, n, q = (x.ravel() for x in np.indices(start.shape))
+    first = (q == 0) & (nB >= 1) & (n >= 1)             # index n is hole number N = n + 2; an emission needs N >= 3
+    flux = np.zeros((_NN, size))                        # one extra row per hole number integrates its events
+    flux[n[first], np.nonzero(first)[0]] = nB[first] / photon_ps
+
+    p = np.concatenate([start.ravel(), np.zeros(_NN)])
+    t, out, cache, t0 = [], [], {}, 0.0
+    for E, span in [(float(E), clock.hold_ps) for E in clock.levels_meV] + [(float(clock.off_meV), 20.0)]:
+        steps = max(1, int(round(span / dt_ps)))
+        h = span / steps
+        if (E, span) not in cache:
+            A = np.zeros((size + _NN, size + _NN))
+            A[:size, :size] = _generator(pair, rates, E, photon_ps, None)
+            A[size:, :size] = flux
+            cache[E, span] = expm(A * h)
+        U = cache[E, span]
+        for k in range(steps):
+            p[size:] = 0.0
+            p = U @ p
+            out.append(p[size:].copy())
+            t.append(t0 + (k + 0.5) * h)
+        t0 += span
+    prob = np.zeros((len(t), _NMAX + 1))
+    prob[:, 2:2 + _NN] = out
+    return np.array(t), prob
 
 
 # ------------------------------------------------------------------ Part E: the cycle with exact phonons

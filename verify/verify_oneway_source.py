@@ -21,6 +21,7 @@ for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_v] = "2"
 
 import numpy as np                                                            # noqa: E402
+from scipy.special import iv                                                  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -262,6 +263,70 @@ for name, call in BAD:
             missed.append(f"{name}: {exc}")
 check("10 every bad input raises ValueError naming it", not missed,
       f"{len(BAD)} cases" + (f", {missed}" if missed else ""))
+
+# ------------------------------------------------------------------ 12. LO phonons of the hop
+def sized(d, h, T):
+    """(phonons, width, pair with tunnel 0.2 meV, charge width) of a d x h nm dot of the InGaAsP/InP card."""
+    em = R.get("material", "ingaasp_inp").build({"diameter_nm": float(d), "height_nm": float(h)}, float(T))
+    pair = replace(osm.dot_pair(em.solved.energies, h, barrier_nm=7.0), tunnel_meV=0.2)
+    width = em.gamma_star_ns * sc.HBAR / 1000.0
+    return em.phonon, width, pair, osm.lateral_width_nm(pair.U_ee_meV, h)
+
+
+for d, h, refs, share_ref in ((15, 5.0, (0.010, 0.016, 0.065), 0.33), (13, 5.0, (0.011, 0.018, 0.075), 0.32),
+                              (10, 7.0, (0.017, 0.028, 0.096), 0.37)):
+    _, _, pair, length = sized(d, h, 77)
+    energy, share = osm.field_energy(length, h, float(d))
+    want = pair.U_ee_meV - pair.V_ee_meV
+    check(f"12 field energy = U_ee - V_ee, {d} x {h:g} nm", abs(energy / want - 1.0) <= 0.02,
+          f"{energy:.2f} vs {want:.2f} meV")
+    S = [m.huang_rhys for m in osm.lo_modes(length, h, float(d))]
+    check(f"12 Huang-Rhys factors and share inside, {d} x {h:g} nm",
+          all(abs(a - r) <= max(0.05 * r, 0.001) for a, r in zip(S, refs)) and abs(share - share_ref) <= 0.01,
+          f"S {np.round(S, 4)} vs {refs}, share {share:.3f} vs {share_ref}")
+
+# one very long-lived mode against the Huang-Rhys series
+ph, width, _, _ = sized(15, 5.0, 150)
+S, hw = 0.1, 43.0
+plain = osm.hop_rates(ph, 150.0, width)
+dressed = osm.hop_rates(ph, 150.0, width, lo_modes=(osm.LOMode(hw, S, 1e6),))
+n = 1.0 / np.expm1(hw / (osm.KB_MEV * 150.0))
+x = np.arange(-60.0, 60.01, 0.25)
+series = sum(np.exp(-S * (2 * n + 1)) * ((n + 1) / n) ** (p / 2.0) * iv(p, 2 * S * np.sqrt(n * (n + 1)))
+             * plain.rate(x - p * hw) for p in range(-8, 9))
+worst = float(np.abs(dressed.rate(x) - series).max() / plain.rate(0.0))
+check("12 one long-lived mode: R(E) = sum_p W_p R0(E - p hw)", worst <= 1e-3, f"worst {worst:.1e} of R0(0)")
+
+for T in (77, 150, 300):
+    ph, width, _, length = sized(15, 5.0, T)
+    r = osm.hop_rates(ph, T, width, lo_modes=osm.lo_modes(length, 5.0, 15.0))
+    total = np.trapezoid(r.r, r.x_meV) / (2.0 * np.pi / osm.HBAR_MEV)
+    db = [sc.KB / 1000.0 * T * np.log(r.rate(x) / r.rate(-x)) for x in (10.0, 30.0)]
+    check(f"12 sum rule and detailed balance with LO modes, {T} K",
+          abs(total - 1.0) <= 0.01 and abs(db[0] - 10.0) <= 0.3 and abs(db[1] - 30.0) <= 0.3,
+          f"{total:.5f}, {db[0]:.3f} and {db[1]:.3f} meV")
+
+for d, h, T, p1, g2 in ((15, 5.0, 150, 0.956, 0.0054), (13, 5.0, 150, 0.966, 0.0256), (10, 7.0, 300, 0.840, 0.084)):
+    ph, width, pair, length = sized(d, h, T)
+    rates = osm.hop_rates(ph, T, width, lo_modes=osm.lo_modes(length, h, float(d)))
+    p_e = osm.shell_numbers(pair.U_inj_meV, pair.inj_gap_meV, T, 2)
+    p_h = osm.shell_numbers(pair.U_hh_meV, pair.hole_gap_meV, T, 6)
+    r = osm.count(pair, rates, clock_for(pair, 3, 45.0), p_e, p_h)
+    check(f"12 counting with LO phonons, {d} x {h:g} nm, {T} K, 3 x 45 ps",
+          abs(r.p1 - p1) <= 0.005 and abs(r.g2 - g2) <= 0.1 * g2,
+          f"p1 {r.p1:.4f} vs {p1}, g2 {r.g2:.5f} vs {g2}")
+
+# values recorded from oneway_source.py before extra_density and lo_modes were added
+ph, width, _, _ = sized(15, 5.0, 150)
+ok = True
+for args, ref in (((None, 77.0, 20.0), (6.978960860781608e-06, 10.362623620357454, 0.029019923155774348,
+                                        4840.531624779234)),
+                  ((ph, 150.0, width), (5.175309263711307e-05, 2.7388251386613884, 0.09698078648403298,
+                                        4840.528587106752))):
+    for kw in ({}, {"lo_modes": None}):
+        r = osm.hop_rates(*args, **kw)
+        ok = ok and (r.rate(-24.0), r.rate(0.0), r.rate(5.0), float(r.r.sum())) == ref
+check("12 lo_modes=None is bit-identical to the version before", ok)
 
 n_ok = sum(RESULTS)
 print(f"{n_ok}/{len(RESULTS)} checks passed in {time.time() - T0:.0f} s")
