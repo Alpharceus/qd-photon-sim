@@ -1305,8 +1305,8 @@
           },
           "name": "shift230",
           "tag_declared": "DR",
-          "value": 0.07711644783341376,
-          "raw": "0.07711644783341376",
+          "value": 0.07711644783341443,
+          "raw": "0.07711644783341443",
           "resolved_from": "live device-model run for the design card edge-inp-gainp-design (point switch, heat-sink temperature 230 K, 2 parameter overrides)",
           "tag": "A",
           "tag_source": "live run tag_chain (fsim_core tag_chain)",
@@ -1328,8 +1328,8 @@
           },
           "name": "shift300",
           "tag_declared": "DR",
-          "value": 0.18616179286716206,
-          "raw": "0.18616179286716206",
+          "value": 0.18616179286716372,
+          "raw": "0.18616179286716372",
           "resolved_from": "live device-model run for the design card edge-inp-gainp-design (point switch, heat-sink temperature 300 K, 1 parameter override)",
           "tag": "A",
           "tag_source": "live run tag_chain (fsim_core tag_chain)",
@@ -2189,8 +2189,8 @@
       "notes": "The RT edge emitter {sc_rt.say} outright (VERDICT {sc_rt}). The planar cavity SET {sc_cav.say}: {sc_cav_hw} rows pass in hardware. The screened c-plane SET from the geometry/Stark study also {sc_geo.say}. The relaxed vertical nanowire SET {sc_nw.say} too, with {sc_nw_hw} rows hardware-qualified. No COMSOL result enters any number here."
     }
   ],
-  "baked_hash": "a1548e5c325907b35c215e84cd358724c9ea432e74b8c3c985e97987580669b7",
-  "baked_fsim_core_hash": "7da5987f334043b06e625bcbc838bc90bc137466404e068193cb668742f15f81",
-  "baked_at": "2026-12-24T03:43:10+00:00",
+  "baked_hash": "e14b9fb4e2d9a12a0e20a3e34251c64a1cef848733fd0ceba1294ef279a3966b",
+  "baked_fsim_core_hash": "61bdf53c448e541c0a113d4f35760e275622ade130dd5e4a1aee3719d31b357b",
+  "baked_at": "2026-12-24T06:16:56+00:00",
   "bake_errors": []
 }

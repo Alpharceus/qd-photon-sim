@@ -5,7 +5,7 @@ meta:
   role: composed-example
   label: Electrical source, InAs dot
   summary: 'InAs dot in InAlAs, 30 nm wide, that keeps six electrons and receives one hole per clock cycle at 77 K, without a laser. A class
-    example: a calculation for a device nobody has made.'
+    example: a calculation for a device nobody has made, with a smaller cavity than any designed for it so far.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-inas
@@ -33,7 +33,7 @@ design:
           value: 243
           unit: ueV
           tag: E
-          source: 289 ueV x sqrt(1.2 ns / 1.7 ns)
+          source: 289 ueV x sqrt(1.2 ns / 1.7 ns); stands for a light volume of 0.10 cubic wavelengths, smaller than any cavity found for this dot pair (0.63, see example-electrical-q200k-inas)
         kappa_ueV:
           value: 84
           unit: ueV

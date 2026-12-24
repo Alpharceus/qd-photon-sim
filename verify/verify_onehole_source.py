@@ -194,7 +194,7 @@ good_contact = dict(fermi_offset_meV=19.0, s_ps=5.0, p_ps=5.0, d_ps=5.0, relax_p
 bad_inputs += [(oh.ElectronContact, good_contact, k, float("nan") if k == "fermi_offset_meV" else 0.0)
                for k in good_contact]
 bad_inputs += [(oh.HoleStep, {}, k, v) for k, v in (("hop_ps", 0.0), ("width_meV", -1.0), ("holes", 3),
-                                                    ("attraction_meV", (1.0, 2.0)), ("hold_ps", -1.0),
+                                                    ("attraction_meV", (1.0, 2.0)), ("hold_ps", -101.0),
                                                     ("removal_ps", float("inf")))]
 good_store = dict(g_ueV=200.0, linewidth_ueV=60.0, kappa_out_ueV=83.0)
 bad_inputs += [(oh.Storage, good_store, k, v) for k, v in (
@@ -299,6 +299,61 @@ got = oh.overlap(d2, c2, s2, st2, 150.0, 30.0, tail_ps=40.0)
 check("10. overlap and light equal those of the full density matrix (two electrons, 150 K) within 1e-8",
       max(abs(got[0] - want[0]), abs(got[1] - want[1])) <= 1e-8,
       f"overlap {got[0]:.8f} vs {want[0]:.8f}, light {got[1]:.8f} vs {want[1]:.8f}")
+
+# ------------------------------------------------------------------ 11. the opening starts inside the step
+d, c, s, st = photon_case(row6)
+a, b = oh.run(d, c, replace(s, hold_ps=0.0), st, T, n), oh.run(d, c, replace(s, hold_ps=-1e-9), st, T, n)
+check("11. hold 0 and hold -1e-9 give the same photons within 1e-6", abs(a.photons - b.photons) <= 1e-6,
+      f"{a.photons:.9f} vs {b.photons:.9f}")
+
+dark = replace(st, leak_ueV=0.0)
+for hold, rise in product((-5.0, -10.0, -20.0), (20.0, 50.0)):
+    hs, ss = replace(s, hold_ps=hold), replace(dark, open_rise_ps=rise)
+    x = oh.run(d, c, hs, ss, T, n)
+    light = oh.overlap(d, c, hs, ss, T, n, dt_ps=0.25)[1]
+    check(f"11. hold {hold:g}, rise {rise:g}: photons of run equal the light of overlap within 2e-3",
+          abs(x.photons - light) <= 2e-3, f"{x.photons:.5f} vs {light:.5f}")
+
+# nothing is lost without leak, internal loss and lifetime: what is not counted has not yet left after the window
+hs = replace(s, hold_ps=-10.0)
+ss = replace(dark, kappa_int_ueV=0.0, lifetime_ns=1e15, open_rise_ps=20.0)
+x = oh.run(d, c, hs, ss, T, n)
+uncounted = x.stored * (1.0 - oh._collected(ss, hs.hold_ps))
+total = x.photons + uncounted + x.hole_left + x.in_injector
+check("11. hold -10, no loss: photons + not yet out + hole_left + in_injector = 1 within 1e-6",
+      abs(total - 1.0) <= 1e-6, f"{total:.10f}")
+
+keys = ("photons", "stored", "hole_left", "in_injector", "left_after_removal", "photon_ps", "hole_ps")
+for hold, rise, step_ps in ((-10.0, 20.0, 60.0), (-7.3, 0.0, 40.7), (-23.5, 12.5, 55.2)):
+    hs, ss = replace(s, hold_ps=hold), replace(st, open_rise_ps=rise)
+    x = oh.run(d, c, hs, ss, T, step_ps)
+    sub, oh._SUB_PS = oh._SUB_PS, 0.5 * oh._SUB_PS
+    y = oh.run(d, c, hs, ss, T, step_ps)
+    oh._SUB_PS = sub
+    worst = max(abs(getattr(x, k) - getattr(y, k)) / max(abs(getattr(y, k)), 1.0) for k in keys)
+    check(f"11. hold {hold:g}, rise {rise:g}, step {step_ps:g}: half the sub-step changes less than 5e-4",
+          worst <= 5e-4 and x.step_ps == step_ps, f"{worst:.1e}")
+
+hs = replace(s, hold_ps=-10.0)
+x = oh.run(d, c, hs, st, T)
+brute = max((oh.run(d, c, hs, st, T, float(m)) for m in range(20, 121)), key=lambda r: r.photons)
+check("11. hold -10: step_ps = None is the best of the steps 20 to 120",
+      x.step_ps == brute.step_ps and abs(x.photons - brute.photons) <= 1e-10,
+      f"step {x.step_ps:g} vs {brute.step_ps:g}, {x.photons:.8f} vs {brute.photons:.8f}")
+x = oh.best(d, c, hs, st, T)
+brute = max((oh.run(d, replace(c, fermi_offset_meV=float(0.05 * k * x.window_meV)), hs, st, T)
+             for k in range(3, 19)), key=lambda r: r.photons)
+check("11. hold -10: best equals the best of its sixteen runs",
+      x.fermi_offset_meV == brute.fermi_offset_meV and x.photons == brute.photons,
+      f"{x.photons:.8f} vs {brute.photons:.8f}")
+
+for fn in (oh.run, oh.overlap):
+    try:
+        fn(d, c, replace(s, hold_ps=-10.0), st, T, 5.0)
+        ok, det = False, "no error"
+    except ValueError as exc:
+        ok, det = str(exc).startswith("step_ps ") and "got" in str(exc), str(exc)
+    check(f"11. ValueError of {fn.__name__} with step 5 and hold -10", ok, det)
 
 print(f"\n{_N[1]}/{_N[0]} onehole_source checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

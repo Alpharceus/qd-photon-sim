@@ -3,7 +3,8 @@
 This is a calculation for a device nobody has made. A dot B keeps six electrons (full s and p shell) or two (full s
 shell) through an always-on tunnel contact. A second dot A, the injector, hands it one hole. The s hole recombines with
 an s electron into a cavity whose output is closed; a new s electron arrives within a few ps, so the photon cannot be
-absorbed again; then the clock opens the output. fsim_core.oneway_source describes the opposite case (six holes kept,
+absorbed again; then the clock opens the output
+(HoleStep.hold_ps < 0: the opening starts while the hole still hops). fsim_core.oneway_source describes the opposite case (six holes kept,
 one electron per cycle). The contact, relaxation and hop times are assumptions.
 
 Not included: exchange fine structure of the open shells beyond the line list, a second hole's own light, spin
@@ -40,6 +41,8 @@ _COULOMB = 1439.96448 / 12.5                 # e^2 / (4 pi eps0 eps_r) [meV nm]
 
 _PREP_PS = 400.0                             # ps, preparation with the hole in the injector
 _R_TAIL_PS = 200.0                           # ps, light counted after the opening ramp
+_HOLD_MIN_PS = -100.0                        # ps, the earliest start of the opening before the end of the step
+_SUB_PS = 1.0                                # ps, longest sub-step while the coupling changes inside the step [A]
 _A, _S, _X, _G = 0, 1, 2, 3                  # places of the hole
 # Coulomb pair factors of the shells, averaged over shell and spin (direct minus half the exchange) [DR]
 _PAIR = {4: (19 / 32 - 3 / 64, 77 / 128 - 23 / 256, 0.5712890625 - 0.1025390625 / 3),    # sd, pd, dd
@@ -110,7 +113,10 @@ class ElectronContact:
 
 @dataclass(frozen=True)
 class HoleStep:
-    """The hop of the hole from the injector; attraction_meV is (V_s, V_p, V_d) of a hole in A."""
+    """The hop of the hole from the injector; attraction_meV is (V_s, V_p, V_d) of a hole in A.
+
+    hold_ps is the pause between the end of the step and the start of the opening ramp. Negative: the ramp starts that
+    long before the step ends, while the hop is still on."""
     hop_ps: float = 5.0
     width_meV: float = 0.2
     holes: int = 1
@@ -125,7 +131,9 @@ class HoleStep:
         if len(self.attraction_meV) != 3:
             raise ValueError(f"attraction_meV must be three numbers, got {self.attraction_meV}")
         _nonneg("attraction_meV", self.attraction_meV)
-        _nonneg("hold_ps", self.hold_ps)
+        _finite("hold_ps", self.hold_ps)
+        if self.hold_ps < _HOLD_MIN_PS:
+            raise ValueError(f"hold_ps must be >= {_HOLD_MIN_PS:g}, got {self.hold_ps}")
         _nonneg("removal_ps", self.removal_ps)
 
 
@@ -167,6 +175,7 @@ class StepResult:
     p_injector: np.ndarray
     p_hole: np.ndarray
     p_photon: np.ndarray
+    left_ps: float = 0.0                # time integral of the light already out (negative hold_ps only)
 
 
 # ------------------------------------------------------------------ energies and rates
@@ -335,50 +344,206 @@ class _Model:
 # ------------------------------------------------------------------ the step
 
 def _collected(storage, hold_ps):
-    """Share of a stored photon that leaves after the hold, during the opening ramp and 200 ps after it [DR]."""
+    """Share of a photon stored at the end of the step that still leaves during the opening ramp and 200 ps after it.
+
+    hold_ps >= 0: after the hold. hold_ps < 0: the ramp has run for -hold_ps at the end of the step [DR]."""
     ki, k0, k1 = (v * 1e-3 / HBAR for v in (storage.kappa_int_ueV, storage.leak_ueV, storage.kappa_out_ueV))
     rise = storage.open_rise_ps
+    ran = max(-hold_ps, 0.0)                    # part of the ramp already past
     R, done = 0.0, 0.0
-    if rise > 0:
+    if rise > ran:
         x, w = np.polynomial.legendre.leggauss(64)
-        t = 0.5 * rise * (x + 1.0)
+        t = ran + 0.5 * (rise - ran) * (x + 1.0)
         k = k0 + (k1 - k0) * t / rise
-        R = float(0.5 * rise * w @ (k * np.exp(-((k0 + ki) * t + (k1 - k0) * t**2 / (2.0 * rise)))))
-        done = (0.5 * (k0 + k1) + ki) * rise
-    R += math.exp(-done) * k1 / (k1 + ki) * -math.expm1(-(k1 + ki) * _R_TAIL_PS)
-    return math.exp(-(k0 + ki) * hold_ps) * R
+        R = float(0.5 * (rise - ran) * w @ (k * np.exp(-((k0 + ki) * (t - ran)
+                                                         + (k1 - k0) * (t**2 - ran**2) / (2.0 * rise)))))
+        done = (0.5 * ((k0 + (k1 - k0) * ran / rise) + k1) + ki) * (rise - ran)
+    tail = _R_TAIL_PS - max(ran - rise, 0.0)    # the window ends 200 ps after the ramp, as in overlap
+    R += math.exp(-done) * k1 / (k1 + ki) * -math.expm1(-(k1 + ki) * tail)
+    return math.exp(-(k0 + ki) * max(hold_ps, 0.0)) * R
+
+
+def _step_fits(step_ps, step):
+    if step_ps + step.hold_ps < 0:
+        raise ValueError(f"step_ps must be at least -hold_ps = {-step.hold_ps:g} ps, got {step_ps}")
+
+
+# ------------------------------------------------------------------ opening inside the step (hold_ps < 0)
+
+def _expmv(M, y, h, norm):
+    """expm(M h) @ y by a scaled Taylor series; cheaper than a matrix exponential for one vector.
+
+    norm is the 1-norm of the block of M without the integral rows, which only add up what that block does.
+    """
+    parts = max(1, math.ceil(h * norm / 5.0))
+    small = 1e-14 * np.abs(y).max()
+    for _ in range(parts):
+        term = y
+        for j in range(1, 60):
+            term = M @ term
+            term *= h / (parts * j)
+            y = y + term
+            if j > 5 and j % 3 == 0 and np.abs(term).max() <= small:
+                break
+    return y
+
+
+class _Opening:
+    """The step after the output has started to open; tau is the time since then, the hop stays on.
+
+    The state has four extra rows: the integrals of P_g and P_s + P_x, the light that has left through the output and
+    the time integral of that light.
+    """
+
+    def __init__(self, model):
+        self.model, self.size, self.matrices, self.full, self.norms = model, model.n + 4, {}, {}, {}
+
+    def matrix(self, kappa_ueV):
+        if kappa_ueV not in self.matrices:
+            n, nc = self.model.n, self.model.nc
+            M = np.zeros((self.size, self.size))
+            M[:n, :n] = self.model.matrix(kappa_ueV, True)[0]
+            M[n, _G * nc:4 * nc] = 1.0
+            M[n + 1, _S * nc:_G * nc] = 1.0
+            M[n + 2, _G * nc:4 * nc] = kappa_ueV * 1e-3 / HBAR
+            M[n + 3, n + 2] = 1.0
+            self.matrices[kappa_ueV] = M
+            self.norms[kappa_ueV] = float(np.abs(M[:n, :n]).sum(axis=0).max())
+        return self.matrices[kappa_ueV]
+
+    def pieces(self, a, b):
+        """(kappa [ueV], length) of the sub-steps from tau = a to b, the coupling taken at the middle of each."""
+        st = self.model.storage
+        rise = st.open_rise_ps
+        cuts = [a, rise, b] if a < rise < b else [a, b]
+        for u, v in zip(cuts, cuts[1:]):
+            m = math.ceil((v - u) / _SUB_PS - 1e-9)
+            for j in range(m):
+                h = (v - u) / m
+                frac = min((u + (j + 0.5) * h) / rise, 1.0) if rise > 0 else 1.0
+                yield st.leak_ueV + (st.kappa_out_ueV - st.leak_ueV) * frac, h
+
+    def forward(self, y, a, b):
+        for kappa, h in self.pieces(a, b):
+            if kappa == self.model.storage.kappa_out_ueV:       # open: the same matrix again and again
+                if (kappa, h) not in self.full:
+                    self.full[kappa, h] = expm(self.matrix(kappa) * h)
+                y = self.full[kappa, h] @ y
+            else:
+                y = _expmv(self.matrix(kappa), y, h, self.norms[kappa])
+        return y
+
+    def backward(self, w, duration):
+        """w @ (propagator from tau = 0 to duration)."""
+        for kappa, h in reversed(list(self.pieces(0.0, duration))):
+            if kappa == self.model.storage.kappa_out_ueV:
+                if (kappa, h) not in self.full:
+                    self.full[kappa, h] = expm(self.matrix(kappa) * h)
+                w = w @ self.full[kappa, h]
+            else:
+                M = self.matrix(kappa)
+                w = _expmv(M.T, w, h, self.norms[kappa])
+        return w
+
+
+def _before(model, p0):
+    """(generator, 1 ps propagator, state) before the opening, with the two integral rows of run."""
+    n, nc = model.n, model.nc
+    A = np.zeros((n + 2, n + 2))
+    A[:n, :n] = model.matrix(model.storage.leak_ueV, True)[0]
+    A[n, _G * nc:4 * nc] = 1.0
+    A[n + 1, _S * nc:_G * nc] = 1.0
+    y = np.zeros(n + 2)
+    y[:n] = p0
+    return A, expm(A), y
+
+
+def _choose(model, p0, hold_ps, max_ps):
+    """(step_ps, photons) of the whole number of ps with the most light, for hold_ps < 0.
+
+    All candidates at once: they share the path up to the opening and the ramp after it, so the light of each is one
+    functional, carried backwards through the ramp, applied to the state at its own opening time.
+    """
+    n, nc = model.n, model.nc
+    d = -hold_ps
+    lo, last = math.ceil(d), int(max_ps)
+    if last < lo:
+        raise ValueError(f"max_ps must be at least -hold_ps = {d:g} ps, got {max_ps}")
+    A, U, x = _before(model, p0)
+    w = np.zeros(n + 4)
+    w[n + 2] = 1.0
+    w[_G * nc:4 * nc] = _collected(model.storage, hold_ps)
+    w = _Opening(model).backward(w, d)[:n + 2]
+    if lo > d:
+        x = expm(A * (lo - d)) @ x
+    light = np.zeros(last - lo + 1)
+    for i in range(light.size):
+        light[i] = w @ x
+        x = U @ x
+    i = int(np.argmax(light))
+    return float(lo + i), float(light[i])
+
+
+def _early(model, p0, hold_ps, step_ps):
+    """(states at the whole ps up to step_ps, state at its end) with the opening starting inside the step."""
+    d = -hold_ps                                # ramp time run when the step ends
+    opening = _Opening(model)
+    A, U, y = _before(model, p0)
+    start = step_ps + hold_ps                   # the opening
+    path = [y]
+    for _ in range(int(math.floor(start))):
+        path.append(U @ path[-1])
+    y = path[-1]
+    if start > len(path) - 1:
+        y = expm(A * (start - (len(path) - 1))) @ y
+    y = np.concatenate([y, [0.0, 0.0]])
+    tau = 0.0
+    for i in range(len(path), int(math.floor(step_ps)) + 1):
+        y, tau = opening.forward(y, tau, i - start), i - start
+        path.append(y[:model.n + 2])
+    return np.array(path), opening.forward(y, tau, d)
 
 
 def run(dot, contact, step, storage, T_K, step_ps=None, max_ps=300) -> StepResult:
-    """One clock cycle. step_ps = None: the whole number of ps up to max_ps with the most photons."""
+    """One clock cycle. step_ps = None: the whole number of ps up to max_ps with the most photons (for hold_ps >= 0
+    these are at the step with the largest P_g; for hold_ps < 0 the light out during the step counts as well)."""
     if step_ps is not None:
         _positive("step_ps", step_ps)
     _positive("max_ps", max_ps)
     if step_ps is None and max_ps < 1:
         raise ValueError(f"max_ps must be at least 1, got {max_ps}")
     model = _Model(dot, contact, step, storage, T_K)
+    if step_ps is not None:
+        _step_fits(step_ps, step)
     n, nc = model.n, model.nc
     p0 = model.start()
 
-    # two extra rows integrate P_g and P_s + P_x
-    A = np.zeros((n + 2, n + 2))
-    A[:n, :n] = model.matrix(storage.leak_ueV, True)[0]
-    A[n, _G * nc:4 * nc] = 1.0
-    A[n + 1, _S * nc:_G * nc] = 1.0
-    U = expm(A)
-    last = int(max_ps) if step_ps is None else int(math.floor(step_ps))
-    path = np.zeros((last + 1, n + 2))
-    path[0, :n] = p0
-    for i in range(last):
-        path[i + 1] = U @ path[i]
     share = _collected(storage, step.hold_ps)
-    if step_ps is None:
-        i = int(np.argmax(model.total(path, _G)))
-        step_ps, path = float(i), path[:i + 1]
-    end = path[-1]
-    rest = step_ps - (len(path) - 1)
-    if rest > 0:
-        end = expm(A * rest) @ end
+    early, left = 0.0, 0.0                      # light out during the step and its time integral
+    if step.hold_ps < 0:
+        if step_ps is None:
+            step_ps = _choose(model, p0, step.hold_ps, max_ps)[0]
+        path, end = _early(model, p0, step.hold_ps, step_ps)
+        early, left = float(end[n + 2]), float(end[n + 3])
+    else:
+        # two extra rows integrate P_g and P_s + P_x
+        A = np.zeros((n + 2, n + 2))
+        A[:n, :n] = model.matrix(storage.leak_ueV, True)[0]
+        A[n, _G * nc:4 * nc] = 1.0
+        A[n + 1, _S * nc:_G * nc] = 1.0
+        U = expm(A)
+        last = int(max_ps) if step_ps is None else int(math.floor(step_ps))
+        path = np.zeros((last + 1, n + 2))
+        path[0, :n] = p0
+        for i in range(last):
+            path[i + 1] = U @ path[i]
+        if step_ps is None:
+            i = int(np.argmax(model.total(path, _G)))
+            step_ps, path = float(i), path[:i + 1]
+        end = path[-1]
+        rest = step_ps - (len(path) - 1)
+        if rest > 0:
+            end = expm(A * rest) @ end
     stored = float(model.total(end, _G))
 
     p = end[:n].copy()
@@ -387,21 +552,28 @@ def run(dot, contact, step, storage, T_K, step_ps=None, max_ps=300) -> StepResul
     p = expm(model.matrix(storage.kappa_out_ueV, False)[0] * step.removal_ps) @ p
 
     return StepResult(
-        step_ps=float(step_ps), photons=stored * share, stored=stored,
+        step_ps=float(step_ps), photons=early + stored * share, stored=stored,
         hole_left=float(model.total(end, _S) + model.total(end, _X)), in_injector=float(model.total(end, _A)),
         left_after_removal=float(model.total(p, _S) + model.total(p, _X)),
         photon_ps=float(end[n]), hole_ps=float(end[n + 1]), p_target=float(p0[_A * nc + model.index[model.c0]]),
         fermi_offset_meV=float(contact.fermi_offset_meV), window_meV=float(model.window),
         window_hole_meV=float(model.window_hole), t_ps=np.arange(len(path), dtype=float),
         p_injector=model.total(path, _A), p_hole=model.total(path, _S) + model.total(path, _X),
-        p_photon=model.total(path, _G))
+        p_photon=model.total(path, _G), left_ps=left)
 
 
 def best(dot, contact, step, storage, T_K, step_ps=None, max_ps=300) -> StepResult:
     """run at the Fermi offset (0.15 ... 0.90 of the window, steps of 0.05) with the most photons."""
     window = _Model(dot, contact, step, storage, T_K).window
-    runs = [run(dot, replace(contact, fermi_offset_meV=float(0.05 * k * window)), step, storage, T_K, step_ps, max_ps)
-            for k in range(3, 19)]
+    contacts = [replace(contact, fermi_offset_meV=float(0.05 * k * window)) for k in range(3, 19)]
+    if step.hold_ps < 0 and step_ps is None:    # choose offset and step first, then one full run
+        found = []
+        for c in contacts:
+            model = _Model(dot, c, step, storage, T_K)
+            found.append(_choose(model, model.start(), step.hold_ps, max_ps))
+        i = max(range(len(found)), key=lambda j: found[j][1])
+        return run(dot, contacts[i], step, storage, T_K, found[i][0], max_ps)
+    runs = [run(dot, c, step, storage, T_K, step_ps, max_ps) for c in contacts]
     return max(runs, key=lambda r: r.photons)
 
 
@@ -418,6 +590,7 @@ def overlap(dot, contact, step, storage, T_K, step_ps, dt_ps=1.0, shift_meV=20.0
     _finite("shift_meV", shift_meV)
     _nonneg("tail_ps", tail_ps)
     model = _Model(dot, contact, step, storage, T_K)
+    _step_fits(step_ps, step)
     nc = model.nc
     N = int(round((step_ps + step.hold_ps + storage.open_rise_ps + tail_ps) / dt_ps))
     if N < 1:

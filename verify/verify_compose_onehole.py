@@ -191,6 +191,11 @@ check("4. bg_frac raises g2 as in the first drive",
       abs(s["g2_0"] - (1.0 - 0.81 * (1.0 - base["g2_0"]))) < 1e-12 and s["hom_I"] == base["hom_I"]
       and s["n_ph"] == base["n_ph"], f"{s['g2_0']:.4g}")
 
+late, early = dp(hold_ps=5.0, open_rise_ps=20.0), dp(hold_ps=-10.0, open_rise_ps=20.0)
+check("4. hold -10 ps is valid, gives more photons than hold 5 ps and keeps the overlap above 0.95",
+      early["valid"] and early["n_ph"] > late["n_ph"] and early["hom_I"] > 0.95,
+      f"n_ph {early['n_ph']:.4f} vs {late['n_ph']:.4f}, overlap {early['hom_I']:.4f}; {early['invalid_reasons']}")
+
 
 # ------------------------------------------------------------------ 5. refusals and invalid runs
 def refused(sp, needle):
@@ -207,6 +212,7 @@ for name, sp, needle in (
         ("bulk_planar", spec(st="bulk_planar"), "no cavity mode"),
         ("detuned cavity", spec(sp={"g_ueV": G, "kappa_ueV": KAPPA, "detuning_ueV": 200.0}), "detuning"),
         ("Q_closed too low", spec(dp={"Q_closed": 1e4}, sp={"g_ueV": G, "kappa_ueV": 50.0}), "Q_closed"),
+        ("step shorter than the early opening", spec(dp={"step_ps": 5.0, "hold_ps": -10.0}), "lengthen the step"),
         ("solver lindblad", spec(solver="lindblad"), "runs only on the 'onehole' solver"),
         ("solver oneway", spec(solver="oneway"), "runs only on the 'onehole' solver"),
         ("solver onehole on a one-way plan",

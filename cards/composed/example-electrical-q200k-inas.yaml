@@ -1,11 +1,12 @@
-# Electrical one-hole-per-cycle source, InAs dot in InAlAs, set up for a weaker cavity: closed Q 200 000 (example-electrical-inas has 800 000). 77 K, no laser. A class example, not a device that has been made.
+# Electrical one-hole-per-cycle source, InAs dot in InAlAs, with the cavity that a field calculation gives: one missing hole (H1), light volume 0.63 cubic wavelengths, closed Q about 190 000 without and 150 000 with the output. 77 K, no laser. A class example, not a device that has been made.
 # Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
 meta:
   id: example-electrical-q200k-inas
   role: composed-example
-  label: Electrical source, InAs dot, cavity Q 200 000
-  summary: 'The electrical InAs source set up for a weaker cavity: closed Q 200 000, and an output that is twice as wide and opens 10 ps earlier. 77 K, no
-    laser. A class example: a calculation for a device nobody has made.'
+  label: Electrical source, InAs dot, calculated cavity
+  summary: 'The electrical InAs source with a cavity that has been calculated: one missing hole in a photonic crystal, closed Q about 150 000 with its
+    electrical output, light volume 0.63 cubic wavelengths. About 0.5 photons per cycle. 77 K, no laser. A class example: a
+    calculation for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-q200k-inas
@@ -30,33 +31,38 @@ design:
       kind: open_cavity
       params:
         g_ueV:
-          value: 243
+          value: 96.6
           unit: ueV
-          tag: E
-          source: 289 ueV x sqrt(1.2 ns / 1.7 ns)
+          tag: DR
+          source: 76.7 ueV / sqrt(0.63), light volume at the dot in an H1 cavity from two field solvers, lifetime 1.7 ns
         kappa_ueV:
-          value: 170
+          value: 60
           unit: ueV
-          tag: A
-          source: open width, twice that of example-electrical-inas, so that the photon leaves sooner
+          tag: DR
+          source: open width of a storage cavity behind a filter cavity (coupling 60 ueV, filter width 120 ueV)
         eta_out:
-          value: 1.0
+          value: 0.95
           unit: '1'
-          tag: A
-          source: the photon stays on the chip; losses after the cavity are not included
+          tag: E
+          source: about 5 percent is absorbed in the filter cavity while it opens; losses after the cavity are not included
     drive:
       kind: electrical_one_hole
       params:
         Q_closed:
-          value: 200000
+          value: 150000
           unit: '1'
-          tag: A
-          source: quality factor of the closed cavity asked of this example
+          tag: E
+          source: loss budget, middle case; 190 000 for the cavity and 1.1 ueV for its output. Range 80 000 to 270 000
         hold_ps:
-          value: 5
+          value: -12
           unit: ps
           tag: A
-          source: pause before the output opens, shortened from 15 ps because the photon is lost sooner
+          source: the output starts to open 12 ps before the step ends, because the photon is lost quickly
+        open_rise_ps:
+          value: 20
+          unit: ps
+          tag: A
+          source: opening time asked of the filter cavity; nobody has measured it
     setup:
       kind: lens_fibre_det
       params: {}

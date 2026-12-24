@@ -102,7 +102,9 @@ def params() -> list:
         _P("step_ps", "ps", 0.0, r"t_{\mathrm{step}}",
            "Length of the step in which the hole hops and the photon is made. 0 = the length with the most photons.",
            lo=0.0, hi=300.0),
-        _P("hold_ps", "ps", 15.0, r"t_{\mathrm{hold}}", "Pause between the step and the opening.", lo=0.0, hi=200.0),
+        _P("hold_ps", "ps", 15.0, r"t_{\mathrm{hold}}",
+           "Pause between the step and the opening. Negative: the output starts to open that long before the step "
+           "ends.", lo=-100.0, hi=200.0),
         _P("removal_ps", "ps", 100.0, r"t_{\mathrm{rem}}",
            "Removal step: the line returns to the open cavity so that a hole left in the dot cannot make a photon in "
            "the next cycle. 0 = no removal.", lo=0.0, hi=500.0),
@@ -120,7 +122,8 @@ def params() -> list:
            hi=50.0),
         _P("open_rise_ps", "ps", 50.0, r"t_{\mathrm{open}}", "Opening time of the output.", lo=0.0, hi=1000.0),
         _P("f_rep_MHz", "MHz", 500.0, r"f_{\mathrm{rep}}",
-           "Clock rate. The cycle (fill, loading, step, pause, opening, removal) must fit into the period.", lo=1.0,
+           "Clock rate. The cycle (fill, loading, step, pause, opening, counting window, removal) must fit into the "
+           "period; a negative pause shortens it, but never below the step.", lo=1.0,
            hi=5000.0, scale="log"),
     ]
 
@@ -330,6 +333,9 @@ class OneHoleSolver(Solver):
             step = oh.HoleStep(hop_ps=hop_ps, width_meV=g.hop_width_meV, holes=n, attraction_meV=g.attraction,
                                hold_ps=hold, removal_ps=removal)
             step_ps = None if step_in == 0.0 else step_in
+            if step_ps is not None and step_ps + hold < 0.0:
+                _refuse(f"drive.hold_ps = {hold:g} ps starts the opening {-hold:g} ps before the end of the step, but "
+                        f"drive.step_ps = {step_ps:g} ps is shorter than that; lengthen the step or raise hold_ps")
             if offset == 0.0:
                 res = oh.best(dot, contact, step, storage, T, step_ps)
             else:
@@ -341,7 +347,8 @@ class OneHoleSolver(Solver):
             load = oh.loading((0.0, g1, g1 + gap2, g1 + 2.0 * gap2), U_A, T, n)
 
             # second photon, upper values
-            lock = oh.second_hole(g.line, g.L1, g.L2, hop_ps, res.photon_ps, res.hole_ps)
+            # left_ps: with a negative hold the first hole has also gone for the light that left during the step
+            lock = oh.second_hole(g.line, g.L1, g.L2, hop_ps, res.photon_ps + res.left_ps, res.hole_ps)
             if n == 1:
                 lock *= _SURPLUS
             well = ir.Reservoir(-depletion, fill_level_meV=_FILL_LEVEL_MEV + U_A, mass_ratio=_WELL_MASS_RATIO)
@@ -364,7 +371,10 @@ class OneHoleSolver(Solver):
         loaded = load.chance > 0.0
         load_ps = load.time_ps if loaded else 800.0            # the longest loading time the core allows
         tail = _WINDOW * sc.HBAR / (out + loss)
-        cycle_ps = _FILL_PS + load_ps + res.step_ps + hold + rise + tail + removal
+        # the removal cannot start before the step has ended, even if a negative hold has the light out earlier
+        cycle_ps = _FILL_PS + load_ps + res.step_ps + max(hold, -(rise + tail)) + rise + tail + removal
+        pause = (f"pause {hold:g} ps" if hold >= 0.0 else
+                 f"opening started {-hold:g} ps before the end of the step")
         period_ps = 1e6 / float(plan.f_rep_MHz)
         dwell_ps = math.exp(min((g.injector_B_h - (n - 1) * U_A) / kT, 690.0))
         x_F = res.fermi_offset_meV
@@ -429,7 +439,7 @@ class OneHoleSolver(Solver):
             reasons.append(f"one-hole: the injector cannot be loaded with exactly {count_word} within 800 ps")
         if cycle_ps > period_ps:
             reasons.append(f"one-hole: the clock cycle ({cycle_ps:.4g} ps: fill {_FILL_PS:g} ps, loading "
-                           f"{load_ps:.4g} ps, step {res.step_ps:g} ps, pause {hold:g} ps, opening {rise:g} ps, counting "
+                           f"{load_ps:.4g} ps, step {res.step_ps:g} ps, {pause}, opening {rise:g} ps, counting "
                            f"window {tail:.3g} ps and removal {removal:g} ps) is longer than the period "
                            f"({period_ps:.4g} ps) at f_rep_MHz = {plan.f_rep_MHz:g}")
         if g.last_electron_room_meV - x_F < 3.0 * kT:
