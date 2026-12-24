@@ -1,11 +1,11 @@
-# Electrical one-hole-per-cycle source, InAs dot in InAlAs, with the cavity that a field calculation gives: one missing hole (H1), light volume 0.63 cubic wavelengths, closed Q about 190 000 without and 150 000 with the output. 77 K, no laser. A class example, not a device that has been made.
+# Electrical one-hole-per-cycle source, InAs dot in InAlAs, with the cavity that a field calculation gives: one missing hole (H1), light volume 0.63 cubic wavelengths, closed Q about 180 000 with the output. 77 K, no laser. A class example, not a device that has been made.
 # Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
 meta:
   id: example-electrical-q200k-inas
   role: composed-example
   label: Electrical source, InAs dot, calculated cavity
-  summary: 'The electrical InAs source with a cavity that has been calculated: one missing hole in a photonic crystal, closed Q about 150 000 with its
-    electrical output, light volume 0.63 cubic wavelengths. About 0.5 photons per cycle. 77 K, no laser. A class example: a
+  summary: 'The electrical InAs source with a cavity that has been calculated: one missing hole in a photonic crystal, closed Q about 180 000 with its
+    electrical output, light volume 0.63 cubic wavelengths. About 0.5 photons per cycle behind the output. 77 K, no laser. A class example: a
     calculation for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
@@ -41,18 +41,28 @@ design:
           tag: DR
           source: open width of a storage cavity behind a filter cavity (coupling 60 ueV, filter width 120 ueV)
         eta_out:
-          value: 0.95
+          value: 0.915
           unit: '1'
-          tag: E
-          source: about 5 percent is absorbed in the filter cavity while it opens; losses after the cavity are not included
+          tag: DR
+          source: light behind the real filter cavity over an ideal output, 8-state model; acts on the brightness, not on n_ph; later losses are not included
     drive:
       kind: electrical_one_hole
       params:
         Q_closed:
-          value: 150000
+          value: 180000
           unit: '1'
           tag: E
-          source: loss budget, middle case; 190 000 for the cavity and 1.1 ueV for its output. Range 80 000 to 270 000
+          source: loss budget, middle case with unimproved surfaces, output detuned by 1.0 meV included. Range 80 000 to 500 000
+        contact_ps:
+          value: 10
+          unit: ps
+          tag: A
+          source: a slower electron contact takes fewer electrons out of the dot; best near 10 to 20 ps
+        removal_ps:
+          value: 150
+          unit: ps
+          tag: A
+          source: long enough at 77 K to bring g2 from 0.011 to about 0.001; costs clock rate only
         hold_ps:
           value: -12
           unit: ps
