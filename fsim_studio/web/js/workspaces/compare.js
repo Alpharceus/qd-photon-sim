@@ -11,6 +11,7 @@ import { fmt, fmtInterval, isNum } from "../ui/format.js";
 import { chartCard } from "../charts/chartCard.js";
 import { buildG2T, buildSecondary, SECONDARY } from "../charts/g2T.js";
 import { colors as themeColors } from "../charts/theme.js";
+import { plainNote } from "../ui/labels.js";
 
 const SLOTS = ["A", "B", "C"];
 // Metric rows: direction of good is a display convention for the delta arrows (no physics).
@@ -226,7 +227,7 @@ function deltaTable(have, ref) {
         return h("td.num", { dataset: { metric: m.key, slot: k, tagged: chip ? "1" : "0", mid: sp.mid && t ? "1" : "0" } },
           t ? h("span.cell-line", h("span.cell-v", t), chip) : h("span.nan", withheld ? "no provenance tag; number withheld" : sp.reason || "n/a"),
           t && sp.mid ? h("span.cell-qual", { title: "envelope run: this scalar has no band, so it is the design with every range at its midpoint (not a prediction)" }, "mid-design") : null,
-          conv ? h("span.cell-conv", conv) : null,
+          conv ? h("span.cell-conv", plainNote(conv)) : null,
           k === ref ? h("span.delta.is-ref", "reference") : t ? deltaCell(sp, refSp, m) : null);
       })))));
   return h("div.table-wrap", table);

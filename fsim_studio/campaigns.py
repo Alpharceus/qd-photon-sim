@@ -573,7 +573,7 @@ def card_verdict(name: str) -> dict:
                     "reason": "legacy (non-edge) cards are not swept by any committed campaign with VERDICT lines"}
         cid = "rt_edge"
         crit = {"model": _HEADLINE_MODEL_TOKEN}
-        reason = ("rt_edge sweeps both edge cards; its VERDICT line is the pooled headline-model "
+        reason = ("The edge-emitter campaign sweeps both edge cards; its VERDICT line is the pooled headline-model "
                   "verdict (per-card detail is in the CARD lines of verdict.md)")
     elif d.platform == "ingan_gan_planar":
         dot = (d.nitride or {}).get("dot", {}) if isinstance(d.nitride, dict) else {}

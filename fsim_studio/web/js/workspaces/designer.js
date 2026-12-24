@@ -13,7 +13,7 @@ import { sro } from "../ui/figure.js";
 import { segmented, toast, skeleton, emptyState, errorState, popover, closePopover } from "../ui/controls.js";
 import { fieldRow } from "../ui/fieldRow.js";
 import { symbolNode, symbolFor } from "../ui/math.js";
-import { cleanMeta, fieldLabel, fieldUnit, humanValue, words } from "../ui/labels.js";
+import { cleanMeta, fieldLabel, fieldUnit, humanValue, plainNote, words } from "../ui/labels.js";
 import { autoScale } from "../ui/units.js";
 import { richPlain } from "../ui/math.js";
 import { fmt, fmtInterval, fmtSeconds, isNum, unitText, SCALAR_UNITS } from "../ui/format.js";
@@ -195,7 +195,7 @@ function verdictFromApi(res, campaigns) {
   const camp = campaigns.find((c) => c.id === v.campaign) || null;
   const lines = (v.lines || []).map((l) => normLine(l, camp)).filter(Boolean);
   const match = v.match || (lines.length === 1 ? "exact" : lines.length ? "ambiguous" : "none");
-  return { state: match, lines, reason: v.reason || "", campaignId: v.campaign || null, source: camp?.path || (v.campaign ? `out/${v.campaign}` : "") };
+  return { state: match, lines, reason: plainNote(v.reason) || "", campaignId: v.campaign || null, source: camp?.path || (v.campaign ? `out/${v.campaign}` : "") };
 }
 
 /** A returned line may be a parsed object or the raw text; map raw text onto the parsed campaign line. */
@@ -1091,7 +1091,7 @@ function renderReadouts(res, { pending = false, partial = false, markChange = fa
   R.flux.setLabel(hasDelivered ? "Collected flux, commanded" : "Collected flux");
   R.flux.update({ value: s.collected_flux_pulsed_s, unit: "photons/s", tag: tg(s.collected_flux_pulsed_s, "collected_flux_pulsed_s"), qualifier: iQ(s.collected_flux_pulsed_s, midQ0, "collected_flux_pulsed_s"), caption: hasDelivered ? "idealized: commanded drive, before hardware screens" : (isNum(s.rep_rate_hz) ? `at ${fmt(s.rep_rate_hz)} Hz repetition` : ""), reason: nanReason(s, "collected_flux_pulsed_s", s.flux_measurable === false ? "no pulsed repetition rate on this path, so no collected flux" : "flux not computed"), markChange: m });
 
-  R.brightness.update({ value: s.brightness_per_pulse, tag: tg(s.brightness_per_pulse, "brightness_per_pulse", normTag(prov.brightness?.tag) ? widest([tag, prov.brightness.tag]) : tag), tagNote: prov.brightness?.note, qualifier: iQ(s.brightness_per_pulse, midQ0, "brightness_per_pulse"), caption: s.brightness_convention || "", reason: nanReason(s, "brightness_per_pulse", "brightness not computed"), markChange: m });
+  R.brightness.update({ value: s.brightness_per_pulse, tag: tg(s.brightness_per_pulse, "brightness_per_pulse", normTag(prov.brightness?.tag) ? widest([tag, prov.brightness.tag]) : tag), tagNote: plainNote(prov.brightness?.note), qualifier: iQ(s.brightness_per_pulse, midQ0, "brightness_per_pulse"), caption: plainNote(s.brightness_convention) || "", reason: nanReason(s, "brightness_per_pulse", "brightness not computed"), markChange: m });
 
   const tcB = sb.T_c;
   const gv = S.ctx.api.gatesNow()?.g2_ceiling?.value;
@@ -1186,7 +1186,7 @@ function inspectKpi(key, spec) {
   if (!r) return;
   const prov = r.provenance || {};
   const tagT = normTag(r.tag_chain);
-  const notes = Object.entries(prov).filter(([, v]) => v && v.tag).map(([k, v]) => ({ key: k, tag: v.tag, note: v.note }))
+  const notes = Object.entries(prov).filter(([, v]) => v && v.tag).map(([k, v]) => ({ key: k, tag: v.tag, note: plainNote(v.note) }))
     .sort((a, b) => (normTag(b.tag) === tagT) - (normTag(a.tag) === tagT));
   const labelMap = { g2_op: "g²(0) at the operating point", flux: "Collected flux", flux_delivered: "Collected flux, delivered", brightness: "Brightness per pulse", T_c: "Ceiling temperature T_c", T_j_op: "Junction temperature T_j" };
   const valueText = spec ? (isNum(spec.lo) || isNum(spec.hi) ? `${fmtInterval(spec.lo, spec.hi)} ${spec.unit || ""}` : isNum(spec.value) ? `${fmt(spec.value)} ${spec.unit || ""}` : `n/a: ${spec.reason || ""}`) : "n/a";

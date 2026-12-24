@@ -16,6 +16,8 @@ import { symbolFor } from "./math.js";
 /** "deterministic_pair" -> "deterministic pair" (identifier-shaped text only; anything else is returned unchanged). */
 export const IDENT_RE = /^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+$/;
 export const words = (s) => (typeof s === "string" && IDENT_RE.test(s) ? s.replace(/_/g, " ") : s);
+/** A server sentence for display: identifiers inside it as plain words (mean_counts -> mean counts), t_x as a subscript. */
+export const plainNote = (s) => (typeof s === "string" ? s.replace(/\bt_x\b/g, "tₓ").replace(/(?<![\w./-])[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?![\w/-])(?!\.[A-Za-z])/g, (m) => m.replace(/_/g, " ")) : s);
 
 // ---------------------------------------------------------------- model names (FIN7)
 // The Python module behind a number, in words: the footers say "Model: emission line shape" and never name a module or function.
