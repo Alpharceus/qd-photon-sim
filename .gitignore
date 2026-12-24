@@ -49,7 +49,12 @@ cards/studio/probe-*.yaml
 /.impeccable/
 /docs/
 /notes/
-/out/
+/out/*
+# two small inputs of the Studio laser page (owner approved 2026-12-23)
+!/out/zhao/
+/out/zhao/*
+!/out/zhao/zhao_fit_comparison.csv
+!/out/zhao/zhao_g2_vs_pump_curve.csv
 /presentation2/
 /reports/
 /tmp*/
