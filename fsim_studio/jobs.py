@@ -280,6 +280,9 @@ def point_result(d_orig, res: dict, *, mode, run_id, card, T_grid, partial=False
         "platform": d_orig.platform,
         "T_grid": T_grid,
     }
+    if d_orig.platform == "composed":  # None when the run has no photons per cycle or no overlap
+        from fsim_core.compose import source_criteria
+        out["sampler_check"] = source_criteria.evaluate(scalars)
     if res.get("series"):  # composed engine: hom_vs_dt etc.
         out["series"] = res["series"]
     if partial:

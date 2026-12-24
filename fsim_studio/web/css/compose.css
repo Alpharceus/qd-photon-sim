@@ -331,10 +331,20 @@
 .tag-legend .tl-rule { color: var(--muted); }
 /* P1-10: the previous result is dimmed and tagged while a run is under way */
 .prev-tag { margin: 0; display: inline-flex; align-items: center; gap: 6px; width: fit-content; padding: 2px 8px; border: 1px dashed var(--ink-2); border-radius: var(--radius); font-size: var(--fs-cap); color: var(--ink-1); }
-.readouts.is-stale, .shelf.is-running .beta-line { opacity: 0.45; transition: opacity 160ms var(--ease-out); }
+.readouts.is-stale, .shelf.is-running .beta-line, .shelf.is-running .sampler-box { opacity: 0.45; transition: opacity 160ms var(--ease-out); }
 .beta-line { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding: 6px 12px; border: 1px solid var(--rim); border-radius: var(--radius); background: var(--surface); }
 .beta-line .bl-v { font-family: var(--font-num); font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .beta-line .bl-cap { font-size: var(--fs-cap); color: var(--ink-2); margin-left: 4px; }
+/* boson-sampler verdict on the source: headline, the four levels, pass / fail in words */
+.sampler-box { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border: 1px solid var(--rim); border-radius: var(--radius); background: var(--surface); }
+.sampler-box[hidden] { display: none; }
+.sampler-box .sb-head { margin: 0; display: flex; align-items: flex-start; gap: 6px; font-weight: 600; }
+.sampler-box .data-table thead th { position: static; text-transform: none; }
+.sampler-box .data-table th, .sampler-box .data-table td { padding: 4px 8px; font-variant-numeric: tabular-nums; }
+.sampler-box .sb-word { font-weight: 600; }
+.sampler-box .sb-fail { color: var(--ink-2); }
+.sampler-box .sb-fail .sb-word { color: var(--ink-1); text-decoration: underline; }
+.sampler-box .sb-cap { margin: 0; font-size: var(--fs-cap); color: var(--ink-2); }
 .shelf.is-running .chart-card:not(.is-hint) .chart-plot { opacity: 0.45; }
 /* P2-2: a chart that does not apply to the current mode is a one-line hint */
 .chart-card.is-hint .chart-screen, .chart-card.is-hint .chart-tools, .chart-card.is-hint .chart-withheld { display: none; }

@@ -1105,6 +1105,7 @@ function renderShelf() {
   S.dom.trendNote = h("p.trend-note", { hidden: true, role: "note" });
   // beta: one line under the six tiles (the 3D emission counter reads this number)
   S.dom.betaLine = h("p.beta-line", { hidden: true, title: "Share of the dot's emission that enters the cavity or guided mode; the 3D view sends this share of its photons along the mode." });
+  S.dom.sampler = h("section.sampler-box", { hidden: true, "aria-label": "Boson sampler test" });
   S.readouts = {};
   for (const r of ALL_READOUTS) S.readouts[r.key] = createReadout({ key: r.key, label: r.tex ? tex(r.tex) : r.label, labelText: r.label, onInspect: inspectKpi });
   S.dom.readouts = h("div.readouts", { role: "group", "aria-label": "Key readouts" }, READOUTS.map((r) => S.readouts[r.key].el));
@@ -1130,7 +1131,7 @@ function renderShelf() {
   return h("section.shelf", { "aria-label": "Instrument shelf" },
     S.dom.plaqueHost,
     h("div.shelf-bar", S.dom.status, (S.exporter = exportButtons(exportArgs)).el),
-    S.dom.alert, S.dom.hint, S.dom.labels, S.dom.legend, S.dom.prevTag, S.dom.readouts, S.dom.betaLine, S.hy.el, S.pe.el,
+    S.dom.alert, S.dom.hint, S.dom.labels, S.dom.legend, S.dom.prevTag, S.dom.readouts, S.dom.betaLine, S.dom.sampler, S.hy.el, S.pe.el,
     S.charts.hom.el, S.charts.series.el, S.charts.tcurve.el, S.dom.trendNote, S.dom.notes);
 }
 
@@ -1247,6 +1248,38 @@ function renderStatus() {
 }
 
 // ---------------------------------------------------------------- results -> shelf
+// The server's verdict on the source for the group's boson sampler (result.sampler_check); hidden when a run has none.
+const SAMPLER_COLS = [
+  { key: "photons", name: "photons per cycle", head: () => "Photons per cycle", op: "≥", needs: "needs" },
+  { key: "overlap", name: "overlap", head: () => "Overlap", op: "≥", needs: "needs" },
+  { key: "g2", name: () => tex(String.raw`g^{(2)}(0)`), head: () => tex(String.raw`g^{(2)}(0)`), op: "≤", needs: "needs at most" },
+];
+/** The value with as many digits as it takes to differ from the limit it misses. */
+const missedText = (v, limit) => [3, 4, 5, 6, 8].map((sig) => fmt(v, { sig })).find((t) => t !== fmt(limit)) || fmt(v);
+function renderSampler(chk) {
+  const box = S.dom.sampler;
+  box.hidden = !chk;
+  clear(box);
+  if (!chk) return;
+  box.dataset.level = String(chk.level);
+  box.dataset.goal = String(chk.passes_goal);
+  const goal = chk.rows.find((row) => row.n === chk.goal);
+  const short = SAMPLER_COLS.filter((c) => !goal[c.key].ok).map((c, i) => {
+    const { value, limit } = goal[c.key];
+    return [i ? "; " : "", typeof c.name === "function" ? c.name() : c.name, ` ${isNum(value) ? missedText(value, limit) : "not available"}, ${c.needs} ${fmt(limit)}`];
+  });
+  box.append(
+    h("p.sb-head", icon(chk.passes_goal ? "check" : "cross", { size: 16 }),
+      h("span", "Boson sampler test: ", chk.passes_goal ? `good enough for ${chk.goal} photons${chk.level > chk.goal ? `, and for ${chk.level} with detectors that give few false clicks` : ""}` : ["not yet, ", short])),
+    h("div.table-wrap", h("table.data-table",
+      h("thead", h("tr", h("th", "Photons at once"), SAMPLER_COLS.map((c) => h("th", c.head())))),
+      h("tbody", chk.rows.map((row) => h("tr", { dataset: { n: String(row.n) } }, h("th", { scope: "row" }, String(row.n)),
+        SAMPLER_COLS.map((c) => h("td", { class: row[c.key].ok ? "sb-pass" : "sb-fail" }, `${c.op} ${fmt(row[c.key].limit)} `,
+          h("span.sb-word", row[c.key].ok ? "pass" : "fail"))))))),
+    ),
+    h("p.sb-cap", "Calculated limits for an 8-channel chip fed by one dot. Detector false counts are not included."));
+}
+
 function renderResults() {
   if (!S?.dom?.readouts) return;
   renderStatus();
@@ -1289,6 +1322,7 @@ function renderResults() {
     tagChip(normTag(r.provenance?.beta?.tag) || normTag(r.tag_chain), { size: "sm" }), h("span.bl-cap", "share of emission into the mode"));
   const odd = shown.length % 2;
   S.dom.readouts.classList.toggle("is-odd", !!odd);
+  renderSampler(r?.sampler_check);
   // charts
   const tag = r ? r.tag_chain : null;
   S.charts.tcurve.setTag(tag);

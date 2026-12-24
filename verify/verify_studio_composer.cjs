@@ -1343,6 +1343,40 @@ async function waitRun(page, timeout = 120000) {
       check("one-hole: no console errors", errors.length === errStart, errors.slice(errStart, errStart + 3).join(" | "));
     }
 
+    // ---------------------------------------------------------------- boson sampler test: shown for a pulsed source, not for cw
+    {
+      const box = () => page.$eval(".ws-compose .sampler-box", (e) => ({ shown: !e.hidden && e.getClientRects().length > 0, goal: e.dataset.goal, rows: e.querySelectorAll("tbody tr").length, text: e.textContent }));
+      await page.goto("about:blank");
+      await page.goto(`${BASE}/#/compose`, { waitUntil: "load" });
+      await page.waitForSelector(".ws-compose .mount .kind-chip", { timeout: 60000 });
+      await pickExample(page, "example-electrical-q200k-inas");
+      const good = await runNow();
+      const b = await box();
+      check("sampler test: shown for example-electrical-q200k-inas with the goal passed", good.state === "done" && b.shown && b.goal === "true" && b.rows === 4 && /Boson sampler test: good enough for 4 photons, and for 5 with detectors that give few false clicks/.test(b.text) && /pass/.test(b.text), `${good.state}: ${b.text.slice(0, 80)}`);
+      await page.$eval(".ws-compose .sampler-box", (e) => e.scrollIntoView({ block: "center" }));
+      await settle(page);
+      await page.screenshot({ path: path.join(SHOTS, "composer-sampler-dark-1440.png") });
+      // the same source with a poorer output: 0.552 x 0.5 = 0.276 photons per cycle misses the 0.30 that 4 photons need
+      const poorSpec = await page.evaluate(async () => (await (await fetch("/api/compose/examples")).json()).find((e) => e.name === "example-electrical-q200k-inas").design.composed);
+      poorSpec.structure.params.eta_out.value = 0.5;
+      await page.evaluate((s) => sessionStorage.setItem("fsim-studio:compose-seed", JSON.stringify(s)), { design: { composed: poorSpec }, label: "poor output" });
+      await page.goto("about:blank");
+      await page.goto(`${BASE}/#/compose`, { waitUntil: "load" });
+      await page.waitForFunction(() => document.querySelector('.ws-compose .kind-chip[data-axis="drive"]')?.dataset.kind === "electrical_one_hole", null, { timeout: 60000 });
+      const weak = await runNow();
+      const w = await box();
+      check("sampler test: a source that misses the goal says which number is short, and only that one", weak.state === "done" && w.shown && w.goal === "false" && /Boson sampler test: not yet, photons per cycle 0\.27\d*, needs 0\.3(?!.*;)/.test(w.text.split("Photons at once")[0]) && /fail/.test(w.text), `${weak.state}: ${w.text.slice(0, 110)}`);
+      await page.$eval(".ws-compose .sampler-box", (e) => e.scrollIntoView({ block: "center" }));
+      await settle(page);
+      await page.screenshot({ path: path.join(SHOTS, "composer-sampler-short-dark-1440.png") });
+      await pickExample(page, "example-pillar-resonant");
+      await page.waitForFunction(() => document.querySelector(".ws-compose .plaque")?.dataset.status === "pass", null, { timeout: 60000 });
+      await swapDrive("cw_resonant");
+      const cw = await runNow();
+      const c = await box();
+      check("sampler test: not shown for a cw design", cw.state === "done" && cw.result?.sampler_check === null && !c.shown, `${cw.state}: ${JSON.stringify(cw.result?.sampler_check)} ${c.shown}`);
+    }
+
     // R2 audit 14: every screenshot THIS run wrote must be a real image (pixel variance, colour share), not just exist
     {
       const { assertPng } = require("./png_check.cjs");
