@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from fsim_core import hole_layer as hl                         # noqa: E402
+from fsim_core import injector_reservoir as ir                 # noqa: E402
 from fsim_core import oneway_cavity as ow                      # noqa: E402
 from fsim_core import oneway_source as osm                     # noqa: E402
 from fsim_core import swept_cavity as sc                       # noqa: E402
@@ -93,7 +94,7 @@ def direct(d, T, refill, exact=False):
     rates = osm.hop_rates(em.phonon, T, width, 0.6, 5.0)
     res = osm.run_source(bath, pair, rates, clock, cavity, refill, p_electrons=p_e, p_holes=p_h, exact_mixture=exact)
     cnt = osm.count(pair, rates, clock, p_e, p_h)
-    return res.overlap, res.photons, cnt.g2
+    return res.overlap, res.photons, cnt
 
 
 def direct_layer(d, h, T, density, barrier, hold, injector, order="intermediate"):
@@ -129,7 +130,14 @@ def direct_layer(d, h, T, density, barrier, hold, injector, order="intermediate"
     res = osm.run_source(bath, pair, rates, clock, cavity, src.refill_ps, p_electrons=p_e, p_holes=p_h)
     cnt = osm.count(pair, rates, clock, p_e, p_h)
     kept = math.exp(-3.0 * hold / (math.exp(energies["B_e"] / (ts.KB_MEV_K * T)) / 1000.0 * 1000.0))
-    return res.overlap, src.stored * res.photons / res.stored_at_open * kept, cnt.g2, src
+    return res.overlap, src.stored * res.photons / res.stored_at_open * kept, cnt, src
+
+
+def refilled(o, p1, p2, g2):
+    """(p1, g2) of the core count with the block's injector refill chance counted as a second photon."""
+    r = o["injector_refill"]["chance"]
+    n1, n2 = p1 * (1.0 - r), p2 + r * p1
+    return n1, (g2 * (p1 + 2.0 * p2) ** 2 + 2.0 * r * p1) / (n1 + 2.0 * n2) ** 2
 
 
 # ------------------------------------------------------------------ 1. registry
@@ -168,7 +176,8 @@ for d, T, mix in ((15.0, 77.0, "quick"), (15.0, 150.0, "quick"), (15.0, 77.0, "e
                   (20.0, 150.0, "quick")):
     refill = 5.0 if mix == "exact" else 20.0
     s = runs[(T, refill, mix)] if d == 15.0 else run(reference_spec(d, T, refill, mix))
-    m, n, g2 = direct(d, T, refill, exact=mix == "exact")
+    m, n, cnt = direct(d, T, refill, exact=mix == "exact")
+    g2 = refilled(s["oneway"], cnt.p1, cnt.p2, cnt.g2)[1]
     diff = (abs(s["hom_I"] - m), abs(s["n_ph"] - n), abs(s["g2_0"] - g2))
     check(f"2. {d:g} x 5 nm, {T:g} K, {mix}: engine equals the direct oneway_source call (1e-9)", max(diff) <= 1e-9,
           f"overlap {m:.4f}, photons {n:.4f}, g2 {g2:.3g}; differences {max(diff):.2e}")
@@ -259,11 +268,13 @@ check("9. with two electrons g2 is more than 10 times larger", two["g2_0"] > 10.
 for (d, h, T, dens, barrier, hold, inj), s in (((13.0, 5.0, 150.0, 1e12, 8.0, 45.0, "two"),
                                                layer_runs[(13.0, 5.0, 150.0, "intermediate")]),
                                               ((13.0, 5.0, 230.0, 2e12, 7.5, 70.0, "one"), one)):
-    m, n, g2, src = direct_layer(d, h, T, dens, barrier, hold, inj)
+    m, n, cnt, src = direct_layer(d, h, T, dens, barrier, hold, inj)
+    g2 = refilled(s["oneway"], cnt.p1, cnt.p2, cnt.g2)[1]
     diff = max(abs(s["hom_I"] - m), abs(s["n_ph"] - n), abs(s["g2_0"] - g2))
     check(f"10. layer mode, injector {inj}: engine equals the direct core calls (1e-9)", diff <= 1e-9, f"{diff:.2e}")
     check(f"10. injector {inj}: count g2 equals layer_source g2 with the hole contact off (1e-9)",
-          abs(s["g2_0"] - src.g2) <= 1e-9, f"{abs(s['g2_0'] - src.g2):.2e}")
+          abs(s["g2_0"] - refilled(s["oneway"], src.p1, src.p2, src.g2)[1]) <= 1e-9,
+          f"{abs(s['g2_0'] - refilled(s['oneway'], src.p1, src.p2, src.g2)[1]):.2e}")
 em_ = emitter(15.0, 150.0)
 fx = run(spec(150.0, dp={"refill_model": "fixed", "injector": "one", "refill_ps": 20.0, "drain": "level"}))
 check("10. fixed mode, injector one: runs, emptying ratio and drain note reported",
@@ -288,7 +299,7 @@ n_layer, n_off = " ".join(base["notes"]), " ".join(off["notes"])
 check("11. notes: computed refill time, g2 counts electrons, second electron, LO off",
       "calculated for a hole layer of 1e+12 cm^-2 behind 4 nm of InP" in n_layer
       and "no measurement of this process is known" in n_layer and "refill time is an assumption" not in n_layer
-      and "g2 counts electrons" in n_layer and "thin well whose band bottom" in n_layer
+      and "g2 counts electrons" in n_layer and "thin well that a third terminal must empty" in n_layer
       and "no hole contact" in n_layer and "the layer's holes absorb" in n_layer
       and "LO phonons are switched off" in n_off and "LO phonons are switched off" not in n_layer)
 o = one["oneway"]
@@ -351,8 +362,8 @@ clk_ = osm.Clock(osm.staircase(bare_, 3), hold_ps=45.0, shift_meV=10.0, shift_ps
 cnt_ = osm.count(bare_, rates_, clk_, osm.shell_numbers(bare_.U_inj_meV, bare_.inj_gap_meV, 150.0, 2),
                  osm.shell_numbers(bare_.U_hh_meV, bare_.hole_gap_meV, 150.0, 6), hole_contact_ps=10.0)
 check("12. fixed mode: the 10 ps contact raises g2 and the block's g2 equals count(..., hole_contact_ps=10) (1e-9)",
-      fx_on["g2_0"] > fx_off["g2_0"] and abs(o["g2"] - cnt_.g2) <= 1e-9 and "always-on tunnel contact in 10 ps" in
-      " ".join(fx_on["notes"]), f"{fx_on['g2_0']:.5f} > {fx_off['g2_0']:.5f}; difference {abs(o['g2'] - cnt_.g2):.2e}")
+      fx_on["g2_0"] > fx_off["g2_0"] and abs(o["g2"] - refilled(o, cnt_.p1, cnt_.p2, cnt_.g2)[1]) <= 1e-9 and "always-on tunnel contact in 10 ps" in
+      " ".join(fx_on["notes"]), f"{fx_on['g2_0']:.5f} > {fx_off['g2_0']:.5f}; difference {abs(o['g2'] - refilled(o, cnt_.p1, cnt_.p2, cnt_.g2)[1]):.2e}")
 o = two_on["oneway"]
 two_off = run(new_layer(13.0, 5.0, 150.0, hole_contact_ns=0.0))
 slow_set = run(new_layer(13.0, 5.0, 150.0, set_ps=200.0))
@@ -361,7 +372,9 @@ check("12. set_ps changes only the cycle length", numbers(slow_set) == numbers(t
 n_ = " ".join(two_on["notes"])
 check("12. notes: hole contact, pause, absorption, electron contact",
       "the hole contact stays on (10 ps through 1.6 nm of InP)" in n_ and "pause of 100 ps" in n_.lower()
-      and "the layer's holes absorb" in n_ and "within 40 ps" in n_ and "no hole contact" not in n_
+      and "the layer's holes absorb" in n_ and "no hole contact" not in n_
+      and "a third terminal must empty after the fill (Fermi level 200 meV below its band edge)" in n_
+      and "see drive.reservoir = one_voltage" in n_
       and "no hole contact" in " ".join(two_off["notes"]))
 
 # ------------------------------------------------------------------ 13. drains and fill time
@@ -415,8 +428,9 @@ at_ref, own = count_230(0.4), count_230(None)
 check("13. edge drain, 230 K: core at the reference's tunnel coupling 0.4 meV gives p1 and g2 of the reference",
       abs(at_ref.p1 - 0.935) <= 0.006 and abs(at_ref.g2 / 0.0015 - 1.0) <= 0.10,
       f"p1 {at_ref.p1:.4f} (0.935), g2 {at_ref.g2:.5f} (0.0015)")
+own_p1, own_g2 = refilled(o_, own.p1, own.p2, own.g2)
 check("13. edge drain, 230 K: the drive (pair's own coupling) gives the reference p1 and equals the core (1e-9)",
-      abs(o_["p1"] - 0.935) <= 0.006 and abs(o_["p1"] - own.p1) <= 1e-9 and abs(o_["g2"] - own.g2) <= 1e-9,
+      abs(o_["p1"] - 0.935) <= 0.006 and abs(o_["p1"] - own_p1) <= 1e-9 and abs(o_["g2"] - own_g2) <= 1e-9,
       f"p1 {o_['p1']:.4f}, g2 {o_['g2']:.5f} (reference 0.0015 at 0.4 meV), tunnel {o_['tunnel_meV']:.3f} meV")
 ok, det = refused(spec(dp={"fill_ps": 800.0}), "longer than the period")
 check("13. period shorter than fill + cycle: refused with both numbers", ok and "fill 800 ps" in det and "(1000 ps)" in det, det)
@@ -432,7 +446,7 @@ try:
 except (TypeError, ValueError):
     ok = False
 check("13. edge notes and JSON round trip", ok and "back gate; a design on paper" in one_edge
-      and "thin well whose band bottom" not in one_edge)
+      and "a third terminal must empty" not in one_edge and "takes another electron from that well in" in one_edge)
 
 # ------------------------------------------------------------------ 14. two-way hole contact, one step
 def direct_contact(d, h, T, hold, factor):
@@ -473,7 +487,8 @@ for d, h, T, hold, six, factor in ((13.0, 5.0, 77.0, 60.0, 0.95, 1.1), (10.0, 7.
                                         "injector_U_factor": factor}))
     o_ = s_["oneway"]
     src, m, n = direct_contact(d, h, T, hold, factor)
-    diff = max(abs(o_["p1"] - src.p1), abs(o_["g2"] - src.g2), abs(s_["n_ph"] - n), abs(s_["hom_I"] - m),
+    src_p1, src_g2 = refilled(o_, src.p1, src.p2, src.g2)
+    diff = max(abs(o_["p1"] - src_p1), abs(o_["g2"] - src_g2), abs(s_["n_ph"] - n), abs(s_["hom_I"] - m),
                max(abs(a - b) for a, b in zip(o_["holes_at_photon"], src.holes_at_photon[5:8])))
     check(f"14. contact, {d:g} x {h:g} nm, {T:g} K, injector U x {factor:g}: block equals the direct layer_source call "
           "(1e-9)", diff <= 1e-9,
@@ -547,6 +562,48 @@ try:
 except (TypeError, ValueError) as exc:
     ok, det = False, str(exc)[:200]
 check("7. scalars round-trip through JSON (no numpy types; no NaN in the oneway block)", ok, det)
+
+# ------------------------------------------------------------------ 16. refill of the injector from its reservoir
+def well_case(T, d, h, **dp):
+    return run(spec(T, mp={"diameter_nm": d, "height_nm": h}, dp=dp))
+
+
+gated = {T: well_case(T, 11.0, 6.0) for T in (77.0, 300.0)}
+chances = {T: s_["oneway"]["injector_refill"]["chance"] for T, s_ in gated.items()}
+check("16. default is gated, with a refill chance below 1e-3 at 77 and 300 K",
+      drv.param("reservoir").default == "gated" and max(chances.values()) < 1e-3
+      and all(s_["oneway"]["injector_refill"]["mode"] == "gated" for s_ in gated.values()),
+      ", ".join(f"{T:g} K {v:.2e}" for T, v in chances.items()))
+full = well_case(77.0, 11.0, 6.0, reservoir="one_voltage")
+base_, o_ = gated[77.0], full["oneway"]
+ref_ = o_["injector_refill"]
+check("16. one_voltage, 165 meV, 11 x 6 nm, 77 K: refill above 0.5, g2 far above the gated one, same n_ph and overlap",
+      ref_["chance"] > 0.5 and full["g2_0"] > 10.0 * base_["g2_0"] and full["n_ph"] == base_["n_ph"]
+      and full["hom_I"] == base_["hom_I"] and ref_["mode"] == "one_voltage" and ref_["fermi_meV"] > 0.0
+      and abs(ref_["first_meV"] + 142.2) < 1e-9,
+      f"chance {ref_['chance']:.3f}, g2 {full['g2_0']:.4f} against {base_['g2_0']:.4f}")
+check("16. p0 + p1 + p2 = 1 and eta_prep = p1 + p2 with refill",
+      abs(o_["p0"] + o_["p1"] + o_["p2"] - 1.0) < 1e-6 and abs(full["eta_prep"] - (o_["p1"] + o_["p2"])) < 1e-12)
+check("16. the two-terminal note names the levels and the cures",
+      "two terminals: the well stays full during the step and refills the injector through its p levels in"
+      in " ".join(full["notes"]) and "a smaller drive.offset_meV lowers it" in " ".join(full["notes"])
+      and "a third terminal must empty" not in " ".join(full["notes"]))
+near = well_case(77.0, 10.0, 7.0, reservoir="one_voltage", offset_meV=100.0)
+check("16. 10 x 7 nm, 77 K, offset 100 meV: refill chance below 0.02",
+      near["oneway"]["injector_refill"]["chance"] < 0.02, f"{near['oneway']['injector_refill']['chance']:.4f}")
+b_ = osm.dot_pair(dict(R.get("material", "ingaasp_inp").build({"diameter_nm": 11.0, "height_nm": 6.0}, 77.0)
+                       .solved.energies), 6.0, barrier_nm=8.0, hole_gap_factor=0.5, injector_U_factor=1.1)
+well_ = ir.Reservoir(ir.fermi_level_meV(1.2e12, 0.05, 77.0), fill_level_meV=3.0 + b_.U_inj_meV)
+rates_ = ir.refill_rates(well_, ir.places(3.0 - 0.88 * 165.0, b_.U_inj_meV, b_.inj_gap_meV, 1), b_.inj_gap_meV, 77.0)
+want = ir.refill_chance(rates_, 60.0)
+check("16. the block's chance and rates equal the module's (1e-12)",
+      abs(ref_["chance"] - want) <= 1e-12
+      and max(abs(a - 1000.0 * b) for a, b in zip(ref_["rates_per_ns"], rates_)) <= 1e-9, f"{want:.6f}")
+one_a = well_case(77.0, 11.0, 6.0, injector="one")
+one_b = well_case(77.0, 11.0, 6.0, injector="one", reservoir="one_voltage")
+check("16. injector one ignores one_voltage",
+      one_b["oneway"]["injector_refill"]["mode"] == "gated" and numbers(one_a) == numbers(one_b)
+      and one_a["oneway"]["injector_refill"] == one_b["oneway"]["injector_refill"])
 
 print(f"{_N[1]}/{_N[0]} checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

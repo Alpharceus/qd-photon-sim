@@ -835,6 +835,59 @@ def ingaasp_design(x_ga: float, height_nm: float, diameter_nm: float, T: float,
     return y, ingaasp_levels(x_ga, y, height_nm, diameter_nm, T)
 
 
+# ------------------------------------------------------------- InAs dot in InAlAs or InP
+
+INAS_HOSTS = ("InP", "InAlAs")            # InAlAs = In0.52Al0.48As, materials.AlInAs(0.48)
+INAS_HEIGHT_RANGE_NM = (1.0, 12.0)        # [A] heights searched for the target wavelength
+
+
+@lru_cache(maxsize=4096)
+def inas_levels(host: str, height_nm: float, diameter_nm: float, T: float) -> DotLevels:
+    """Levels of an InAs disk dot (island strain) buried in `host` (matrix and
+    barrier) on an InP substrate. Cached; callers must not mutate the returned
+    object."""
+    if host not in INAS_HOSTS:
+        raise ValueError(f"inas_levels: unknown host {host!r} (allowed: {', '.join(INAS_HOSTS)})")
+    h = M.binary("InP") if host == "InP" else M.AlInAs(0.48)
+    return levels(DotSystem(M.binary("InAs"), h, h, M.binary("InP"), T,
+                            DotGeometry(height_nm, 0.5 * diameter_nm, strain_model="island"), name=f"InAs/{host}"))
+
+
+@lru_cache(maxsize=1024)
+def inas_design(host: str, diameter_nm: float, T: float, target_nm: float = 1550.0) -> tuple:
+    """(height_nm, DotLevels): the height in [1, 12] nm at which the InAs dot
+    emits at target_nm at temperature T. The wavelength rises with the height.
+    ValueError when the target is outside what the height range reaches."""
+    if not (diameter_nm > 0.0 and T > 0.0 and target_nm > 0.0):
+        raise ValueError("inas_design needs diameter_nm, T and target_nm > 0")
+
+    def miss(h):
+        return inas_levels(host, h, diameter_nm, T).lambda_nm - target_nm
+
+    lo, hi = INAS_HEIGHT_RANGE_NM
+    f_lo, f_hi = miss(lo), miss(hi)
+    if f_lo > 0.0 or f_hi < 0.0:
+        raise ValueError(f"no InAs/{host} design: base {diameter_nm:g} nm at {T:g} K cannot emit at the target "
+                         f"{target_nm:g} nm (height {lo:g} to {hi:g} nm covers {f_lo + target_nm:.0f} nm to "
+                         f"{f_hi + target_nm:.0f} nm)")
+    height = float(brentq(miss, lo, hi, xtol=1e-6))
+    return height, inas_levels(host, height, diameter_nm, T)
+
+
+def shell_gaps(lv: DotLevels) -> dict:
+    """D_e, D_h (s to p) and D_e2, D_h2 (p to the lowest l = 2 level of the
+    in-plane disk problem) in meV. None for a shell that is not bound."""
+    ms, R = lv.masses, lv.system.geometry.radius_nm
+    out = {}
+    for c, V, E_z, p_bound, sp, m_in, m_out in (
+            ("e", lv.V_e, lv.E_e_z, lv.p_bound_e, lv.sp_split_e, ms["m_e_dot"], ms["m_e_matrix"]),
+            ("h", lv.V_h, lv.E_h_z, lv.p_bound_h, lv.sp_split_h, ms["m_hr_dot"], ms["m_hr_matrix"])):
+        d = finite_disk_2d(V - E_z, R, m_in, m_out, 2)
+        out[f"D_{c}"] = float(sp) if p_bound else None
+        out[f"D_{c}2"] = float(d.E_meV - d.E1_meV) if p_bound and d.E_meV is not None else None
+    return out
+
+
 # ------------------------------------------------------------------------ presets
 
 def _quaternary_Q(lambda_um: float, T: float = 300.0, label: str | None = None) -> M.Material:

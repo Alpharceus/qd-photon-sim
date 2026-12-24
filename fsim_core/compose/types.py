@@ -29,17 +29,30 @@ class EmitterModel:
     sigma_sd_ueV: float              # spectral diffusion width
     tau_sd_ns: float
     inputs: dict = field(default_factory=dict)
-    solved: Optional["SolvedDot"] = None     # level-solver dot (ingaasp_inp); None = every energy comes from presets
+    solved: Optional["SolvedDot"] = None     # level-solver dot (ingaasp_inp, inas_*); None = every energy comes from presets
 
 
 @dataclass(frozen=True)
 class SolvedDot:
-    """A dot whose composition and energies come from the level solver (EmitterModel.solved)."""
+    """A dot whose composition or height and energies come from the level solver (EmitterModel.solved)."""
     y_as: float                      # solved arsenic content
     strain: float                    # in-plane strain eps_par of the dot (negative = compressive)
     energies: dict                   # U_ee, U_hh, U_eh, D_e, D_h, B_e, B_h [meV]; empty when params is None
     params: Any = None               # turnstile.DotParams (Gamma_r = 1; the turnstile drive sets the rates)
     error: str = ""                  # why params is None (no bound p shell)
+    dot: str = "InGaAsP"             # dot material
+    host: str = "InP"                # material around the dot
+    height_nm: Optional[float] = None
+    diameter_nm: Optional[float] = None
+    shells: dict = field(default_factory=dict)   # D_e, D_e2, D_h, D_h2 [meV] (dot_levels.shell_gaps)
+    text: str = ""                   # one sentence for the notes
+
+
+def dot_height_nm(em: "EmitterModel", vals) -> Optional[float]:
+    """Height of the emitting dot: the solved dot's, else the material value height_nm (None when there is none)."""
+    if em.solved is not None and em.solved.height_nm is not None:
+        return em.solved.height_nm
+    return vals.get("height_nm")
 
 
 @dataclass(frozen=True)

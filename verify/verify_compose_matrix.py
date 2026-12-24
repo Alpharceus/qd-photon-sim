@@ -430,6 +430,9 @@ def main():
     for s, m in compat["structure_reference_material"].items():
         if s not in structs or m not in mats:
             bad_names.append(f"structure_reference_material {s}: {m}")
+    for d, m in compat.get("drive_reference_material", {}).items():
+        if d not in drives or m not in mats:
+            bad_names.append(f"drive_reference_material {d}: {m}")
     rep.add(f"compat table names only registered kinds (registry: {len(mats)} materials, {len(structs)} structures, "
             f"{len(drives)} drives, {len(solvers)} solvers)", [("table", {}, ", ".join(bad_names))] if bad_names else [], {})
     undeclared = [d for d in drives if d not in compat["auto_solver_bulk"]]
@@ -439,6 +442,10 @@ def main():
     # -------- jobs
     ref_m, ref_s, ref_d = compat["reference_material"], compat["reference_structure"], compat["reference_drive"]
     variants = {v["name"]: v for v in compat.get("variants", [])}
+    drive_ref = compat.get("drive_reference_material", {})
+
+    def ref_for(s, d):                      # reference material of a structure x drive pair
+        return drive_ref.get(d, compat["structure_reference_material"].get(s, ref_m))
     jobs = {}
 
     def add_job(m, s, d, solver="auto", over=None, tag=""):
@@ -449,9 +456,9 @@ def main():
     slice_of = {}
     for s in structs:
         for d in drives:
-            slice_of[add_job(compat["structure_reference_material"].get(s, ref_m), s, d)] = "SxD"
+            slice_of[add_job(ref_for(s, d), s, d)] = "SxD"
         for vn, v in variants.items():
-            slice_of[add_job(compat["structure_reference_material"].get(s, ref_m), s, v["drive"], over={f"drive.{k}": x for k, x in v["params"].items()}, tag=vn)] = "SxD"
+            slice_of[add_job(ref_for(s, v["drive"]), s, v["drive"], over={f"drive.{k}": x for k, x in v["params"].items()}, tag=vn)] = "SxD"
     for m in mats:
         for s in structs:
             slice_of.setdefault(add_job(m, s, ref_d), "MxS")
@@ -464,9 +471,9 @@ def main():
     solver_keys = {}
     for sv in solvers:
         for d in drives:
-            solver_keys[(sv, d)] = add_job(ref_m, ref_s, d, solver=sv)
+            solver_keys[(sv, d)] = add_job(drive_ref.get(d, ref_m), ref_s, d, solver=sv)
         for d in compat["jc_cavity_drives"]:
-            solver_keys[(sv, d, "cavity")] = add_job(ref_m, compat["jc_cavity_structure"], d, solver=sv)
+            solver_keys[(sv, d, "cavity")] = add_job(drive_ref.get(d, ref_m), compat["jc_cavity_structure"], d, solver=sv)
     if quick:
         keep = set(list(jobs)[: max(40, len(jobs) // 8)]) | set(solver_keys.values())
         jobs = {k: v for k, v in jobs.items() if k in keep}
@@ -485,7 +492,7 @@ def main():
             elif axis == "structure":
                 s, m = kind, compat["structure_reference_material"].get(kind, ref_m)
             elif axis == "drive":
-                d = kind
+                d, m = kind, drive_ref.get(kind, ref_m)
             chains = [((m, s, d), {})]
             if axis in ("material", "setup"):
                 chains += [((m, "bulk_planar", ref_d), {}), ((m, "phc_waveguide", ref_d), {}), ((m, s, "phonon_assisted"), {}), ((m, "bulk_planar", "tpe"), {}),
@@ -641,7 +648,7 @@ def main():
                         [] if r["outcome"] == "ok" else [("solver_runs", {}, f"{r['outcome']}: {r.get('detail', '')[:140]}")],
                         {"slice": "SvxD", "solver": "jc", "drive": d})
     for d in drives:
-        r = results.get(add_job(ref_m, ref_s, d)) if not quick else None
+        r = results.get(add_job(drive_ref.get(d, ref_m), ref_s, d)) if not quick else None
         if r is None:
             continue
         want = compat["auto_solver_bulk"].get(d)

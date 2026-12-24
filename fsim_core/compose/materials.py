@@ -12,7 +12,7 @@ band, E_LO) are imported at load time, not copied.
 Conventions: rates 1/ns, energies meV, hbar = 6.582e-4 meV ns; gamma* is the
 repo convention (coherence decays at (Gamma + gamma*)/2, so a measured excess
 Lorentzian FWHM of W gives gamma* = W / hbar). The gamma*(T) model is linear by
-default (lo_phonon for ingaasp_inp), gamma*(4 K) + a_ac (T - 4 K), clipped at 0, with no LO-phonon term. devlib-p10e adds the switch
+default (lo_phonon for ingaasp_inp and the two solved InAs dots), gamma*(4 K) + a_ac (T - 4 K), clipped at 0, with no LO-phonon term. devlib-p10e adds the switch
 `gamma_T_model = "lo_phonon"`: the TOTAL non-resonant width of spectral.gamma_of_T,
 Gamma(T) = Gamma0 + a_ac T + b_LO / (exp(E_LO/kT) - 1) with Gamma0 = gamma*(4 K) read as the T -> 0 width, a_ac the
 slope and (b_LO_meV, E_LO_meV) the LO constants of the entry; gamma* = Gamma(T)/hbar (width_kind = "total": right for
@@ -147,6 +147,19 @@ _DOT_HELP = {
     "lambda_nm": r"TARGET emission wavelength $\lambda$ of the InGaAsP/InP dot: the arsenic content is solved to reach it.",
     "l_xy_nm": r"In-plane Gaussian confinement length $\ell_{xy}$: 0 = from the level solver; $> 0$ pins it.",
     "l_z_nm": r"Growth-axis Gaussian confinement length $\ell_z$: 0 = from the level solver; $> 0$ pins it.",
+}
+
+# the same for the InAs dots whose height is solved (yaml `inas_host:`); they have no x_ga
+_INAS_HELP = {
+    "lambda_nm": r"TARGET emission wavelength $\lambda$; the dot height is solved to reach it when height_nm = 0.",
+    "height_nm": r"Height $h$ of the InAs dot. 0 = solved for the target wavelength; $> 0$ = entered, and the wavelength "
+                 r"follows from the level solver.",
+    "diameter_nm": r"Base diameter $d$ of the InAs dot. Published 1550 nm dots are 24 to 65 nm wide (arXiv:2011.09198), on "
+                   r"average 39 to 62 nm (arXiv:2509.02320).",
+    "T_design_K": r"Design temperature $T_{\mathrm{des}}$: 0 = solve the height at the run temperature; otherwise "
+                  r"solve at $T_{\mathrm{des}}$ and let the wavelength shift at the run temperature (level solver).",
+    "l_xy_nm": _DOT_HELP["l_xy_nm"],
+    "l_z_nm": _DOT_HELP["l_z_nm"],
 }
 
 # EmitterModel field -> contributing parameter names (for EmitterModel.inputs)
@@ -327,16 +340,71 @@ class SolvedDotMaterial(DataMaterial):
         l_xy, l_z = float(g("l_xy_nm")), float(g("l_z_nm"))
         phonon = replace(em.phonon, l_xy_nm=l_xy if l_xy > 0.0 else lv.l_xy_nm, l_z_nm=l_z if l_z > 0.0 else lv.l_z_nm)
         strain = _materials.mismatch(lv.system.dot, lv.system.substrate, T)
-        try:
-            params = _turnstile.dot_params_from_levels(lv, dE_Xminus_meV=float(g("dE_Xminus_meV")),
-                                                       E_b_meV=float(g("E_b_meV")))
-            energies = {n: getattr(params, n) for n in ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e", "B_h")}
-            solved = SolvedDot(y, strain, energies, params)
-        except ValueError as exc:                    # only the turnstile needs the shells: it raises this
-            solved = SolvedDot(y, strain, {}, None, str(exc))
+        energies, params, error = _turnstile_energies(lv, g, "InGaAsP/InP")
+        solved = SolvedDot(y, strain, energies, params, error, height_nm=h, diameter_nm=d)
         dot_in = "+".join(("material.x_ga", "height_nm", "diameter_nm", "T_design_K", "lambda_nm"))
         inputs = {**em.inputs, "E_X_meV": dot_in, "lambda_nm": dot_in, "solved": dot_in + "+dE_Xminus_meV+E_b_meV",
                   "phonon": em.inputs["phonon"] + "+x_ga+height_nm+diameter_nm+T_design_K+lambda_nm"}
+        return replace(em, E_X_meV=E_X, lambda_nm=lam, phonon=phonon, solved=solved, inputs=inputs)
+
+
+def _turnstile_energies(lv, g, name: str) -> tuple:
+    """(energies, DotParams, error) of a level-solved dot; without a bound p shell the first two are empty."""
+    try:
+        params = _turnstile.dot_params_from_levels(lv, dE_Xminus_meV=float(g("dE_Xminus_meV")),
+                                                   E_b_meV=float(g("E_b_meV")), name=name)
+    except ValueError as exc:                    # only the turnstile needs the shells: it raises this
+        return {}, None, str(exc)
+    return {n: getattr(params, n) for n in ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e", "B_h")}, params, ""
+
+
+@dataclass(frozen=True)
+class InAsDotMaterial(DataMaterial):
+    """InAs dot in In0.52Al0.48As or InP (`inas_host`): the dot height is solved for the target wavelength (or entered)
+    and the confinement lengths, transition energy and turnstile energies come from dot_levels (unmeasured dot)."""
+    inas_host: str = "InP"
+
+    def build(self, vals: dict, T_K: float) -> EmitterModel:
+        vals = vals or {}
+
+        def g(n):
+            return vals.get(n, self.param(n).default)
+
+        em = super().build(vals, T_K)
+        T, host = float(T_K), self.inas_host
+        h, d = float(g("height_nm")), float(g("diameter_nm"))
+        T_des, lam = float(g("T_design_K")), float(g("lambda_nm"))
+        if not h >= 0.0:
+            raise ValueError(f"{self.kind}: height_nm must be >= 0, got {h}")
+        if not d > 0.0:
+            raise ValueError(f"{self.kind}: diameter_nm must be > 0, got {d}")
+        if not T_des >= 0.0:
+            raise ValueError(f"{self.kind}: T_design_K must be >= 0, got {T_des}")
+        E_X = em.E_X_meV
+        if h > 0.0:
+            lv = _dot_levels.inas_levels(host, h, d, T)
+            E_X, lam = 1.0e3 * lv.E_X_eV, lv.lambda_nm
+            size = f"height {h:.2f} nm entered, base {d:g} nm, emission {lam:.0f} nm"
+        else:
+            h, lv = _dot_levels.inas_design(host, d, T_des if T_des > 0.0 else T, lam)
+            size = f"height {h:.2f} nm solved for {lam:.0f} nm, base {d:g} nm"
+            if T_des > 0.0 and T_des != T:
+                lv = _dot_levels.inas_levels(host, h, d, T)
+                E_X = 1.0e3 * lv.E_X_eV
+                lam = HC_MEV_NM / E_X
+                size += f" at {T_des:g} K (emission {lam:.0f} nm at {T:g} K)"
+        l_xy, l_z = float(g("l_xy_nm")), float(g("l_z_nm"))
+        phonon = replace(em.phonon, l_xy_nm=l_xy if l_xy > 0.0 else lv.l_xy_nm, l_z_nm=l_z if l_z > 0.0 else lv.l_z_nm)
+        strain = _materials.mismatch(lv.system.dot, lv.system.substrate, T)
+        energies, params, error = _turnstile_energies(lv, g, f"InAs/{host}")
+        where = "In0.52Al0.48As on InP" if host == "InAlAs" else "InP"
+        text = (f"InAs dot in {where} (calculated levels; no dot of this design has been measured): {size}, strain "
+                f"{100.0 * strain:.2f} %")
+        solved = SolvedDot(1.0, strain, energies, params, error, dot="InAs", host=host, height_nm=h, diameter_nm=d,
+                           shells=_dot_levels.shell_gaps(lv), text=text)
+        dot_in = "+".join(("material.height_nm", "diameter_nm", "T_design_K", "lambda_nm"))
+        inputs = {**em.inputs, "E_X_meV": dot_in, "lambda_nm": dot_in, "solved": dot_in + "+dE_Xminus_meV+E_b_meV",
+                  "phonon": em.inputs["phonon"] + "+height_nm+diameter_nm+T_design_K+lambda_nm"}
         return replace(em, E_X_meV=E_X, lambda_nm=lam, phonon=phonon, solved=solved, inputs=inputs)
 
 
@@ -345,8 +413,12 @@ def build_entries(path: str = DATA_PATH) -> list:
     data = load_data(path)
     out = []
     for kind, m in data["materials"].items():
-        dot = m.get("dot")                             # extra params: a level-solved dot (SolvedDotMaterial)
-        specs = [_spec_from_leaf(n, m["params"][n], _DOT_HELP.get(n) if dot else None) for n in _PARAMS]
+        dot = m.get("dot")                             # extra params: a level-solved dot (SolvedDot/InAsDotMaterial)
+        host = m.get("inas_host")                      # InAs dot: the height is solved, not the composition
+        if host is not None and host not in _dot_levels.INAS_HOSTS:
+            raise ValueError(f"{kind}: unknown inas_host {host!r} (allowed: {', '.join(_dot_levels.INAS_HOSTS)})")
+        helps = _INAS_HELP if host else _DOT_HELP if dot else {}
+        specs = [_spec_from_leaf(n, m["params"][n], helps.get(n)) for n in _PARAMS]
         # devlib-p10e: the optional LO coupling lives in a separate `lo_phonon:` yaml section (the `params:` block
         # keeps exactly the core parameter set); entries without it get "no LO coupling"
         specs += [_spec_from_leaf(n, m.get("lo_phonon", {}).get(n, _OPTIONAL[n])) for n in _OPT_PARAMS]
@@ -356,9 +428,10 @@ def build_entries(path: str = DATA_PATH) -> list:
         enums = _ENUMS
         if "gamma_T_model" in m:                       # per-kind default of the dephasing temperature model
             enums = tuple(replace(p, default=m["gamma_T_model"]) if p.name == "gamma_T_model" else p for p in _ENUMS)
-        specs += [_spec_from_leaf(n, dot[n]) for n in _DOT_PARAMS] if dot else []
-        cls = SolvedDotMaterial if dot else DataMaterial
-        out.append(cls(kind=kind, label=m["label"], summary=m["summary"],
+        specs += [_spec_from_leaf(n, dot[n], helps.get(n)) for n in _DOT_PARAMS
+                  if not (host and n == "x_ga")] if dot else []
+        cls = InAsDotMaterial if host else SolvedDotMaterial if dot else DataMaterial
+        out.append(cls(**({"inas_host": host} if host else {}), kind=kind, label=m["label"], summary=m["summary"],
                        params=tuple(specs) + (_BLINK,) + enums, refs=tuple(m.get("refs", ())),
                        status="ready", varshni=m["varshni"],
                        provides=frozenset({"X", "XX", "X+", "X-"})))

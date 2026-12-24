@@ -95,6 +95,7 @@ from .. import resonant_source as rs
 from ..spectral import KB
 from . import filterhook as _filterhook
 from . import rates as _rates_mod
+from .onehole_drive import OneHoleSolver
 from .oneway_drive import OneWaySolver
 from .turnstile_drive import TurnstileSolver
 from .registry import Solver, get as _get, kinds as _kinds, register
@@ -107,7 +108,16 @@ _UNSUPPORTED_NEEDS = {
     "two_colour": "two-colour drives are not implemented",
 }
 _TURNSTILE_ONLY = "a turnstile (bias-cycle) plan runs only on the 'turnstile' solver"
-_ONEWAY_ONLY = "a one-way plan runs only on the 'oneway' solver"
+# plan.inputs key of a drive with its own cycle -> (its solver, the refusal of every other solver)
+_OWN_CYCLE = {key: (key, f"a {word} plan runs only on the '{key}' solver")
+              for key, word in (("oneway", "one-way"), ("onehole", "one-hole"))}
+
+
+def _own_cycle(plan):
+    """(solver name, refusal) of a plan with its own cycle, else None."""
+    return next((v for key, v in _OWN_CYCLE.items() if key in plan.inputs), None)
+
+
 _HOM_TOL = 1e-6                    # [A] numerical choice for the Richardson-converged HOM integral
 _HOM_DOUBLINGS = 5
 
@@ -352,8 +362,9 @@ class RateSolver(Solver):
     def supports(self, plan, em, rt):
         if "turnstile" in plan.inputs:
             return False, _TURNSTILE_ONLY
-        if "oneway" in plan.inputs:
-            return False, _ONEWAY_ONLY
+        own = _own_cycle(plan)
+        if own:
+            return False, own[1]
         if plan.family == "coherent":
             return False, ("rate equations cannot describe Rabi oscillation / coherent drive "
                            "(pulse_counting validity guard); use lindblad")
@@ -758,8 +769,9 @@ class IncoherentLindbladSolver(Solver):
     def supports(self, plan, em, rt):
         if "turnstile" in plan.inputs:
             return False, _TURNSTILE_ONLY
-        if "oneway" in plan.inputs:
-            return False, _ONEWAY_ONLY
+        own = _own_cycle(plan)
+        if own:
+            return False, own[1]
         if plan.family not in ("incoherent", "electrical"):
             return False, "incoherent / electrical drives only; use lindblad for coherent drives"
         bad = _bad_needs(plan)
@@ -1024,8 +1036,9 @@ class JCSolver(Solver):
     def supports(self, plan, em, rt):
         if "turnstile" in plan.inputs:
             return False, _TURNSTILE_ONLY
-        if "oneway" in plan.inputs:
-            return False, _ONEWAY_ONLY
+        own = _own_cycle(plan)
+        if own:
+            return False, own[1]
         if getattr(rt, "kappa_ns", None) is None or getattr(rt, "g_ns", 0.0) <= 0.0:
             return False, "jc needs a cavity mode (kappa and g)"
         for n in sorted(plan.needs):
@@ -1350,26 +1363,29 @@ class JCSolver(Solver):
 
 
 # ---------------------------------------------------------------- registry + select
-for _s in (RateSolver(), LindbladSolver(), IncoherentLindbladSolver(), JCSolver(), TurnstileSolver(), OneWaySolver()):
+for _s in (RateSolver(), LindbladSolver(), IncoherentLindbladSolver(), JCSolver(), TurnstileSolver(), OneWaySolver(),
+           OneHoleSolver()):
     register(_s)
 from . import polaron as _polaron  # noqa: E402,F401  (registers the "polaron" solver, P9)
 
 
 def select(plan, em, rt, requested="auto", want_hom=True):
     """-> (solver | None, issues). Explicit solver wins if it supports the plan, else an issue (None).
-    auto: one-way plans go only to the oneway solver; turnstile plans go to the turnstile solver before any other rule; phonon-needing plans go to a registered solver with handles_phonons (polaron; if it cannot run
+    auto: one-way and one-hole plans go only to their own solver; turnstile plans go to the turnstile solver before any other rule; phonon-needing plans go to a registered solver with handles_phonons (polaron; if it cannot run
     the plan the issues start with "needs P9 polaron solver" and list its reason); coherent pulsed resonant plans go to jc when rt.jc_recommended (strong
     coupling or 4g/kappa > 0.5), else lindblad; incoherent / electrical pulsed plans go to
     lindblad_incoherent (rate when want_hom is False or lindblad_incoherent cannot run, e.g. cap-2);
     cw incoherent to rate."""
     names = _kinds("solver")
     issues = []
-    if "oneway" in plan.inputs:
-        if requested not in (None, "auto", "oneway"):
-            return None, [f"solver {requested!r} cannot run this plan: {_ONEWAY_ONLY}"]
-        s = _get("solver", "oneway")
+    own = _own_cycle(plan)
+    if own:
+        name, refusal = own
+        if requested not in (None, "auto", name):
+            return None, [f"solver {requested!r} cannot run this plan: {refusal}"]
+        s = _get("solver", name)
         ok, why = s.supports(plan, em, rt)
-        return (s, issues) if ok else (None, [f"oneway: {why}"])
+        return (s, issues) if ok else (None, [f"{name}: {why}"])
     if requested not in (None, "auto"):
         if requested not in names:
             return None, [f"solver {requested!r} is not registered (registered: {names})"

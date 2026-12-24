@@ -12,6 +12,10 @@ Two refill models: "layer" (default) computes the refill time and the stored pho
 dot (fsim_core/hole_layer.py), "fixed" takes the entered time. The injector holds two electrons, or one (the second
 removed through a drain level, oneway_source.emptied_injector).
 
+The reservoir well that fills the injector can refill it through its higher levels during the steps
+(fsim_core/injector_reservoir.py); a third terminal that empties the well ("gated") or a smaller offset lowers that
+chance, which is counted as a second photon.
+
 Flow: the drive planner (drives.py) puts the raw parameters in plan.inputs["oneway"]; engine._prepare calls `resolve`,
 which builds the DotPair, the clock, the cavity and the carrier distributions (plan.inputs["oneway_resolved"]);
 `OneWaySolver` runs `run_source` (overlap, photons) and `count` (g2) on them.
@@ -26,6 +30,7 @@ import math
 from dataclasses import replace
 
 from .. import hole_layer as hl
+from .. import injector_reservoir as ir
 from .. import oneway_cavity as ow
 from .. import oneway_source as osm
 from .. import swept_cavity as sc
@@ -50,14 +55,15 @@ _REFILL_RANGE = "15 to 160 ps"
 _REFILL_REFS = ("Yan et al., arXiv:2212.10749; Loebl et al., arXiv:1911.11784; Suzuki et al., arXiv:1808.07527")
 _ABS_DENSITY_CM2 = 1.3e17                      # [E] layer absorption: E_X n / this x patch area / mode area
 _MODE_AREA_UM2 = 0.3                           # [E]
-_RESERVOIR_NOTE = ("one-way: the electron contact must be a thin well whose band bottom lies just under the injector's "
-                   "levels, and the injector must wait about 165 meV below resonance during the fill; a plain contact would refill "
-                   "it within 40 ps")
+_FILL_LEVEL_MEV = 3.0                          # [A] first injector level above the well's band edge during the fill
+_LEVER = 0.88                                  # [E] layer stack: share of offset_meV by which that level drops in the step
+_WELL_MASS = 0.05                              # [A] electron mass of the reservoir well
 _LAYER_OFFSET_NM = 2.0                         # half the layer width: centre distance = height / 2 + spacer + this
 _PARAM_NAMES = ("drain", "edge_meV", "fill_ps", "layer_patch_nm", "set_ps", "refill_model", "layer_density_cm2",
                 "layer_spacer_nm", "level_order", "lo_phonons", "injector", "residue", "Q_closed", "f_rep_MHz",
                 "steps", "hold_ps", "barrier_nm", "injector_U_factor", "refill_ps", "hole_gap_factor", "extra_width_meV",
-                "noise_cutoff_meV", "leak_ueV", "open_rise_ps", "shift_meV", "shift_ps", "hole_contact_ns", "mixture")
+                "noise_cutoff_meV", "leak_ueV", "open_rise_ps", "shift_meV", "shift_ps", "hole_contact_ns", "mixture",
+                "reservoir", "depletion_meV", "well_density_cm2", "offset_meV")
 
 
 # ------------------------------------------------------------------ parameters
@@ -99,6 +105,18 @@ def params() -> list:
            lo=2.0, hi=30.0, visible_if={"injector": ["one"], "drain": ["edge"]}),
         _P("residue", "1", 3e-3, r"p_{\mathrm{res}}", "Chance that the second electron was not removed.", lo=1e-6,
            hi=0.1, scale="log", visible_if={"injector": ["one"]}),
+        _P("reservoir", "", "gated", r"\mathrm{res}",
+           "What the reservoir well does during the step: a third terminal empties it after the fill (gated: three "
+           "terminals), or it stays full (one_voltage: two terminals) and can refill the injector through its p, d and f "
+           "levels.", choices=("gated", "one_voltage"), visible_if={"injector": ["two"]}),
+        _P("depletion_meV", "meV", 200.0, r"E_{\mathrm{dep}}",
+           "Gated: Fermi level this far below the band edge of the well during the step. About 40 meV is enough at 77 K, "
+           "60 to 80 at 150 K, 110 to 130 at 230 K, 160 to 200 at 300 K.", lo=0.0, hi=400.0),
+        _P("well_density_cm2", "cm^-2", 1.2e12, r"n_{\mathrm{well}}", "Electron density of the filled reservoir well.",
+           lo=1e11, hi=5e12, scale="log"),
+        _P("offset_meV", "meV", 165.0, r"\Delta_{\mathrm{off}}",
+           "How far the injector waits below resonance during the fill. With two terminals the smallest refill is found "
+           "near 80 to 100 meV in narrow dots.", lo=40.0, hi=250.0),
         _P("Q_closed", "1", 8e5, r"Q_{\mathrm{cl}}",
            r"Quality factor $Q_{\mathrm{cl}}$ of the cavity with the output closed; the TOTAL internal loss is "
            r"$E_X/Q_{\mathrm{cl}}$, including the absorption of the hole layer.", lo=1e4, hi=1e8, scale="log"),
@@ -315,6 +333,17 @@ class OneWaySolver(Solver):
                 p_e, ratio = osm.emptied_injector(bare, drain, float(p["residue"]), edge_meV=edge)
             else:
                 p_e = osm.shell_numbers(bare.U_inj_meV, bare.inj_gap_meV, T, 2)
+            # refill of the injector from its reservoir well during the steps
+            one_e = r["electrons"] == 1
+            gated = one_e or p["reservoir"] == "gated"
+            first = (-float(p["edge_meV"]) if one_e and p["drain"] == "edge"
+                     else _FILL_LEVEL_MEV - _LEVER * float(p["offset_meV"]))
+            fermi = (-float(p["depletion_meV"]) if gated
+                     else ir.fermi_level_meV(float(p["well_density_cm2"]), _WELL_MASS, T))
+            well = ir.Reservoir(fermi, fill_level_meV=_FILL_LEVEL_MEV + bare.U_inj_meV)
+            levels = ir.places(first, bare.U_inj_meV, bare.inj_gap_meV, electrons_left=0 if one_e else 1)
+            res_rates = ir.refill_rates(well, levels, bare.inj_gap_meV, T)
+            r_in = ir.refill_chance(res_rates, r["steps"] * clock.hold_ps)
             refill = float(p["refill_ps"])
             if layered:
                 src = hl.layer_source(
@@ -351,9 +380,13 @@ class OneWaySolver(Solver):
             kept = math.exp(-r["steps"] * clock.hold_ps / (r["electron_dwell_ns"] * 1000.0))
             photons *= kept
 
+        # [DR] upper value: every electron that enters from the reservoir is counted as a second photon
+        p1, p2 = cnt.p1 * (1.0 - r_in), cnt.p2 + r_in * cnt.p1
+        mean = p1 + 2.0 * p2
         g2_sig = cnt.g2
-        mean = cnt.p1 + 2.0 * cnt.p2
-        F_counted = (cnt.p1 + 4.0 * cnt.p2 - mean**2) / mean if mean > 0.0 else float("nan")
+        if r_in > 0.0 and mean > 0.0:
+            g2_sig = (cnt.g2 * (cnt.p1 + 2.0 * cnt.p2) ** 2 + 2.0 * r_in * cnt.p1) / mean**2
+        F_counted = (p1 + 4.0 * p2 - mean**2) / mean if mean > 0.0 else float("nan")
         bg = float(plan.inputs.get("bg_frac", 0.0) or 0.0)
         g2 = 1.0 - (1.0 - bg) ** 2 * (1.0 - g2_sig) if bg > 0.0 else g2_sig
 
@@ -374,17 +407,26 @@ class OneWaySolver(Solver):
             notes += [f"one-way: {n}" for n in src.notes]
         if not lo:
             notes.append("one-way: LO phonons are switched off in the electron hop; g2 above 100 K is then too low")
-        one_e = r["electrons"] == 1
         if one_e and p["drain"] == "edge":
             notes.append("one-way: the injector starts with one electron; the second leaves through the band edge of the "
                          f"emptied reservoir well (rates differ by a factor {ratio:.3g}). This needs a third terminal, a "
-                         "back gate; a design on paper")
+                         f"back gate; a design on paper. The injector takes another electron from that well in {r_in:.2g} "
+                         "of the cycles; g2 includes this")
         elif one_e:
             notes.append("one-way: the injector starts with one electron; the second leaves through a drain level aligned "
                          f"with it (rates differ by a factor {ratio:.3g}), an ideal case without a worked-out layer stack")
         else:
-            notes.append(_RESERVOIR_NOTE)
-            if g2_sig > 0.02:
+            if gated:
+                notes.append("one-way: the electron contact is a thin well that a third terminal must empty after the fill "
+                             f"(Fermi level {float(p['depletion_meV']):g} meV below its band edge); the injector then takes "
+                             f"another electron in {r_in:.2g} of the cycles. With two terminals the full well refills the "
+                             "injector through its higher levels: see drive.reservoir = one_voltage")
+            else:
+                shell = "spdf"[max(range(len(res_rates)), key=res_rates.__getitem__)]
+                notes.append("one-way: two terminals: the well stays full during the step and refills the injector through "
+                             f"its {shell} levels in {r_in:.3g} of the cycles; g2 includes this. A third terminal "
+                             "(drive.reservoir = gated) or a smaller drive.offset_meV lowers it")
+            if cnt.g2 > 0.02:
                 smaller = (", or a smaller injector dot (drive.injector_U_factor about 1.1)"
                            if float(p["injector_U_factor"]) < 1.05 else "")
                 notes.append("one-way: an optical phonon lets a second electron in at this temperature; drive.injector = "
@@ -449,7 +491,9 @@ class OneWaySolver(Solver):
             lock_meV=pair.lock_meV, per_hole_meV=pair.per_hole_meV, per_electron_meV=pair.per_electron_meV,
             tunnel_meV=pair.tunnel_meV, tunnel_pair_meV=r["tunnel_pair_meV"], barrier_nm=float(p["barrier_nm"]),
             height_nm=r["height_nm"], p_electrons=list(p_e[:6]), p_holes=list(p_h[3:11]),
-            p0=cnt.p0, p1=cnt.p1, p2=cnt.p2, mean_photon_time_ps=cnt.mean_photon_time_ps, g2=g2_sig,
+            p0=cnt.p0, p1=p1, p2=p2,
+            injector_refill={"chance": r_in, "rates_per_ns": [1000.0 * v for v in res_rates], "fermi_meV": fermi,
+                             "first_meV": first, "mode": "gated" if gated else "one_voltage"}, mean_photon_time_ps=cnt.mean_photon_time_ps, g2=g2_sig,
             overlap=res.overlap, photons=photons, photons_one_state=res.photons,
             refill_model=p["refill_model"], level_order=p["level_order"] if layered else None,
             layer_density_cm2=r["layer"].density_cm2 if layered else None,
@@ -471,7 +515,7 @@ class OneWaySolver(Solver):
             layer_absorption_ueV=r["absorption_ueV"], period_ns=r["period_ns"], hole_dwell_ns=r["hole_dwell_ns"],
             refill_ps=refill, g_ueV=cavity.g_ueV, kappa_out_ueV=cavity.kappa_out_ueV,
             loss_ueV=cavity.kappa_int_ueV, leak_ueV=cavity.kappa_closed_ueV, mixture=p["mixture"])
-        extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": cnt.p1 + cnt.p2, "g2_signal": g2_sig,
+        extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,
                  "F_counted": F_counted, "oneway": turnstile_drive._json(info), "notes": notes}
         return SolverResult(g2_0=float(g2), n_ph=float(photons), I_single=float(res.overlap), inversion=None,
                             extra=extra, valid=not reasons, reasons=tuple(reasons))

@@ -1,0 +1,486 @@
+"""Electrical one-hole-per-cycle drive ("electrical_one_hole") of the composable engine: parameters, `pair_of`,
+`resolve` and the `onehole` solver. The physics is fsim_core/onehole_source.py (stored electrons, hole hop, photon,
+closed cavity, loading of the injector, overlap); this module only wires a level-solved InAs dot, the cavity and the
+engine's rates into it.
+
+A dot B keeps two or six electrons through an always-on contact. A small flat InAs dot A (the injector, in the same
+barrier material) is filled from a p-type well, left with exactly one or two holes, and passes one of them to B through a
+thin barrier whose thickness follows from the entered hop time. The photon is stored in the closed cavity and released
+by the clock; a removal step then clears a hole left in B. A third terminal empties the well during the step.
+
+Flow: the drive planner (drives.py) puts the raw parameters in plan.inputs["onehole"]; engine._prepare calls `resolve`,
+which builds the geometry (`pair_of`), checks the cavity (plan.inputs["onehole_resolved"]); `OneHoleSolver` runs the
+cycle.
+
+[A] The closed cavity quality factor, the electrically opened output, the contact, relaxation and hop times and the
+barrier geometry are assumptions; no such device has been made. Energies meV, times ps, lengths nm unless a name says
+otherwise.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, replace
+
+from scipy.optimize import brentq
+
+from .. import dot_levels
+from .. import injector_reservoir as ir
+from .. import onehole_source as oh
+from .. import oneway_source as osm
+from .. import swept_cavity as sc
+from .. import turnstile as ts
+from ..lindblad import HBAR_MEV_NS
+from . import turnstile_drive
+from .params import ParamSpec
+from .registry import Solver
+from .types import DrivePlan, SolverResult
+
+MECHANISM = "one-hole"
+SUMMARY = ("One hole per clock cycle tunnels from a small injector dot into an InAs dot that keeps two or six "
+           "electrons. The photon goes into a closed cavity, a new s electron blocks reabsorption, and a slow "
+           "electrical opening releases it. Model calculation; no such device has been made.")
+
+_SOURCE = "one-hole source model default [A]"
+_HBAR_UEV_NS = HBAR_MEV_NS * 1000.0            # ueV ns: rates of the engine -> energies of the core
+_LENS = {"U_ee": 0.29, "U_eh": 0.43, "U_hh": 0.70}   # [E] lens-shaped over flat-disk Coulomb energies, minus 1
+_MONOLAYER_NM = 0.2935                         # nm, one atomic layer
+_DEEPER_MEV = 200.0                            # meV, deeper wells of the second barrier figure
+_B_RANGE_NM = (0.5, 15.0)                      # [A] barrier thicknesses searched
+_B_START_NM = 3.3                              # [A] first guess of the barrier
+_FILL_PS = 200.0                               # [A] fill of the injector in the cycle length
+_WINDOW = 8.0                                  # [A] photons are counted 8 hbar / (open width) past the opening
+_WELL_EDGE_MEV = -60.0                         # [A] first level of the injector relative to the well's band edge
+_WELL_MASS_RATIO = 1.8                         # [E] well mass / dot mass of a hole
+_FILL_LEVEL_MEV = 3.0                          # [A] level above the band edge during the fill
+_SURPLUS = 0.01                                # surplus of the loading (onehole_source.loading)
+_PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm", "hop_ps", "contact_ps", "relax_ps",
+                "extra_width_meV", "lens_share", "hole_gap_factor", "fermi_offset_meV", "step_ps", "hold_ps",
+                "removal_ps", "depletion_meV", "auger_ps", "Q_closed", "leak_ueV", "open_rise_ps", "f_rep_MHz")
+
+
+# ------------------------------------------------------------------ parameters
+def _P(name, unit, default, tex, help, *, lo=None, hi=None, scale="lin", choices=None, tag="A", source=_SOURCE):
+    return ParamSpec(name, unit, default, lo=lo, hi=hi, scale=scale, tag=tag, source=source, help=help, tex=tex,
+                     choices=choices, sweepable=choices is None)
+
+
+def params() -> list:
+    """ParamSpecs of the one-hole source (the detector inputs irf_ps and bg_frac are added by drives.py)."""
+    return [
+        _P("stored", "", "6", r"N_{\mathrm e}",
+           "Electrons the dot keeps: a full s and p shell (6) or a full s shell (2).", choices=("6", "2")),
+        _P("holes", "", "two", r"N_{\mathrm h}",
+           "Holes prepared in the injector. One of them hops; with two, the second is held back by the charging "
+           "energy.", choices=("two", "one")),
+        _P("injector_diameter_nm", "nm", 20.0, r"D_{\mathrm A}",
+           "Base of the injector dot. 15 to 20 nm loads reliably and locks the second hole; an injector as wide as a "
+           "38 nm dot does neither.", lo=10.0, hi=40.0),
+        _P("injector_height_nm", "nm", 2.5, r"h_{\mathrm A}", "Height of the injector dot. It must be clearly flatter than the optical dot, or electrons enter it.", lo=1.0,
+           hi=6.0),
+        _P("hop_ps", "ps", 5.0, r"\tau_{\mathrm{hop}}",
+           "Time of the hole's hop from the injector in resonance. The barrier thickness that gives it is computed.",
+           lo=0.5, hi=200.0, scale="log"),
+        _P("contact_ps", "ps", 5.0, r"\tau_{\mathrm c}",
+           "Time in which the always-on contact moves one electron into a free place.", lo=0.5, hi=200.0, scale="log"),
+        _P("relax_ps", "ps", 4.0, r"\tau_{\mathrm{ps}}",
+           "Time in which a p electron drops into an empty s place. 4 ps from one measured line width of a GaAs-based "
+           "dot (Loebl et al., arXiv:1810.00891).", lo=0.5, hi=200.0, scale="log", tag="E",
+           source="Loebl et al., arXiv:1810.00891 [E]"),
+        _P("extra_width_meV", "meV", 0.6, r"w_{\mathrm{inj}}",
+           "Extra full width of the hop's resonance, the same assumption as in the one-way drive. A wider resonance "
+           "lets the second hole through more easily.", lo=0.0, hi=5.0),
+        _P("lens_share", "1", 0.6, r"s_{\mathrm{lens}}",
+           "Coulomb energies between the level solver's flat disk (0) and the published values of a lens-shaped dot "
+           "(1: U_ee x 1.29, U_eh x 1.43, U_hh x 1.70; Gong et al., arXiv:0708.3469).", lo=0.0, hi=1.2, tag="E",
+           source="Gong et al., arXiv:0708.3469 [E]"),
+        _P("hole_gap_factor", "1", 0.65, r"f_{\Delta_h}",
+           "Factor on the level solver's hole shell gaps (published over solved at 25 nm: 0.66).", lo=0.3, hi=1.0,
+           tag="E", source="published over solved hole shell gap at 25 nm [E]"),
+        _P("fermi_offset_meV", "meV", 0.0, r"x_{\mathrm F}",
+           "Fermi level of the n-type layer above the last stored electron. 0 = the value with the most photons.",
+           lo=0.0, hi=200.0),
+        _P("step_ps", "ps", 0.0, r"t_{\mathrm{step}}",
+           "Length of the step in which the hole hops and the photon is made. 0 = the length with the most photons.",
+           lo=0.0, hi=300.0),
+        _P("hold_ps", "ps", 15.0, r"t_{\mathrm{hold}}", "Pause between the step and the opening.", lo=0.0, hi=200.0),
+        _P("removal_ps", "ps", 100.0, r"t_{\mathrm{rem}}",
+           "Removal step: the line returns to the open cavity so that a hole left in the dot cannot make a photon in "
+           "the next cycle. 0 = no removal.", lo=0.0, hi=500.0),
+        _P("depletion_meV", "meV", 200.0, r"E_{\mathrm{dep}}",
+           "How far below its band edge the Fermi level of the injector's p-type well lies during the step. About "
+           "45 meV is enough at 77 K and 150 meV at 150 K. A negative value is a well that stays full, as with only "
+           "two terminals: the injector then refills in most cycles.", lo=-20.0, hi=400.0),
+        _P("auger_ps", "ps", 0.0, r"\tau_{\mathrm{Aug}}",
+           "Auger loss time of the hole with the stored electrons. 0 = no Auger loss; not measured for six electrons.",
+           lo=0.0, hi=10000.0),
+        _P("Q_closed", "1", 8e5, r"Q_{\mathrm{cl}}",
+           r"Quality factor $Q_{\mathrm{cl}}$ of the cavity with the output closed; the TOTAL internal loss is "
+           r"$E_X/Q_{\mathrm{cl}}$.", lo=1e4, hi=1e8, scale="log"),
+        _P("leak_ueV", "ueV", 0.2, r"\hbar\kappa_{\mathrm{cl}}", "Output leak while the cavity is closed.", lo=0.0,
+           hi=50.0),
+        _P("open_rise_ps", "ps", 50.0, r"t_{\mathrm{open}}", "Opening time of the output.", lo=0.0, hi=1000.0),
+        _P("f_rep_MHz", "MHz", 500.0, r"f_{\mathrm{rep}}",
+           "Clock rate. The cycle (fill, loading, step, pause, opening, removal) must fit into the period.", lo=1.0,
+           hi=5000.0, scale="log"),
+    ]
+
+
+def plan_inputs(g) -> dict:
+    """Raw one-hole parameters read through the drive's getter `g`."""
+    return {n: g(n) for n in _PARAM_NAMES}
+
+
+# ------------------------------------------------------------------ geometry
+def _refuse(msg):
+    """A clean refusal: SolverUnavailable is a ValueError, so callers that expect either get it."""
+    from .solvers import SolverUnavailable          # solvers imports this module
+    raise SolverUnavailable(f"one-hole source: {msg}")
+
+
+@dataclass(frozen=True)
+class Geometry:
+    """Both dots, the barrier between them and the energies; no cavity needed."""
+    host: str
+    height_nm: float
+    diameter_nm: float
+    injector_height_nm: float
+    injector_diameter_nm: float
+    barrier_nm: float
+    barrier_deep_nm: float
+    monolayer_factor: float
+    tunnel_ueV: float
+    hop_width_meV: float
+    distance_nm: float
+    holes: int
+    U_hh_injector: float
+    V_hh: float
+    L1: float
+    L2: float
+    attraction: tuple
+    dot: oh.StoredDot                   # B with the scaled energies
+    hole_gaps_injector: tuple           # (s-p, p-d), scaled
+    injector_B_h: float                 # hole depth of the injector
+    last_electron_room_meV: float
+    U_eh_injector: float
+    injector_margin0_meV: float         # electron margin of the injector before the Fermi offset is taken off
+    line: osm.HopRates
+
+
+def _barrier(t_meV, height, depth, m_dot, m_matrix):
+    """Barrier thickness in _B_RANGE_NM with the tunnel coupling t_meV, or None."""
+    def miss(b):
+        return osm.tunnel_coupling_meV(height, b, depth, m_dot, m_matrix) - t_meV
+
+    lo, hi = _B_RANGE_NM
+    if miss(lo) < 0.0 or miss(hi) > 0.0:
+        return None
+    return float(brentq(miss, lo, hi, xtol=1e-10))
+
+
+def _half_width(line, sign):
+    """Distance from 0 to the point on one side where line.rate falls to half its value at 0."""
+    half = 0.5 * line.rate(0.0)
+    top = 0.01
+    while line.rate(sign * top) > half:
+        top *= 1.3
+        if top > 1000.0:
+            raise ValueError("the hop line does not fall to half of its maximum")
+    return float(brentq(lambda x: line.rate(sign * x) - half, 0.0, top, xtol=1e-10))
+
+
+def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
+    """Geometry and energies of the two dots from the plan inputs `p`. Needs no cavity mode."""
+    T = float(T_K)
+    solved = em.solved
+    if solved is None or not solved.shells:
+        _refuse("needs an InAs dot with calculated levels (material inas_inalas_inp or inas_inp_solved), not "
+                f"{material_kind}")
+    E = solved.energies
+    if not E:
+        _refuse(solved.error or "the level solver gives no energies for this dot")
+    gaps = solved.shells
+    for name, shell in (("D_e", "p"), ("D_h", "p"), ("D_e2", "d"), ("D_h2", "d")):
+        if gaps.get(name) is None:
+            _refuse(f"the dot has no bound {shell} shell")
+
+    host = solved.host
+    h_B, h_A, d_A = float(solved.height_nm), float(p["injector_height_nm"]), float(p["injector_diameter_nm"])
+    try:
+        la = dot_levels.inas_levels(host, h_A, d_A, T)
+        pa = ts.dot_params_from_levels(la)
+        ga = dot_levels.shell_gaps(la)
+    except ValueError as exc:
+        _refuse(f"the levels of the injector dot cannot be solved: {exc}")
+
+    s, f = float(p["lens_share"]), float(p["hole_gap_factor"])
+    U = {n: E[n] * (1.0 + k * s) for n, k in _LENS.items()}
+    U_hh_A = pa.U_hh * (1.0 + _LENS["U_hh"] * s)
+    D_h2_A = ga["D_h2"] if ga["D_h2"] is not None else 1.2 * ga["D_h"]           # [E]
+    stored, n = int(p["stored"]), 2 if p["holes"] == "two" else 1
+    hop_ps = float(p["hop_ps"])
+    linewidth_ueV = _HBAR_UEV_NS * float(rt.gamma_star_ns)
+
+    height = 0.5 * (h_A + h_B)
+    depth = 0.5 * (pa.B_h + E["B_h"])
+    masses = la.masses["m_hz_dot"], la.masses["m_hz_matrix"]
+    try:
+        b = _B_START_NM
+        for _ in range(4):                  # the line depends on the centre distance, which depends on the barrier
+            distance = 0.5 * h_B + b + 0.5 * h_A
+            line = oh.hole_line(T, linewidth_ueV, float(p["extra_width_meV"]), distance_nm=distance)
+            t = math.sqrt(1.0 / (hop_ps * line.rate(0.0) * n))                   # [DR] either hole can hop
+            b = _barrier(t, height, depth, *masses)
+            if b is None:
+                _refuse(f"no barrier between {_B_RANGE_NM[0]:g} and {_B_RANGE_NM[1]:g} nm gives a hop of "
+                        f"{hop_ps:g} ps")
+        deep = _barrier(t, height, depth + _DEEPER_MEV, *masses)
+        monolayer = (osm.tunnel_coupling_meV(height, b, depth, *masses)
+                     / osm.tunnel_coupling_meV(height, b + _MONOLAYER_NM, depth, *masses)) ** 2
+        width = _half_width(line, 1.0) + _half_width(line, -1.0)
+        dot = oh.StoredDot(stored=stored, D_e_meV=gaps["D_e"], D_e2_meV=gaps["D_e2"], D_h_meV=f * gaps["D_h"],
+                           D_h2_meV=f * gaps["D_h2"], U_ee_meV=U["U_ee"], U_eh_meV=U["U_eh"], U_hh_meV=U["U_hh"])
+        V_hh = oh.pair_energy(U_hh_A, U["U_hh"], distance)
+        attraction = oh.attraction(dot, distance, U_hh_A)
+    except ValueError as exc:
+        if str(exc).startswith("one-hole source:"):
+            raise
+        _refuse(f"the dot pair cannot be built: {exc}")
+    L1 = U_hh_A - V_hh
+    room = (E["B_e"] - gaps["D_e"] - 25.0 / 8.0 * U["U_ee"]) if stored == 6 else E["B_e"] - U["U_ee"]     # [DR]
+    # [DR] the resonance of the hole hop fixes how far the injector is shifted against the dot; an electron entering A
+    # feels the last prepared holes and the charge of the dot
+    U_eh_A = pa.U_eh * (1.0 + _LENS["U_eh"] * s)
+    if stored == 6:
+        V_last, mu_N = attraction[1], gaps["D_e"] + 25.0 / 8.0 * U["U_ee"]
+        W = 2.0 * U["U_eh"] + 4.0 * oh._attraction_B(dot)[1]
+    else:
+        V_last, mu_N = attraction[0], U["U_ee"]
+        W = 2.0 * U["U_eh"]
+    margin0 = (E["B_e"] + E["B_h"]) - (pa.B_e + pa.B_h) + (n - 1) * L1 + W - n * (U_eh_A - V_last) - mu_N
+    return Geometry(
+        host=host, height_nm=h_B, diameter_nm=float(solved.diameter_nm), injector_height_nm=h_A,
+        injector_diameter_nm=d_A, barrier_nm=b, barrier_deep_nm=float("nan") if deep is None else deep,
+        monolayer_factor=float(monolayer), tunnel_ueV=1000.0 * t, hop_width_meV=width, distance_nm=distance, holes=n,
+        U_hh_injector=U_hh_A, V_hh=V_hh, L1=L1, L2=L1 + U["U_hh"] - V_hh, attraction=attraction, dot=dot,
+        hole_gaps_injector=(f * ga["D_h"], f * D_h2_A), injector_B_h=float(pa.B_h), last_electron_room_meV=float(room),
+        U_eh_injector=U_eh_A, injector_margin0_meV=float(margin0), line=line)
+
+
+# ------------------------------------------------------------------ resolve
+def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePlan:
+    """Fill a one-hole plan with the geometry and the cavity numbers; identity for any other plan.
+    Raises SolverUnavailable (a ValueError) where the model has no number."""
+    p = plan.inputs.get("onehole")
+    if p is None or "onehole_resolved" in plan.inputs:
+        return plan
+    geometry = pair_of(em, rt, p, T_K, material_kind)
+    if not (rt.kappa_ns is not None and rt.kappa_ns > 0.0 and float(rt.g_ns) > 0.0):
+        _refuse("the structure has no cavity mode; choose a structure with a coupling g and a width kappa")
+    if abs(float(rt.detuning_ueV)) > 50.0:
+        _refuse(f"the structure's cavity detuning is {float(rt.detuning_ueV):.4g} ueV; the model parks the dot on the "
+                "cavity resonance, so set the structure detuning below 50 ueV")
+    width_open = _HBAR_UEV_NS * float(rt.kappa_ns)
+    Q = float(p["Q_closed"])
+    loss = 1000.0 * float(em.E_X_meV) / Q                        # ueV
+    out = width_open - loss
+    if not out > 0.0:
+        _refuse(f"the output is not positive: the open cavity width {width_open:.4g} ueV is not above the closed-cavity "
+                f"loss E_X / Q_closed = {loss:.4g} ueV; raise drive.Q_closed or widen the cavity")
+    resolved = {"geometry": geometry, "g_ueV": _HBAR_UEV_NS * float(rt.g_ns), "kappa_out_ueV": out, "loss_ueV": loss,
+                "material_kind": material_kind, "linewidth_ueV": _HBAR_UEV_NS * float(rt.gamma_star_ns)}
+    return replace(plan, inputs={**plan.inputs, "onehole_resolved": resolved})
+
+
+# ------------------------------------------------------------------ solver
+class OneHoleSolver(Solver):
+    name = "onehole"
+    label = "One hole per cycle"
+    summary = ("Clock cycle of the one-hole source: loading of the injector, hole hop, electron contact and "
+               "relaxation, closed cavity, opening and removal step; the overlap from the first-order coherence.")
+
+    def supports(self, plan, em, rt):
+        if "onehole_resolved" not in plan.inputs:
+            return False, "only resolved one-hole plans (drive electrical_one_hole)"
+        return True, ""
+
+    def run(self, plan, em, rt):
+        r = plan.inputs["onehole_resolved"]
+        p = plan.inputs["onehole"]
+        g = r["geometry"]
+        dot, n = g.dot, g.holes
+        T = float(plan.inputs["T_K"])
+        kT = ts.KB_MEV_K * T
+        g_ueV, out, loss = r["g_ueV"], r["kappa_out_ueV"], r["loss_ueV"]
+        leak, rise = float(p["leak_ueV"]), float(p["open_rise_ps"])
+        hold, removal = float(p["hold_ps"]), float(p["removal_ps"])
+        depletion, hop_ps = float(p["depletion_meV"]), float(p["hop_ps"])
+        offset, step_in = float(p["fermi_offset_meV"]), float(p["step_ps"])
+        g1, gap2 = g.hole_gaps_injector
+        U_A = g.U_hh_injector
+        # the photon's dephasing follows the rates passed in (setup.hom_fast_fraction); the hop keeps the resolved width
+        width_ueV = _HBAR_UEV_NS * float(rt.gamma_star_ns)
+        try:
+            z = oh.phonon_factor(em.phonon, T, width_ueV, g_ueV)
+            storage = oh.Storage(g_ueV=g_ueV, linewidth_ueV=width_ueV, kappa_out_ueV=out, kappa_int_ueV=loss,
+                                 leak_ueV=leak, open_rise_ps=rise, lifetime_ns=1.0 / (em.gamma0_ns + em.k_nr_ns),
+                                 auger_ps=float(p["auger_ps"]), phonon_factor=z)
+            t_c = float(p["contact_ps"])
+            contact = oh.ElectronContact(fermi_offset_meV=offset, s_ps=t_c, p_ps=t_c, d_ps=t_c,
+                                         relax_ps=float(p["relax_ps"]))
+            step = oh.HoleStep(hop_ps=hop_ps, width_meV=g.hop_width_meV, holes=n, attraction_meV=g.attraction,
+                               hold_ps=hold, removal_ps=removal)
+            step_ps = None if step_in == 0.0 else step_in
+            if offset == 0.0:
+                res = oh.best(dot, contact, step, storage, T, step_ps)
+            else:
+                res = oh.run(dot, contact, step, storage, T, step_ps)
+            overlap, light = float("nan"), 0.0
+            if res.step_ps > 0.0:
+                overlap, light = oh.overlap(dot, replace(contact, fermi_offset_meV=res.fermi_offset_meV), step, storage,
+                                            T, res.step_ps)
+            load = oh.loading((0.0, g1, g1 + gap2, g1 + 2.0 * gap2), U_A, T, n)
+
+            # second photon, upper values
+            lock = oh.second_hole(g.line, g.L1, g.L2, hop_ps, res.photon_ps, res.hole_ps)
+            if n == 1:
+                lock *= _SURPLUS
+            well = ir.Reservoir(-depletion, fill_level_meV=_FILL_LEVEL_MEV + U_A, mass_ratio=_WELL_MASS_RATIO)
+            levels = ir.places(_WELL_EDGE_MEV, U_A, g1, electrons_left=n - 1,
+                               shells=max(1, int((g.injector_B_h - 10.0) / g1)))
+            refill = ir.refill_chance(ir.refill_rates(well, levels, g1, T), res.step_ps)
+        except ValueError as exc:
+            if str(exc).startswith("one-hole source:"):
+                raise
+            _refuse(str(exc))
+        p_second = lock + refill + res.left_after_removal
+
+        p1, p2, g2_sig = oh.count(load.chance * (1.0 - res.in_injector), p_second)
+        mean = p1 + 2.0 * p2
+        F_counted = (p1 + 4.0 * p2 - mean**2) / mean if mean > 0.0 else float("nan")
+        bg = float(plan.inputs.get("bg_frac", 0.0) or 0.0)
+        g2 = 1.0 - (1.0 - bg) ** 2 * (1.0 - g2_sig) if bg > 0.0 else g2_sig
+        n_ph = load.chance * res.photons
+
+        loaded = load.chance > 0.0
+        load_ps = load.time_ps if loaded else 800.0            # the longest loading time the core allows
+        tail = _WINDOW * sc.HBAR / (out + loss)
+        cycle_ps = _FILL_PS + load_ps + res.step_ps + hold + rise + tail + removal
+        period_ps = 1e6 / float(plan.f_rep_MHz)
+        dwell_ps = math.exp(min((g.injector_B_h - (n - 1) * U_A) / kT, 690.0))
+        x_F = res.fermi_offset_meV
+        margin = g.injector_margin0_meV - x_F
+        automatic = [name for name, on in (("fermi_offset_meV", offset == 0.0), ("step_ps", step_in == 0.0)) if on]
+        lost = 1.0 - res.photons - res.hole_left - res.in_injector
+
+        count_word = "one hole" if n == 1 else "two holes"
+        notes = [
+            "one-hole: this is a calculation for a device nobody has made; the closed-cavity Q with contacts and the "
+            "electrically opened output are assumed",
+            f"one-hole: the dot keeps {dot.stored} electrons; the always-on contact moves one electron into a free place "
+            f"in {t_c:g} ps",
+            f"one-hole: a p electron drops into an empty s place in {float(p['relax_ps']):g} ps (4 ps comes from one "
+            "measured line width of a GaAs-based dot, Loebl et al., arXiv:1810.00891)",
+            f"one-hole: the chance that exactly {dot.stored} electrons are there at the start is {res.p_target:.3f}",
+            f"one-hole: the Fermi level lies {x_F:.3g} meV above the last stored electron, in a window of "
+            f"{res.window_meV:.3g} meV up to the next one",
+            f"one-hole: a barrier of {g.barrier_nm:.3g} nm between the dots gives the hop of {hop_ps:g} ps",
+            f"one-hole: one more atomic layer of barrier slows the hop {g.monolayer_factor:.3g} times",
+            (f"one-hole: with wells 200 meV deeper the barrier would be {g.barrier_deep_nm:.3g} nm; published band "
+             "steps differ by up to 200 meV, so both figures are given") if math.isfinite(g.barrier_deep_nm) else
+            ("one-hole: with wells 200 meV deeper no barrier between 0.5 and 15 nm gives this hop; published band steps "
+             "differ by up to 200 meV"),
+            (f"one-hole: the injector holds exactly {count_word} in {load.chance:.3f} of the cycles after a loading "
+             f"time of {load.time_ps:.3g} ps; holes beyond that number leave through the band edge of the emptied well")
+            if loaded else
+            f"one-hole: the injector cannot be loaded with exactly {count_word} within 800 ps",
+            (f"one-hole: the second hole is held back by {g.L1:.3g} meV after the first has hopped and "
+             f"{g.L2:.3g} meV before; it hops as well with a chance of {lock:.2g}") if n == 2 else
+            f"one-hole: one hole is prepared, so there is no second hole; a surplus hole of the loading hops with a "
+            f"chance of {lock:.2g}",
+            (f"one-hole: the third terminal empties the injector's well to {depletion:g} meV below its band edge; the "
+             f"injector refills during the step with a chance of {refill:.2g}") if depletion >= 0.0 else
+            (f"one-hole: the well stays full (depletion {depletion:g} meV), as with two terminals; the injector refills "
+             f"during the step with a chance of {refill:.2g}, and g2 rises to {g2_sig:.2g}"),
+            (f"one-hole: the removal step lowers the chance of a hole left in the dot from {res.hole_left:.2g} to "
+             f"{res.left_after_removal:.2g}; its light comes later than the photon and has to be cut off by time")
+            if removal > 0.0 else
+            (f"one-hole: without a removal step the hole left in the dot ({res.left_after_removal:.2g}) makes a photon "
+             "in the next cycle; g2 includes it"),
+        ]
+        if g.host == "InAlAs":
+            notes.append("one-hole: the injector must lie under the dot. On InP(001) wafers InAs layers separated by "
+                         "InAlAs have grown staggered instead of above each other (Li et al., Appl. Phys. Lett. 80, "
+                         "1367 (2002), abstract); with InP spacers they align (Gendry et al., IPRM 2001, abstract). "
+                         "Possible ways out, not calculated here: both dots in one droplet-etched hole, or a thin InP "
+                         "layer between them.")
+        if dot.stored == 6 and g.host == "InP":
+            notes.append(f"one-hole: the level solver's band step holds the sixth electron "
+                         f"{g.last_electron_room_meV:.0f} meV deep; with the lowest published step it is not bound; "
+                         "In0.52Al0.48As holds it")
+        if lost > 0.1:
+            notes.append(f"one-hole: more than one tenth of the photons are lost in the cavity ({lost:.3f} per cycle); "
+                         "raise drive.Q_closed")
+        if bg > 0.0:
+            notes.append("one-hole: bg_frac: g2 = 1 - rho^2 (1 - g2_signal), rho = 1 - bg_frac; overlap and n_ph are "
+                         "the signal-only values [A]")
+
+        reasons = []
+        if not loaded:
+            reasons.append(f"one-hole: the injector cannot be loaded with exactly {count_word} within 800 ps")
+        if cycle_ps > period_ps:
+            reasons.append(f"one-hole: the clock cycle ({cycle_ps:.4g} ps: fill {_FILL_PS:g} ps, loading "
+                           f"{load_ps:.4g} ps, step {res.step_ps:g} ps, pause {hold:g} ps, opening {rise:g} ps, counting "
+                           f"window {tail:.3g} ps and removal {removal:g} ps) is longer than the period "
+                           f"({period_ps:.4g} ps) at f_rep_MHz = {plan.f_rep_MHz:g}")
+        if g.last_electron_room_meV - x_F < 3.0 * kT:
+            reasons.append(f"one-hole: the last stored electron has {g.last_electron_room_meV - x_F:.3g} meV of room "
+                           f"below the barrier edge after the Fermi offset, less than 3 kT ({3.0 * kT:.3g} meV at "
+                           f"{T:g} K)")
+        if margin < 5.0 * kT:
+            reasons.append(f"one-hole: electrons enter the injector: its empty electron level lies only {margin:.3g} "
+                           f"meV above the Fermi level of the n-type layer ({5.0 * kT:.3g} meV needed); use a flatter "
+                           "injector")
+        if dwell_ps < load_ps + res.step_ps:
+            reasons.append(f"one-hole: the holes waiting in the injector escape over the barrier (dwell time "
+                           f"{dwell_ps:.3g} ps < loading and step {load_ps + res.step_ps:.3g} ps at {T:g} K)")
+        if n == 2 and g.L1 < 3.0 * g.hop_width_meV:
+            reasons.append(f"one-hole: L1 = {g.L1:.3g} meV is below three hop widths "
+                           f"({3.0 * g.hop_width_meV:.3g} meV): the second hole is not locked out")
+        curve_name = turnstile_drive._WIDTH_CURVES.get(r["material_kind"])
+        fwhm = HBAR_MEV_NS * float(rt.gamma_star_ns)
+        if curve_name is not None and T > 60.0:
+            curve = ts.linewidth_meV(curve_name, T)
+            if r["linewidth_ueV"] * 1e-3 < 0.5 * curve:
+                reasons.append(f"one-hole: the engine linewidth {fwhm:.3g} meV at {T:g} K is below half the "
+                               f"{curve_name} linewidth curve ({curve:.3g} meV); set material.gamma_T_model = "
+                               "\"lo_phonon\" with material.b_LO_meV, or enter the measured width")
+        if not math.isfinite(g2_sig) or not math.isfinite(overlap):
+            reasons.append("one-hole: no photons, g2 and the overlap are undefined")
+
+        info = dict(
+            stored=dot.stored, holes=n, height_nm=g.height_nm, diameter_nm=g.diameter_nm,
+            injector_height_nm=g.injector_height_nm, injector_diameter_nm=g.injector_diameter_nm, host=g.host,
+            barrier_nm=g.barrier_nm, barrier_deep_nm=g.barrier_deep_nm, monolayer_factor=g.monolayer_factor,
+            tunnel_ueV=g.tunnel_ueV, hop_width_meV=g.hop_width_meV, hop_ps=hop_ps, distance_nm=g.distance_nm,
+            U_ee_meV=dot.U_ee_meV, U_eh_meV=dot.U_eh_meV, U_hh_meV=dot.U_hh_meV, U_hh_injector_meV=U_A,
+            V_hh_meV=g.V_hh, attraction_meV=list(g.attraction), L1_meV=g.L1, L2_meV=g.L2,
+            electron_gaps_meV=[dot.D_e_meV, dot.D_e2_meV], hole_gaps_meV=[dot.D_h_meV, dot.D_h2_meV],
+            injector_gaps_meV=[g1, gap2], last_electron_room_meV=g.last_electron_room_meV,
+            injector_electron_margin_meV=margin, phonon_factor=z,
+            g_ueV=g_ueV, kappa_out_ueV=out, loss_ueV=loss, leak_ueV=leak, fermi_offset_meV=x_F,
+            window_meV=res.window_meV, window_hole_meV=res.window_hole_meV, p_target=res.p_target, step_ps=res.step_ps,
+            photons=res.photons, stored_photon=res.stored, hole_left=res.hole_left, in_injector=res.in_injector,
+            left_after_removal=res.left_after_removal, loading=load.chance, loading_time_ps=load.time_ps,
+            loading_edge_meV=load.edge_meV, lock_chance=lock, refill_chance=refill, p1=p1, p2=p2, g2=g2_sig,
+            overlap=overlap, n_ph=n_ph, light_all=light, cycle_ps=cycle_ps, period_ns=period_ps * 1e-3,
+            depletion_meV=depletion, removal_ps=removal, hold_ps=hold, open_rise_ps=rise, automatic=automatic)
+        extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,
+                 "phonon_note": f"phonons: inside the solver they weaken the dot-cavity coupling (factor {z:.2f} on its "
+                                "square) and shape the resonance of the hop; no separate HOM or efficiency factor is "
+                                "applied",
+                 "F_counted": F_counted, "onehole": turnstile_drive._json(info), "notes": notes}
+        return SolverResult(g2_0=float(g2), n_ph=float(n_ph), I_single=float(overlap), inversion=None,
+                            extra=extra, valid=not reasons, reasons=tuple(reasons))
+
+    def eta_seconds(self, plan, n_points):
+        return 2.0 * max(1, int(n_points))

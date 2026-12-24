@@ -1140,8 +1140,8 @@ _o("hom_gate_fraction", "Fraction of the emitted photons inside the HOM detectio
    _ALL)
 _o("F_dot", "Delivered pump Fano factor $F_{\\mathrm{dot}} = 1 - \\eta_{\\mathrm{cap}}(1 - F_{\\mathrm{pump}})$ of the electrical carrier supply "
    "(reported; the counting solvers do not feed it back into $g^{(2)}$; the turnstile solver reports the counted "
-   "$1 + N (g^{(2)}_{\\mathrm{all}} - 1)$ of the photons of all lines; the one-way solver reports the counted "
-   "Fano factor of its photon number)", "1", ("drive",))
+   "$1 + N (g^{(2)}_{\\mathrm{all}} - 1)$ of the photons of all lines; the one-way and one-hole solvers report the "
+   "counted Fano factor of their photon number)", "1", ("drive",))
 _o("linewidth_ueV", "Emitter linewidth $\\hbar(\\Gamma + k + \\Gamma_{\\mathrm{ph}})$", "ueV", _MS)
 _o("detuning_ueV", "Emitter minus cavity detuning $\\delta_{\\mathrm{EC}}$", "ueV", _MS)
 _o("g2_0", "$g^{(2)}(0)$", "1", _ALL + ("setup.laser_leak", "setup.dark_cps"), ("intrinsic", "raw", "bg_corrected"),

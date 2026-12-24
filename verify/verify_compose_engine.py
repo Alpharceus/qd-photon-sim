@@ -1093,14 +1093,17 @@ def main():
 
     # 18l. audit 4: EVERY drive on a strong-coupling phc_cavity is either valid on jc or invalid with a reason that says why, and the
     # reason never recommends the jc solver when jc refuses the run; when it does recommend it, the explicit jc run succeeds
+    OWN_MATERIAL = {"electrical_one_hole": "inas_inalas_inp"}   # this drive needs an InAs dot with calculated levels
+
     def sc_spec(drv, solver="auto"):
         return {"schema": "fsim-composed/1", "T_K": 4.2,
-                "material": {"kind": "inas_gaas_sk", "params": {}},
+                "material": {"kind": OWN_MATERIAL.get(drv, "inas_gaas_sk"), "params": {}},
                 "structure": {"kind": "phc_cavity", "params": {}},
                 "drive": {"kind": drv, "params": {}},
                 "setup": {"kind": "lens_fibre_det", "params": {}}, "solver": solver}
     bad_all, n_jc, n_inv, det18 = [], 0, 0, []
-    OWN_SOLVER = {"electrical_one_way": "oneway"}          # drives whose own solver treats g exactly; jc never takes their plans
+    OWN_SOLVER = {"electrical_one_way": "oneway",          # drives whose own solver treats g exactly; jc never takes their plans
+                  "electrical_one_hole": "onehole"}
     for dk in R.kinds("drive"):
         sc_ = engine.evaluate_spec(sc_spec(dk))["scalars"]
         assert sc_["regime"] == "strong", (dk, sc_["regime"])

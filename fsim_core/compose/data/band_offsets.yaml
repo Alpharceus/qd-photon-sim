@@ -502,6 +502,124 @@ materials:
         where: 'heavy-hole mass along [001], 1/(g1 - 2 g2) of the default composition'
     sources:
     - 'Vurgaftman, Meyer, Ram-Mohan, J. Appl. Phys. 89, 5815 (2001)'
+  inas_inalas_inp:
+    dot: InAs
+    barrier: In0.52Al0.48As
+    type: I
+    flags:
+      polar: false
+      type2_risk: false
+      hard_wall: false
+    Eg_barrier:
+      value: 1.530
+      unit: eV
+      tag: DR
+      where: 'In0.52Al0.48As direct gap from the V01 parameters at 4 K, 1.5296 eV (stored 1.530)'
+    variants:
+      unstr:
+        Eg_dot:
+          value: 0.417
+          unit: eV
+          tag: DR
+          where: 'bulk InAs E_g(Gamma) at 4 K, V01 parameters'
+        dE_c:
+          value: 918
+          unit: meV
+          tag: DR
+          where: '(E_g,bar - E_g,dot) - dE_v'
+        dE_v:
+          value: 195
+          unit: meV
+          tag: DR
+          where: 'unstrained V01 VBO difference'
+      strained:
+        Eg_dot:
+          value: 0.529
+          unit: eV
+          tag: DR
+          where: 'heavy-hole gap; island strain, base 30 nm, height 4.18 nm (solved for 1550 nm at 4 K); level solver on the V01 parameters at 4 K'
+        dE_c:
+          value: 771
+          unit: meV
+          tag: DR
+          where: 'strained conduction offset; island strain, base 30 nm, height 4.18 nm (solved for 1550 nm at 4 K); level solver on the V01 parameters at 4 K'
+        dE_v:
+          value: 226
+          unit: meV
+          tag: DR
+          where: 'strained heavy-hole offset; island strain, base 30 nm, height 4.18 nm (solved for 1550 nm at 4 K); level solver on the V01 parameters at 4 K'
+    masses:
+      m_e:
+        value: 0.026
+        unit: m0
+        tag: DR
+        where: 'InAs electron mass of the level solver, V01'
+      m_h:
+        value: 0.333
+        unit: m0
+        tag: DR
+        where: 'InAs heavy-hole mass along [001], 1/(g1 - 2 g2)'
+    sources:
+    - 'Vurgaftman, Meyer, Ram-Mohan, J. Appl. Phys. 89, 5815 (2001)'
+  inas_inp_solved:
+    dot: InAs
+    barrier: InP
+    type: I
+    flags:
+      polar: false
+      type2_risk: false
+      hard_wall: false
+    Eg_barrier:
+      value: 1.424
+      unit: eV
+      tag: DR
+      where: 'V01 InP E_g(Gamma) at 4 K, 1.4236 eV (stored 1.424)'
+    variants:
+      unstr:
+        Eg_dot:
+          value: 0.417
+          unit: eV
+          tag: DR
+          where: 'bulk InAs E_g(Gamma) at 4 K, V01 parameters'
+        dE_c:
+          value: 657
+          unit: meV
+          tag: DR
+          where: '(E_g,bar - E_g,dot) - dE_v'
+        dE_v:
+          value: 350
+          unit: meV
+          tag: DR
+          where: 'unstrained V01 VBO difference'
+      strained:
+        Eg_dot:
+          value: 0.531
+          unit: eV
+          tag: DR
+          where: 'heavy-hole gap; island strain, base 25 nm, height 3.66 nm (solved for 1550 nm at 4 K); level solver on the V01 parameters at 4 K'
+        dE_c:
+          value: 512
+          unit: meV
+          tag: DR
+          where: 'strained conduction offset; island strain, base 25 nm, height 3.66 nm (solved for 1550 nm at 4 K); level solver on the V01 parameters at 4 K'
+        dE_v:
+          value: 380
+          unit: meV
+          tag: DR
+          where: 'strained heavy-hole offset; island strain, base 25 nm, height 3.66 nm (solved for 1550 nm at 4 K); level solver on the V01 parameters at 4 K'
+    masses:
+      m_e:
+        value: 0.026
+        unit: m0
+        tag: DR
+        where: 'InAs electron mass of the level solver, V01'
+      m_h:
+        value: 0.333
+        unit: m0
+        tag: DR
+        where: 'InAs heavy-hole mass along [001], 1/(g1 - 2 g2)'
+    sources:
+    - 'Vurgaftman, Meyer, Ram-Mohan, J. Appl. Phys. 89, 5815 (2001)'
   ingaas_gaas:
     dot: In0.5Ga0.5As
     barrier: GaAs

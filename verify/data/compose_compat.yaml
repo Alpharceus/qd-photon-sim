@@ -17,6 +17,11 @@ reference_drive: resonant_pulse         # drive used when a material x structure
 structure_reference_material:
   edge_ridge: inp_gainp_red             # HKUST ridge stack: Al0.52In0.48P index tabulated only 650-800 nm [A]
 
+# A drive that cannot run the reference material runs with this one instead in the structure x drive, solver x drive and
+# dead-parameter slices.
+drive_reference_material:
+  electrical_one_hole: inas_inalas_inp  # the one-hole source needs an InAs dot with calculated levels
+
 # Combinations that are NOT supported. Each entry lists axis -> kind (a string or a list of strings); a combination is
 # excluded when every listed axis matches. An excluded combination must be REFUSED CLEANLY: validate_spec not ok, or a
 # SolverUnavailable, or a run flagged invalid with a stated reason. A raw exception is a failure. A combination that
@@ -43,6 +48,13 @@ excluded:
     drive: electrical_one_way
     reason: "the InAs/GaAs preset (hole depth 100 meV, U_hh 30.4 meV) binds no sixth hole: the run is flagged invalid with the named 'sixth hole escapes' reason"
 
+  - structure: [bulk_planar, edge_ridge, hybrid_waveguide, mesa_reflector, nitride_planar_cavity, phc_waveguide, photonic_nanowire, planar_dbr, sil_mesa]
+    drive: electrical_one_hole
+    reason: "the one-hole source needs a cavity mode with the dot on resonance: structures without a coupling g and width kappa, and the detuned nitride planar cavity, are refused with a named reason"
+  - material: [cdse_znse, cspbbr3_colloidal, gaas_algaas_droplet, gan_aln, inas_gaas_sk, inas_ingaas_metamorphic_cband, inas_inp_cband, ingaas_gaas, ingaasp_inp, ingan_gan, inp_gainp_red]
+    drive: electrical_one_hole
+    reason: "the one-hole source needs an InAs dot with calculated shell levels (inas_inalas_inp or inas_inp_solved): every other material is refused with a named reason"
+
 # Solver x drive: the drives each solver is declared to accept (bulk_planar, reference material). Every other pairing must
 # be refused with SolverUnavailable. jc additionally needs a cavity (declared separately below).
 solver_drives:
@@ -52,6 +64,7 @@ solver_drives:
   polaron: [arp, dichromatic, phonon_assisted, resonant_pulse, stark_gated_resonant, super]
   jc: []                               # none at bulk_planar (no cavity mode); see jc_cavity_drives
   oneway: []                           # electrical_one_way only, and only with a cavity (bulk_planar is refused)
+  onehole: []                          # electrical_one_hole only, and only with a cavity (bulk_planar is refused)
   turnstile: []                        # only electrical_pulsed with drive.mechanism "M-4 SET/turnstile" (not the drive default M-3)
 jc_cavity_structure: micropillar       # a weak-coupling cavity that hosts jc
 jc_cavity_drives: [resonant_pulse]
@@ -64,6 +77,7 @@ auto_solver_bulk:
   dichromatic: polaron
   electrical_cw: rate
   electrical_one_way: null             # auto picks 'oneway', but bulk_planar is refused (no cavity mode): no solver here
+  electrical_one_hole: null            # auto picks 'onehole', but bulk_planar is refused (no cavity mode): no solver here
   electrical_pulsed: lindblad_incoherent
   p_shell: lindblad_incoherent
   phonon_assisted: polaron
@@ -176,6 +190,12 @@ dead_control:
     drive.electrical_one_way.residue: {drive.injector: one}
     drive.electrical_one_way.drain: {drive.injector: one}
     drive.electrical_one_way.edge_meV: {drive.injector: one}
+    # these two act through the refill of the injector, which is next to nothing while a third terminal empties the well
+    drive.electrical_one_way.well_density_cm2: {drive.reservoir: one_voltage}
+    drive.electrical_one_way.offset_meV: {drive.reservoir: one_voltage}
+    # hole excitation in the dot, refill of the injector and the hop of its second hole are frozen out at the matrix's 4.2 K
+    drive.electrical_one_hole.hole_gap_factor: {T_K: 77.0}
+    drive.electrical_one_hole.lens_share: {T_K: 77.0}
   # extra values to try for a parameter BEFORE the generic grid (the grid is lo..hi of the ParamSpec). A parameter that acts only in a narrow
   # regime of its own range names that regime here; the generic candidates are still tried afterwards.
   candidates:

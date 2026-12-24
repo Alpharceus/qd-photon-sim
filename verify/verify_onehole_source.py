@@ -1,0 +1,304 @@
+"""Checks of fsim_core/onehole_source.py (optical dot that keeps its electrons and receives one hole per cycle).
+
+The reference numbers in verify/data/onehole_refs.json were written before the module (main session and two separate
+models). Check 10 compares overlap() with a full density matrix built here. Exit 0 iff every check passes.
+
+Run:  python verify/verify_onehole_source.py
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import sys
+from dataclasses import replace
+from itertools import product
+from math import comb
+from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import numpy as np                                             # noqa: E402
+from scipy.linalg import expm                                  # noqa: E402
+
+from fsim_core import onehole_source as oh                     # noqa: E402
+from fsim_core.compose import registry                         # noqa: E402
+
+_N = [0, 0]
+
+
+def check(name, ok, detail=""):
+    _N[0] += 1
+    _N[1] += bool(ok)
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""), flush=True)
+
+
+REFS = json.loads((ROOT / "verify" / "data" / "onehole_refs.json").read_text(encoding="utf-8"))
+CAV = REFS["cavity"]
+
+
+def dot_of(d, stored):
+    return oh.StoredDot(stored, d["D_e"], d["D_e2"], d["D_h"], d["D_h2"], d["U_ee"], d["U_eh"], d["U_hh"])
+
+
+def storage_of(line_coupling, linewidth, lifetime_ns=CAV["lifetime_ns"], auger_ps=0.0):
+    return oh.Storage(math.sqrt(2.0) * line_coupling, linewidth, CAV["kappa_out_ueV"], CAV["kappa_int_ueV"],
+                      CAV["leak_ueV"], CAV["open_rise_ps"], lifetime_ns, auger_ps)
+
+
+def step_of(width, holes, attraction, **kw):
+    return oh.HoleStep(width_meV=width, holes=holes, attraction_meV=tuple(attraction), hold_ps=CAV["hold_ps"],
+                       removal_ps=CAV["removal_ps"], **kw)
+
+
+def photon_case(r):
+    o = r["options"]
+    contact = oh.ElectronContact(r["fermi_offset_meV"], *o.get("tc", (5.0, 5.0, 5.0)), relax_ps=o.get("tps", 4.0))
+    return (dot_of(r["dot"], r["dot"]["stored"]), contact,
+            step_of(r["hop_width_meV"], o.get("holes", 2), REFS["attraction_meV"]),
+            storage_of(r["dot"]["line_coupling_ueV"], r["linewidth_ueV"], auger_ps=1000.0 * o.get("auger_ns", 0.0)))
+
+
+# ------------------------------------------------------------------ 1. photon rows
+for r in REFS["photon"]:
+    tag = f"{r['name']}, {r['T_K']:g} K"
+    case = photon_case(r)
+    x = oh.run(*case, r["T_K"], r["step_ps"])
+    worst = max(abs(getattr(x, k) - r[k]) for k in ("photons", "stored", "hole_left", "in_injector", "p_target"))
+    ints = max(abs(x.photon_ps / r["int_photon_ps"] - 1.0), abs(x.hole_ps / r["int_hole_ps"] - 1.0))
+    rem = abs(x.left_after_removal - r["left_after_removal"])
+    check(f"1. {tag}: photons, stored, hole, injector, p_target 0.002; integrals 0.5 %; window; removal",
+          worst <= 0.002 and ints <= 0.005 and abs(x.window_meV - r["window_meV"]) <= 0.01
+          and (rem <= 0.03 * r["left_after_removal"] or rem <= 1e-7), f"worst {worst:.1e}, integrals {ints:.1e}")
+    ov, light = oh.overlap(*case, r["T_K"], r["step_ps"])
+    check(f"1. {tag}: overlap 0.001 and light 0.003",
+          abs(ov - r["overlap"]) <= 0.001 and abs(light - r["all_light"]) <= 0.003,
+          f"overlap {ov:.5f} vs {r['overlap']:.5f}, light {light:.5f} vs {r['all_light']:.5f}")
+    y = oh.run(*case, r["T_K"])
+    check(f"1. {tag}: the step found by step_ps = None is at least as good", y.photons >= r["photons"] - 1e-6,
+          f"step {y.step_ps:g} ps, {y.photons:.5f} vs {r['photons']:.5f}")
+
+# ------------------------------------------------------------------ 2. attraction
+worst = 0.0
+for r in REFS["attraction"]:
+    dot = oh.StoredDot(6, 1.0, 1.0, 1.0, 1.0, r["U_ee"], 1.0, r["U_hh"], r["d_places"])
+    got = oh.attraction(dot, r["distance_nm"], r["U_hh_injector"])
+    worst = max(worst, *(abs(a - b) for a, b in zip(got, r["attraction_meV"])),
+                abs(oh.pair_energy(r["U_hh_injector"], r["U_hh"], r["distance_nm"]) - r["V_hh_meV"]))
+check(f"2. attraction and V_hh of {len(REFS['attraction'])} reference rows (0.02 meV)", worst <= 0.02, f"{worst:.1e}")
+
+# ------------------------------------------------------------------ 3. hop line of the hole
+hl = REFS["hop_line"]
+for r in hl["rows"]:
+    line = oh.hole_line(r["T_K"], hl["linewidth_ueV"][str(int(r["T_K"]))], hl["extra_width_meV"], hl["distance_nm"],
+                        hl["length_nm"])
+    R0 = line.rate(0.0)
+    ok, worst = abs(R0 / r["R0"] - 1.0) <= 0.01, 0.0
+    for x, want in r["ratio"].items():
+        got = line.rate(-float(x)) / R0
+        if want > 2e-5:
+            worst = max(worst, abs(got / want - 1.0))
+            ok = ok and abs(got / want - 1.0) <= 0.03
+        else:
+            ok = ok and got <= 5e-5
+    check(f"3. hop line at {r['T_K']:g} K: R(0) 1 %, ratios 3 %", ok, f"R0 {R0:.4f} vs {r['R0']:.4f}, {worst:.1e}")
+
+# ------------------------------------------------------------------ 4. loading
+bad, worst_c, worst_t = [], 0.0, 0.0
+for r in REFS["loading"]:
+    x = oh.loading(r["levels_meV"], r["U_meV"], r["T_K"], r["holes"], r["surplus"], r["escape_ps"])
+    dc, de = abs(x.chance - r["chance"]), abs(x.edge_meV - r["edge_meV"])
+    dt = abs(x.time_ps / r["time_ps"] - 1.0) if de == 0 else 0.0
+    worst_c, worst_t = max(worst_c, dc), max(worst_t, dt)
+    if not (dc <= 0.005 and (de <= 2.0 or dc <= 0.001) and dt <= 0.03):
+        bad.append((r["T_K"], r["holes"], r["U_meV"], x, r["chance"], r["edge_meV"], r["time_ps"]))
+check(f"4. {len(REFS['loading'])} loading rows: chance 0.005, edge 2 meV, time 3 %", not bad,
+      f"worst chance {worst_c:.1e}, time {worst_t:.1e}; {bad[:2]}")
+
+# ------------------------------------------------------------------ 5. full density-matrix code, two electrons
+for r in REFS["lindblad_two_electrons"]:
+    x = oh.run(dot_of(r, 2),
+               oh.ElectronContact(r["fermi_offset_meV"], *r["contact_ps"], relax_ps=r["relax_ps"]),
+               step_of(r["hop_width_meV"], 1, r["attraction_meV"], hop_ps=5.0),
+               storage_of(r["line_coupling_ueV"], r["linewidth_ueV"], r["lifetime_ns"]), r["T_K"], r["step_ps"])
+    check(f"5. density-matrix code {r['name']}: photons 0.015, hole_left 0.012",
+          abs(x.photons - r["photons"]) <= 0.015 and abs(x.hole_left - r["hole_left"]) <= 0.012,
+          f"photons {x.photons:.4f} vs {r['photons']}, hole {x.hole_left:.4f} vs {r['hole_left']}, "
+          f"p_target {x.p_target:.3f}")
+
+# ------------------------------------------------------------------ 6. another author's six-electron model
+for r in REFS["separate_six_electrons"]:
+    for holes, key in ((1, "photons_one"), (2, "photons_two")):
+        x = oh.best(dot_of(r, 6), oh.ElectronContact(0.0, *r["contact_ps"]),
+                    step_of(r["hop_width_meV"], holes, r["attraction_meV"]),
+                    storage_of(r["line_coupling_ueV"], 62.914165271989425), r["T_K"])
+        check(f"6. separate model {r['name']}, {holes} hole(s): best within 0.025",
+              abs(x.photons - r[key]) <= 0.025, f"{x.photons:.4f} vs {r[key]}")
+
+# ------------------------------------------------------------------ 7. phonon factor
+for r in REFS["phonon_factor"]:
+    ph = registry.get("material", "ingaasp_inp").build(
+        {"diameter_nm": r["diameter_nm"], "height_nm": r["height_nm"]}, r["T_K"]).phonon
+    z = oh.phonon_factor(ph, r["T_K"], r["linewidth_ueV"], r["g_ueV"])
+    check(f"7. phonon factor at {r['T_K']:g} K within 0.02", abs(z - r["factor"]) <= 0.02, f"{z:.4f} vs {r['factor']}")
+check("7. no phonons gives 1", oh.phonon_factor(None, 77.0, 63.0, 243.0) == 1.0)
+
+# ------------------------------------------------------------------ 8. limits
+row6, row2 = REFS["photon"][3], REFS["photon"][15]
+dot, contact, step, storage = photon_case(row6)
+T, n = row6["T_K"], row6["step_ps"]
+ov0, _ = oh.overlap(dot, contact, step, replace(storage, leak_ueV=0.0), T, n)
+check("8. no leak: overlap 1 within 1e-3", abs(ov0 - 1.0) <= 1e-3, f"{ov0:.6f}")
+ovs = [oh.overlap(dot, contact, step, replace(storage, leak_ueV=v), T, n)[0] for v in (0.2, 1.0, 5.0)]
+check("8. the overlap falls when the leak grows", ov0 > ovs[0] > ovs[1] > ovs[2], ", ".join(f"{v:.5f}" for v in ovs))
+x = oh.run(dot, contact, step, replace(storage, leak_ueV=0.0, kappa_int_ueV=0.0, lifetime_ns=1e15), T, n)
+total = x.stored + x.hole_left + x.in_injector
+check("8. no loss: stored + hole_left + in_injector = 1 within 1e-6", abs(total - 1.0) <= 1e-6, f"{total:.10f}")
+
+for row in (row6, row2):
+    d, c, s, st = photon_case(row)
+    model = oh._Model(d, c, s, st, row["T_K"])
+    p = expm(model.matrix(st.leak_ueV, False)[0] * 1e4) @ np.eye(model.n)[model.index[model.c0]]
+    kT = oh.KB * row["T_K"]
+    last = (2, 3, 0) if d.stored == 6 else (1, 0, 0)
+    ef = oh._energy(d, s, model.c0, oh._G) - oh._energy(d, s, last, oh._G) + c.fermi_offset_meV
+    E = np.array([oh._energy(d, s, cf, oh._A) - ef * sum(cf) for cf in model.configs])
+    g = np.array([comb(2, a) * comb(4, b) * comb(d.d_places, e) for a, b, e in model.configs])
+    want = g * np.exp(-(E - E.min()) / kT)
+    want /= want.sum()
+    worst = float(np.abs(p[:model.nc] - want).max())
+    check(f"8. {d.stored} electrons, no hop: grand canonical distribution within 1e-6", worst <= 1e-6, f"{worst:.1e}")
+
+base = oh.run(dot, contact, step, storage, T, n).photons
+for name, st, hs in (("kappa_int", replace(storage, kappa_int_ueV=5.0), step),
+                     ("Auger", replace(storage, auger_ps=200.0), step),
+                     ("a slower hop", storage, replace(step, hop_ps=15.0))):
+    v = oh.run(dot, contact, hs, st, T, n).photons
+    check(f"8. photons fall with {name}", v < base, f"{v:.5f} < {base:.5f}")
+p1, p2, g2 = oh.count(0.8, 0.0)
+check("8. count without a second hole gives g2 = 0", p1 == 0.8 and p2 == 0.0 and g2 == 0.0)
+p1, p2, g2 = oh.count(0.8, 2.0)
+check("8. count clips p_second to 1", p1 == 0.0 and p2 == 0.8 and abs(g2 - 1.6 / 1.6**2) < 1e-12)
+line = oh.hole_line(77.0, 63.0)
+sh = oh.second_hole(line, 0.0, 0.0, 5.0, 2.0, 3.0)
+check("8. second_hole without a lock is (photon_ps + hole_ps) / hop_ps", abs(sh - 1.0) <= 1e-12, f"{sh:.6f}")
+
+# ------------------------------------------------------------------ 9. input checks
+good_dot = dict(stored=6, D_e_meV=40.0, D_e2_meV=50.0, D_h_meV=30.0, D_h2_meV=40.0, U_ee_meV=15.0, U_eh_meV=16.0,
+                U_hh_meV=17.0, d_places=4)
+bad_inputs = [(oh.StoredDot, good_dot, k, 3 if k in ("stored", "d_places") else 0.0) for k in good_dot]
+good_contact = dict(fermi_offset_meV=19.0, s_ps=5.0, p_ps=5.0, d_ps=5.0, relax_ps=4.0, relax_d_ps=2.0,
+                    hole_relax_ps=1.0)
+bad_inputs += [(oh.ElectronContact, good_contact, k, float("nan") if k == "fermi_offset_meV" else 0.0)
+               for k in good_contact]
+bad_inputs += [(oh.HoleStep, {}, k, v) for k, v in (("hop_ps", 0.0), ("width_meV", -1.0), ("holes", 3),
+                                                    ("attraction_meV", (1.0, 2.0)), ("hold_ps", -1.0),
+                                                    ("removal_ps", float("inf")))]
+good_store = dict(g_ueV=200.0, linewidth_ueV=60.0, kappa_out_ueV=83.0)
+bad_inputs += [(oh.Storage, good_store, k, v) for k, v in (
+    ("g_ueV", 0.0), ("linewidth_ueV", -1.0), ("kappa_out_ueV", 0.0), ("kappa_int_ueV", -1.0), ("leak_ueV", -0.1),
+    ("open_rise_ps", -1.0), ("lifetime_ns", 0.0), ("auger_ps", -1.0), ("phonon_factor", float("nan")))]
+case = dict(dot=dot, contact=contact, step=step, storage=storage, T_K=T, step_ps=n)
+bad_inputs += [(oh.run, case, k, v) for k, v in (("dot", None), ("contact", None), ("step", None), ("storage", None),
+                                                 ("T_K", 0.0), ("step_ps", 0.0), ("max_ps", -1))]
+bad_inputs += [(oh.overlap, case, k, v) for k, v in (("dt_ps", 0.0), ("shift_meV", float("nan")), ("tail_ps", -1.0))]
+pairs = dict(U1=20.0, U2=20.0, d=6.0)
+bad_inputs += [(oh.pair_energy, pairs, k, -1.0) for k in pairs]
+att = dict(dot=dot, distance=6.0, U_hh_injector=20.0)
+bad_inputs += [(oh.attraction, att, k, v) for k, v in (("dot", 1), ("distance", -1.0), ("U_hh_injector", 0.0))]
+hline = dict(T=77.0, linewidth_ueV=60.0, extra_width_meV=0.1, distance_nm=6.5, length_nm=5.0)
+bad_inputs += [(oh.hole_line, hline, k, -1.0) for k in hline]
+second = dict(line=line, L1=1.0, L2=1.0, hop_ps=5.0, photon_ps=1.0, hole_ps=1.0)
+bad_inputs += [(oh.second_hole, second, k, v) for k, v in (
+    ("line", 0), ("L1", float("nan")), ("L2", float("inf")), ("hop_ps", 0.0), ("photon_ps", -1.0), ("hole_ps", -1.0))]
+bad_inputs += [(oh.count, dict(arrived=0.5, p_second=0.1), k, -1.0) for k in ("arrived", "p_second")]
+ld = dict(levels_meV=(0.0, 30.0, 54.0, 78.0), U_meV=27.0, T_K=77.0, holes=2, surplus=0.01, escape_ps=40.0)
+bad_inputs += [(oh.loading, ld, k, v) for k, v in (
+    ("levels_meV", (0.0, 1.0)), ("U_meV", -1.0), ("T_K", 0.0), ("holes", 3), ("surplus", 1.0), ("escape_ps", 0.0))]
+phf = dict(ph=None, T_K=77.0, linewidth_ueV=60.0, g_ueV=200.0, cutoff_meV=5.0, refill_ps=4.0, lifetime_ns=1.2)
+bad_inputs += [(oh.phonon_factor, phf, k, -1.0) for k in phf if k != "ph"]
+for fn, good, name, value in bad_inputs:
+    try:
+        fn(**{**good, name: value})
+        ok, det = False, "no error"
+    except ValueError as exc:
+        ok, det = str(exc).startswith(name + " ") and "got" in str(exc), str(exc)
+    check(f"9. ValueError of {fn.__name__} names {name}", ok, det)
+
+
+# ------------------------------------------------------------------ 10. overlap against a full density matrix
+def full_overlap(dot, contact, step, storage, T_K, step_ps, tail_ps, shift_meV=20.0):
+    """overlap() with dt 1 ps and no opening ramp, from the density matrix of all states: the classical states, one
+    photon-gone copy v(c) of each "g" state and a sink; a = sum_c |v(c)><g(c)|, G1 = tr(a^+ e^{Lt}(a rho))."""
+    model = oh._Model(dot, contact, step, storage, T_K)
+    nc, m = model.nc, 4 * model.nc
+    dim = m + nc + 1
+    ket = lambda to, frm: np.outer(np.eye(dim)[to], np.eye(dim)[frm])
+    v = lambda i: i - 3 * nc + m                          # copy of the "g" state i
+    a = sum(ket(m + i, 3 * nc + i) for i in range(nc))
+    one = np.eye(dim)
+
+    def liouvillian(kappa, during):
+        W = model.W + (model.H if during else 0.0)
+        kap = (kappa + storage.kappa_int_ueV) * 1e-3 / oh.HBAR
+        jumps = []
+        for i, j in product(range(m), range(m)):
+            if W[j, i] > 0:                               # an electron jump does not look at the photon
+                op = ket(j, i) + (ket(v(j), v(i)) if i >= 3 * nc else 0.0)
+                jumps.append(math.sqrt(W[j, i]) * op)
+        jumps += [math.sqrt(model.decay[i]) * ket(dim - 1, i) for i in range(m) if model.decay[i] > 0]
+        jumps.append(math.sqrt(kap) * a)
+        jumps.append(math.sqrt(storage.linewidth_ueV * 1e-3 / oh.HBAR) * sum(ket(nc + i, nc + i) for i in range(nc)))
+        if during:
+            back = model.matrix(kappa, True)[2]
+            for s, g, _, _ in model.lines:
+                jumps += [math.sqrt(back[g]) * ket(g, s), math.sqrt(back[g]) * ket(s, g)]
+        H = model.G / oh.HBAR * (ket(model.s0, model.g0) + ket(model.g0, model.s0))
+        if not during:
+            H = H + shift_meV / oh.HBAR * ket(model.s0, model.s0)
+        L = -1j * (np.kron(H, one) - np.kron(one, H.T))
+        for c in jumps:
+            cc = c.T @ c
+            L += np.kron(c, c) - 0.5 * (np.kron(cc, one) + np.kron(one, cc.T))
+        return L
+
+    N = int(round(step_ps + step.hold_ps + tail_ps))
+    cache = {}
+    rho = np.zeros(dim * dim, complex)
+    start = model.start()[:m]
+    rho[np.arange(m) * (dim + 1)] = start
+    lower = np.kron(a, one)                               # rho -> a rho
+    trace = a.reshape(-1)                                 # X -> tr(a^+ X)
+    number = (a.T @ a).reshape(-1)
+    X, w, P, pairs, prev = np.zeros((dim * dim, N), complex), np.zeros(N), np.zeros(N), 0.0, None
+    for j in range(N):
+        t = j + 0.5
+        during = t < step_ps
+        kappa = storage.kappa_out_ueV if t > step_ps + step.hold_ps else storage.leak_ueV
+        if (kappa, during) not in cache:
+            cache[kappa, during] = expm(liouvillian(kappa, during) * 0.5)
+        U = cache[kappa, during]
+        w[j] = kappa * 1e-3 / oh.HBAR
+        rho = U @ (rho if j == 0 else prev @ rho)
+        if j:
+            X[:, :j] = U @ (prev @ X[:, :j])
+            pairs += w[j] * float(w[:j] @ np.abs(trace @ X[:, :j]) ** 2)
+        P[j] = float((number @ rho).real)
+        X[:, j] = lower @ rho
+        prev = U
+    light = float(w @ P)
+    return float((2.0 * pairs + np.sum((w * P) ** 2)) / light**2), light
+
+
+d2, c2, s2, st2 = photon_case(REFS["photon"][16])
+s2, st2 = replace(s2, hold_ps=5.0), replace(st2, open_rise_ps=0.0)
+want = full_overlap(d2, c2, s2, st2, 150.0, 30.0, 40.0)
+got = oh.overlap(d2, c2, s2, st2, 150.0, 30.0, tail_ps=40.0)
+check("10. overlap and light equal those of the full density matrix (two electrons, 150 K) within 1e-8",
+      max(abs(got[0] - want[0]), abs(got[1] - want[1])) <= 1e-8,
+      f"overlap {got[0]:.8f} vs {want[0]:.8f}, light {got[1]:.8f} vs {want[1]:.8f}")
+
+print(f"\n{_N[1]}/{_N[0]} onehole_source checks passed")
+sys.exit(0 if _N[0] == _N[1] else 1)

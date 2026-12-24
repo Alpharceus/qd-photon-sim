@@ -65,7 +65,7 @@ _SHELL_STATES = (2, 4, 6)                 # s, p, d
 _NMAX = 12
 
 _RATE_DT = 0.004                          # ps, time step of the line shape [A: numerical]
-_RATE_T = 60.0                            # ps, range of the time integral [A: numerical]
+_RATE_T = 60.0                            # ps, shortest range of the time integral [A: numerical]
 _RATE_NT = 2 ** 19                        # FFT length: frequency step 2 pi / (N dt), up to pi / dt [A: numerical]
 _RATE_X = 120.0                           # meV, half width of the rate table
 
@@ -387,7 +387,10 @@ def hop_rates(ph, T_K, width_ueV, extra_width_meV=0.6, cutoff_meV=5.0, phonon_fa
         J = J + _lo_density(w, lo_modes)
     f = J / w**2 * dw
     coth = 1.0 / np.tanh(HBAR * w / (2.0 * KB * T_K))
-    nt = int(round(_RATE_T / dt)) + 1
+    span = _RATE_T                                      # ps; a line below 0.46 meV needs longer to decay to 1e-9
+    if width > 0:
+        span = max(span, min(2000.0 * HBAR_MEV * np.log(1e9) / width, 0.95 * M * dt))
+    nt = int(round(span / dt)) + 1
     t = np.arange(nt) * dt
     half = np.exp(1j * np.pi * np.arange(nt) / M)
 

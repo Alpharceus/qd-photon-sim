@@ -26,7 +26,8 @@ MECHANISM = "M-4 SET/turnstile"
 NAN = float("nan")
 
 _PRESETS = {"inas_gaas_sk": ts.INAS_GAAS, "gan_aln": ts.GAN_ALN}       # material kind -> energies on file
-_WIDTH_CURVES = {**{k: d.name for k, d in _PRESETS.items()}, "ingaasp_inp": "InGaAsP/InP"}    # -> linewidth_meV name
+_WIDTH_CURVES = {**{k: d.name for k, d in _PRESETS.items()},                                  # -> linewidth_meV name
+                 **dict.fromkeys(("ingaasp_inp", "inas_inalas_inp", "inas_inp_solved"), "InGaAsP/InP")}   # borrowed [E]
 _ENERGY_NAMES = ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e", "B_h")
 _SEED_NAMES = ("x_seed_meV", "x_hold_meV", "y_hold_meV", "t_reset_ns", "t_seed_ns", "t_hold_ns")
 _TWO_NAMES = ("x0_meV", "y0_meV", "dV_meV", "lever_arm", "t1_ns", "t2_ns")
@@ -98,8 +99,8 @@ def params() -> list:
            extra_if=_TWO),
         _P("turnstile_energies", "", "material", r"\mathrm{energies}",
            "Charging energies and level positions: material = the values on file (InAs/GaAs, GaN/AlN; for GaN/AlN the "
-           "charging energies, hole shell gap and level depths are unsourced estimates) or, for the InGaAsP/InP dot, "
-           "from its level solver; manual = the entries below.", choices=("material", "manual")),
+           "charging energies, hole shell gap and level depths are unsourced estimates) or, for the dots with "
+           "calculated levels (InGaAsP/InP, InAs/InAlAs, InAs/InP), from the level solver; manual = the entries below.", choices=("material", "manual")),
         _energy_param("U_ee", r"U_{ee}", "Electron-electron charging energy."),
         _energy_param("U_hh", r"U_{hh}", "Hole-hole charging energy."),
         _energy_param("U_eh", r"U_{eh}", "Electron-hole attraction."),
@@ -201,10 +202,11 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePla
                      "measured values")
     if em.solved is not None:
         e = ", ".join(f"{n} {v:.1f}" for n, v in em.solved.energies.items())
-        notes.append(f"turnstile: InGaAsP dot in InP (unmeasured; InGaAsP, not InAs): y_as = {em.solved.y_as:.4f}, "
-                     f"level-solver energies [meV] {e or 'unavailable'}"
+        head = em.solved.text or (f"InGaAsP dot in InP (unmeasured; InGaAsP, not InAs): y_as = "
+                                  f"{em.solved.y_as:.4f}")
+        notes.append(f"turnstile: {head}, level-solver energies [meV] {e or 'unavailable'}"
                      + (" (not used: manual energies)" if p["turnstile_energies"] == "manual" else ""))
-        if abs(em.solved.strain) > 0.02:
+        if not em.solved.text and abs(em.solved.strain) > 0.02:
             notes.append(f"turnstile: InGaAsP dot strain {100.0 * em.solved.strain:.2f} % exceeds 2.0 % in magnitude")
     resolved = {"dot": dot, "res": res, "phases": phases, "regime": regime, "protocol": protocol,
                 "material_kind": material_kind, "notes": notes}

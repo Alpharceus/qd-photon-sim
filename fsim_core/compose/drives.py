@@ -24,6 +24,7 @@ from typing import Callable, Optional
 from .. import drive_mech
 from ..lindblad import HBAR_MEV_NS, mev_to_rate
 from ..resonant_source import gaussian_sigma
+from . import onehole_drive
 from . import oneway_drive
 from . import turnstile_drive
 from .params import ParamSpec
@@ -804,6 +805,28 @@ ELECTRICAL_ONE_WAY = PlannedDrive(
 
 
 # ======================================================================
+# electrical_one_hole: the one-hole-per-cycle source (onehole_drive.py)
+# ======================================================================
+def _plan_one_hole(self, vals, em, rt):
+    """Only raw parameters: onehole_drive.resolve (engine._prepare) builds the dot pair and the cavity numbers."""
+    g = _getter(self, vals)
+    inputs = {"mechanism": onehole_drive.MECHANISM, "onehole": onehole_drive.plan_inputs(g)}
+    return DrivePlan(family="electrical", timing="pulsed", f_rep_MHz=_positive("f_rep_MHz", g("f_rep_MHz")), target="X",
+                     interface=None, inputs=_detector_inputs(g, inputs))
+
+
+ELECTRICAL_ONE_HOLE = PlannedDrive(
+    kind="electrical_one_hole", label="Electrical, one hole per cycle",
+    summary=onehole_drive.SUMMARY, status="ready",
+    params=tuple(onehole_drive.params()) + tuple(replace(p, visible_if=None) for p in ELECTRICAL_PULSED.params
+                                                 if p.name in ("irf_ps", "bg_frac")),
+    refs=("Relaxation time: Loebl et al., arXiv:1810.00891; Coulomb energies of a lens-shaped dot: Gong et al., "
+          "arXiv:0708.3469. The source itself is a model calculation [A]",),
+    provides=frozenset({"electrical_pulsed"}),
+    observables=_COMMON | _PULSED | {"F_dot", "spectral_overlap"}, planner=_plan_one_hole)
+
+
+# ======================================================================
 # stark_gated_resonant (devlib-p10e2): cw/periodic resonant laser, electrical Stark gate tunes the dot INTO resonance
 # ======================================================================
 _SRC_CAO = ("Cao et al., Nano Lett. 15, 2015 (electrically gated resonant emission): Rabi period 1.6 ns at 500 nW, "
@@ -905,7 +928,8 @@ from . import drives_phonon as _dp  # noqa: E402
 
 PHONON_ASSISTED, SUPER, DICHROMATIC, ARP = _dp.PHONON_ASSISTED, _dp.SUPER, _dp.DICHROMATIC, _dp.ARP
 
-DRIVES = (RESONANT_PULSE, TPE, CW_RESONANT, ABOVE_BAND, P_SHELL, ELECTRICAL_PULSED, ELECTRICAL_CW, ELECTRICAL_ONE_WAY, STARK_GATED_RESONANT,
+DRIVES = (RESONANT_PULSE, TPE, CW_RESONANT, ABOVE_BAND, P_SHELL, ELECTRICAL_PULSED, ELECTRICAL_CW, ELECTRICAL_ONE_WAY, ELECTRICAL_ONE_HOLE,
+          STARK_GATED_RESONANT,
           PHONON_ASSISTED, SUPER, DICHROMATIC, ARP)
 
 for _d in DRIVES:

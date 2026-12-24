@@ -149,8 +149,10 @@ for k, want in BEFORE.items():
             changed.append(f"{k}@{T:g}")
         if em.solved is not None:
             extra.append(k)
+# the two solved InAs dots are newer (verify_inas_barriers.py)
+NEWER = {"inas_inalas_inp", "inas_inp_solved"}
 check("5. the 10 other materials: EmitterModel unchanged at 4, 77, 300 K and carries no solved dot",
-      not changed and not extra and set(R.kinds("material")) == set(BEFORE) | {KIND}, str(changed[:6] + extra[:3]))
+      not changed and not extra and set(R.kinds("material")) == set(BEFORE) | {KIND} | NEWER, str(changed[:6] + extra[:3]))
 
 
 # 6. drive coverage ----------------------------------------------------------------------------------------
@@ -178,6 +180,11 @@ for st in ("bulk_planar", "micropillar"):
         if got.startswith("refused") or (ref == "valid" and got != "valid"):
             bad.append(f"{label}: {got} (inas_inp_cband {ref})")
     check(f"6. {st} at 77 K: runs with each of the {n} drives that accept inas_inp_cband", n >= 10 and not bad, "; ".join(bad)[:400])
+
+for mat_kind in (KIND, "inas_inp_cband"):
+    got = run(spec(mat_kind, 77.0, "electrical_one_hole", structure="open_cavity"))
+    check(f"6. electrical_one_hole is refused for {mat_kind} (no calculated InAs shells)",
+          got.startswith("refused") and "calculated levels" in got, got)
 
 # 7. error paths -----------------------------------------------------------------------------------------------
 for x in (-0.01, 0.48):

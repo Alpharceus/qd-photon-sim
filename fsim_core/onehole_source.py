@@ -1,0 +1,689 @@
+"""One-way source in which the optical dot keeps its electrons and receives exactly one hole per clock cycle.
+
+This is a calculation for a device nobody has made. A dot B keeps six electrons (full s and p shell) or two (full s
+shell) through an always-on tunnel contact. A second dot A, the injector, hands it one hole. The s hole recombines with
+an s electron into a cavity whose output is closed; a new s electron arrives within a few ps, so the photon cannot be
+absorbed again; then the clock opens the output. fsim_core.oneway_source describes the opposite case (six holes kept,
+one electron per cycle). The contact, relaxation and hop times are assumptions.
+
+Not included: exchange fine structure of the open shells beyond the line list, a second hole's own light, spin
+memory, and charge states far from the full shells (no s electron; for six stored electrons fewer than two p or more
+than two d electrons; for two stored electrons more than two p electrons).
+
+States [DR]: (place of the hole, n_s, n_p, n_d). Places: "A" (still in the injector), "s" (s shell of B), "x" (excited
+shell of B), "g" (gone, photon in the cavity). One coherence rho_sg between "s" with the target configuration c0 and
+"g" with c0 minus one s electron is kept exactly; every other optical line is a golden-rule rate.
+
+Units: meV, ps, K, nm inside; couplings and widths named ueV are in ueV.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from itertools import product
+from math import comb
+
+import numpy as np
+from scipy.linalg import expm
+from scipy.optimize import brentq
+from scipy.special import erfcx
+
+from fsim_core import injector_reservoir as ir
+from fsim_core import oneway_cavity as ow
+from fsim_core import oneway_source as os1
+from fsim_core import swept_cavity as sc
+
+HBAR = 0.6582119569                          # meV ps
+KB = 0.08617333262                           # meV / K
+_COULOMB = 1439.96448 / 12.5                 # e^2 / (4 pi eps0 eps_r) [meV nm]
+
+_PREP_PS = 400.0                             # ps, preparation with the hole in the injector
+_R_TAIL_PS = 200.0                           # ps, light counted after the opening ramp
+_A, _S, _X, _G = 0, 1, 2, 3                  # places of the hole
+# Coulomb pair factors of the shells, averaged over shell and spin (direct minus half the exchange) [DR]
+_PAIR = {4: (19 / 32 - 3 / 64, 77 / 128 - 23 / 256, 0.5712890625 - 0.1025390625 / 3),    # sd, pd, dd
+         6: (9 / 16, 33 / 64, 163 / 320)}
+_SS, _SP, _PP = 1.0, 5 / 8, 5 / 8
+
+
+def _finite(name, value):
+    if not np.all(np.isfinite(value)):
+        raise ValueError(f"{name} must be finite, got {value}")
+
+
+def _positive(name, value):
+    _finite(name, value)
+    if np.any(np.asarray(value) <= 0):
+        raise ValueError(f"{name} must be > 0, got {value}")
+
+
+def _nonneg(name, value):
+    _finite(name, value)
+    if np.any(np.asarray(value) < 0):
+        raise ValueError(f"{name} must be >= 0, got {value}")
+
+
+def _one_of(name, value, allowed):
+    if value not in allowed:
+        raise ValueError(f"{name} must be one of {allowed}, got {value!r}")
+
+
+# ------------------------------------------------------------------ inputs
+
+@dataclass(frozen=True)
+class StoredDot:
+    """The emitting dot: electrons kept, electron and hole shell gaps, s-shell Coulomb energies."""
+    stored: int
+    D_e_meV: float
+    D_e2_meV: float
+    D_h_meV: float
+    D_h2_meV: float
+    U_ee_meV: float
+    U_eh_meV: float
+    U_hh_meV: float
+    d_places: int = 4
+
+    def __post_init__(self):
+        _one_of("stored", self.stored, (2, 6))
+        _one_of("d_places", self.d_places, (4, 6))
+        for name in ("D_e_meV", "D_e2_meV", "D_h_meV", "D_h2_meV", "U_ee_meV", "U_eh_meV", "U_hh_meV"):
+            _positive(name, getattr(self, name))
+
+
+@dataclass(frozen=True)
+class ElectronContact:
+    """Always-on electron contact and relaxation; all times are [A]."""
+    fermi_offset_meV: float
+    s_ps: float = 5.0
+    p_ps: float = 5.0
+    d_ps: float = 5.0
+    relax_ps: float = 4.0
+    relax_d_ps: float = 2.0
+    hole_relax_ps: float = 1.0
+
+    def __post_init__(self):
+        _finite("fermi_offset_meV", self.fermi_offset_meV)
+        for name in ("s_ps", "p_ps", "d_ps", "relax_ps", "relax_d_ps", "hole_relax_ps"):
+            _positive(name, getattr(self, name))
+
+
+@dataclass(frozen=True)
+class HoleStep:
+    """The hop of the hole from the injector; attraction_meV is (V_s, V_p, V_d) of a hole in A."""
+    hop_ps: float = 5.0
+    width_meV: float = 0.2
+    holes: int = 1
+    attraction_meV: tuple = (12.0, 11.0, 10.0)
+    hold_ps: float = 15.0
+    removal_ps: float = 100.0
+
+    def __post_init__(self):
+        _positive("hop_ps", self.hop_ps)
+        _positive("width_meV", self.width_meV)
+        _one_of("holes", self.holes, (1, 2))
+        if len(self.attraction_meV) != 3:
+            raise ValueError(f"attraction_meV must be three numbers, got {self.attraction_meV}")
+        _nonneg("attraction_meV", self.attraction_meV)
+        _nonneg("hold_ps", self.hold_ps)
+        _nonneg("removal_ps", self.removal_ps)
+
+
+@dataclass(frozen=True)
+class Storage:
+    """Cavity and losses; auger_ps = 0 means no Auger loss."""
+    g_ueV: float
+    linewidth_ueV: float
+    kappa_out_ueV: float
+    kappa_int_ueV: float = 1.0
+    leak_ueV: float = 0.2
+    open_rise_ps: float = 50.0
+    lifetime_ns: float = 1.7
+    auger_ps: float = 0.0
+    phonon_factor: float = 1.0
+
+    def __post_init__(self):
+        for name in ("g_ueV", "kappa_out_ueV", "lifetime_ns", "phonon_factor"):
+            _positive(name, getattr(self, name))
+        for name in ("linewidth_ueV", "kappa_int_ueV", "leak_ueV", "open_rise_ps", "auger_ps"):
+            _nonneg(name, getattr(self, name))
+
+
+@dataclass(frozen=True)
+class StepResult:
+    step_ps: float
+    photons: float
+    stored: float
+    hole_left: float
+    in_injector: float
+    left_after_removal: float
+    photon_ps: float                    # time integral of P_g over the step
+    hole_ps: float                      # time integral of P_s + P_x over the step
+    p_target: float                     # chance of c0 at the start
+    fermi_offset_meV: float
+    window_meV: float                   # mu(next electron) - mu
+    window_hole_meV: float              # the same with the next electron added beside an s hole
+    t_ps: np.ndarray
+    p_injector: np.ndarray
+    p_hole: np.ndarray
+    p_photon: np.ndarray
+
+
+# ------------------------------------------------------------------ energies and rates
+
+def _attraction_B(dot):
+    """(a_s, a_p, a_d, a_d+-) of a hole in B [meV]."""
+    q = dot.U_ee_meV**-2 / (dot.U_ee_meV**-2 + dot.U_hh_meV**-2)
+    a_d = dot.U_eh_meV * (1 - q + 3 * q**2 / 8)
+    a_2s = dot.U_eh_meV * (1 - q + 3 * q**2 / 4)
+    mean = a_d if dot.d_places == 4 else (2 * a_d + a_2s) / 3
+    return dot.U_eh_meV, dot.U_eh_meV * (1 - q / 2), mean, a_d
+
+
+def _energy(dot, step, c, place):
+    ns, np_, nd = c
+    sd, pd, dd = _PAIR[dot.d_places]
+    ee = (_SS * ns * (ns - 1) / 2 + _SP * ns * np_ + _PP * np_ * (np_ - 1) / 2
+          + sd * ns * nd + pd * np_ * nd + dd * nd * (nd - 1) / 2)
+    e = np_ * dot.D_e_meV + nd * (dot.D_e_meV + dot.D_e2_meV) + dot.U_ee_meV * ee
+    if place == _G:
+        return e
+    a = step.attraction_meV if place == _A else _attraction_B(dot)[:3]
+    return e - ns * a[0] - np_ * a[1] - nd * a[2]
+
+
+class _Model:
+    """Configurations and the classical rates of one dot, contact and hop; `matrix` adds light and coherence."""
+
+    def __init__(self, dot, contact, step, storage, T_K):
+        for name, value, cls in (("dot", dot, StoredDot), ("contact", contact, ElectronContact),
+                                 ("step", step, HoleStep), ("storage", storage, Storage)):
+            if not isinstance(value, cls):
+                raise ValueError(f"{name} must be a {cls.__name__}, got {type(value).__name__}")
+        _positive("T_K", T_K)
+        self.dot, self.step, self.storage = dot, step, storage
+        kT = KB * T_K
+        six = dot.stored == 6
+        self.places = (2, 4, dot.d_places)
+        self.configs = list(product((1, 2), (2, 3, 4) if six else (0, 1, 2), (0, 1, 2) if six else (0,)))
+        self.index = {c: i for i, c in enumerate(self.configs)}
+        self.c0 = (2, 4, 0) if six else (2, 0, 0)
+        last = (2, 3, 0) if six else (1, 0, 0)
+        nxt = (2, 4, 1) if six else (2, 1, 0)
+        mu = _energy(dot, step, self.c0, _G) - _energy(dot, step, last, _G)
+        self.window = _energy(dot, step, nxt, _G) - _energy(dot, step, self.c0, _G) - mu
+        self.window_hole = _energy(dot, step, nxt, _S) - _energy(dot, step, self.c0, _S) - mu
+        ef = mu + contact.fermi_offset_meV
+        nc = self.nc = len(self.configs)
+
+        times = (contact.s_ps, contact.p_ps, contact.d_ps)
+        mult = lambda c: comb(2, c[0]) * comb(4, c[1]) * comb(dot.d_places, c[2])
+        W = np.zeros((4 * nc, 4 * nc))              # W[to, from]
+        for place in (_A, _S, _X, _G):
+            E = [_energy(dot, step, c, place) for c in self.configs]
+            base = place * nc
+            for i, c in enumerate(self.configs):
+                for k in range(3):                  # contact: c <-> c + one electron in shell k
+                    u = tuple(n + (j == k) for j, n in enumerate(c))
+                    j = self.index.get(u)
+                    if j is None:
+                        continue
+                    x = (E[j] - E[i] - ef) / kT
+                    f = 0.5 * (1.0 - math.tanh(0.5 * x))
+                    W[base + j, base + i] += (self.places[k] - c[k]) / times[k] * f
+                    W[base + i, base + j] += (c[k] + 1) / times[k] * (1.0 - f)
+                ns, np_, nd = c                     # relaxation: c is the upper configuration
+                downs = []
+                if np_ > 0 and ns < 2:
+                    downs.append(((ns + 1, np_ - 1, nd), np_ / 4 * (2 - ns) / contact.relax_ps))
+                if nd > 0 and np_ < 4:
+                    downs.append(((ns, np_ + 1, nd - 1), nd / dot.d_places * (4 - np_) / contact.relax_d_ps))
+                for v, rate in downs:
+                    j = self.index.get(v)
+                    if j is None:
+                        continue
+                    W[base + j, base + i] += rate
+                    W[base + i, base + j] += rate * mult(c) / mult(v) * math.exp(-(E[i] - E[j]) / kT)
+        up = (2 * math.exp(-dot.D_h_meV / kT) + 3 * math.exp(-(dot.D_h_meV + dot.D_h2_meV) / kT)) / contact.hole_relax_ps
+        for i in range(nc):
+            W[_X * nc + i, _S * nc + i] += up
+            W[_S * nc + i, _X * nc + i] += 1.0 / contact.hole_relax_ps
+        self.W = W
+
+        de0 = _energy(dot, step, self.c0, _S) - _energy(dot, step, self.c0, _A)
+        H = np.zeros_like(W)
+        for i, c in enumerate(self.configs):
+            de = _energy(dot, step, c, _S) - _energy(dot, step, c, _A) - de0
+            rate = 1.0 / (1.0 + (2.0 * de / step.width_meV) ** 2) / step.hop_ps
+            H[_S * nc + i, _A * nc + i] = rate
+            H[_A * nc + i, _S * nc + i] = rate * (0.5 if step.holes == 2 else 1.0)
+        self.H = H
+
+        decay = 1.0 / (1000.0 * storage.lifetime_ns) + (1.0 / storage.auger_ps if storage.auger_ps > 0 else 0.0)
+        self.decay = np.zeros(4 * nc)
+        self.decay[_S * nc:_G * nc] = decay
+
+        # optical lines: (s state, g state, detunings [meV], weights) of every c with n_s = 2 other than c0
+        a_p, a_d = _attraction_B(dot)[1], _attraction_B(dot)[3]
+        U, n0 = dot.U_ee_meV, self.c0[1]
+        self.lines = []
+        for i, c in enumerate(self.configs):
+            ns, np_, nd = c
+            if ns != 2 or c == self.c0:
+                continue
+            delta, prob = [], []
+            for kp, kd in product(range(3), range(3)):
+                p = comb(2, kp) * comb(2, np_ - kp) / comb(4, np_) if kp <= np_ else 0.0
+                q = comb(2, kd) * comb(2, nd - kd) / comb(4, nd) if kd <= nd else 0.0
+                if p * q > 0:
+                    delta.append((np_ - n0) * (0.75 * U - a_p) - 0.25 * U * (kp - n0 / 2)
+                                 + nd * (19 / 32 * U - a_d) - 3 / 32 * U * kd)
+                    prob.append(p * q)
+            self.lines.append((_S * nc + i, _G * nc + self.index[(1, np_, nd)], np.array(delta), np.array(prob)))
+        self.s0 = _S * nc + self.index[self.c0]
+        self.g0 = _G * nc + self.index[(1, n0, 0)]
+        self.G = storage.g_ueV * 1e-3 / math.sqrt(2.0) * math.sqrt(storage.phonon_factor)
+        self.n = 4 * nc + 2                          # the last two are Re and Im of rho_sg
+
+    def matrix(self, kappa_ueV, hop, shift_meV=0.0, lines=True):
+        """(generator, exit rates of the classical states, {g state: reabsorption rate}) at output coupling kappa."""
+        st, nc = self.storage, self.nc
+        kap = (kappa_ueV + st.kappa_int_ueV) * 1e-3 / HBAR
+        W = self.W + self.H if hop else self.W
+        exits = W.sum(axis=0) + self.decay           # without the output and without the light
+        L = np.zeros((self.n, self.n))
+        m = 4 * nc
+        L[:m, :m] = W
+        diag = exits.copy()
+        diag[_G * nc:] += kap
+        L[np.arange(m), np.arange(m)] -= diag
+
+        def gamma(s, g):
+            return 0.5e-3 * st.linewidth_ueV + 0.5 * HBAR * (exits[s] + exits[g] + kap)
+
+        back = {}
+        if lines:
+            for s, g, delta, prob in self.lines:
+                gam = gamma(s, g)
+                r = float(prob @ (2.0 * self.G**2 * gam / ((delta**2 + gam**2) * HBAR)))
+                L[g, s] += r
+                L[s, s] -= r
+                L[s, g] += r
+                L[g, g] -= r
+                back[g] = r
+        s, g, re, im = self.s0, self.g0, m, m + 1
+        G, gam, D = self.G / HBAR, gamma(s, g) / HBAR, shift_meV / HBAR
+        L[s, im] -= 2.0 * G
+        L[g, im] += 2.0 * G
+        L[im, s] += G
+        L[im, g] -= G
+        L[re, re] = L[im, im] = -gam
+        L[re, im] = D
+        L[im, re] = -D
+        return L, exits, back
+
+    def start(self):
+        """State after the preparation: the hole in the injector, contact and relaxation on, output closed."""
+        p = np.zeros(self.n)
+        p[_A * self.nc + self.index[self.c0]] = 1.0
+        return expm(self.matrix(self.storage.leak_ueV, False)[0] * _PREP_PS) @ p
+
+    def total(self, p, place):
+        return p[..., place * self.nc:(place + 1) * self.nc].sum(axis=-1)
+
+
+# ------------------------------------------------------------------ the step
+
+def _collected(storage, hold_ps):
+    """Share of a stored photon that leaves after the hold, during the opening ramp and 200 ps after it [DR]."""
+    ki, k0, k1 = (v * 1e-3 / HBAR for v in (storage.kappa_int_ueV, storage.leak_ueV, storage.kappa_out_ueV))
+    rise = storage.open_rise_ps
+    R, done = 0.0, 0.0
+    if rise > 0:
+        x, w = np.polynomial.legendre.leggauss(64)
+        t = 0.5 * rise * (x + 1.0)
+        k = k0 + (k1 - k0) * t / rise
+        R = float(0.5 * rise * w @ (k * np.exp(-((k0 + ki) * t + (k1 - k0) * t**2 / (2.0 * rise)))))
+        done = (0.5 * (k0 + k1) + ki) * rise
+    R += math.exp(-done) * k1 / (k1 + ki) * -math.expm1(-(k1 + ki) * _R_TAIL_PS)
+    return math.exp(-(k0 + ki) * hold_ps) * R
+
+
+def run(dot, contact, step, storage, T_K, step_ps=None, max_ps=300) -> StepResult:
+    """One clock cycle. step_ps = None: the whole number of ps up to max_ps with the most photons."""
+    if step_ps is not None:
+        _positive("step_ps", step_ps)
+    _positive("max_ps", max_ps)
+    if step_ps is None and max_ps < 1:
+        raise ValueError(f"max_ps must be at least 1, got {max_ps}")
+    model = _Model(dot, contact, step, storage, T_K)
+    n, nc = model.n, model.nc
+    p0 = model.start()
+
+    # two extra rows integrate P_g and P_s + P_x
+    A = np.zeros((n + 2, n + 2))
+    A[:n, :n] = model.matrix(storage.leak_ueV, True)[0]
+    A[n, _G * nc:4 * nc] = 1.0
+    A[n + 1, _S * nc:_G * nc] = 1.0
+    U = expm(A)
+    last = int(max_ps) if step_ps is None else int(math.floor(step_ps))
+    path = np.zeros((last + 1, n + 2))
+    path[0, :n] = p0
+    for i in range(last):
+        path[i + 1] = U @ path[i]
+    share = _collected(storage, step.hold_ps)
+    if step_ps is None:
+        i = int(np.argmax(model.total(path, _G)))
+        step_ps, path = float(i), path[:i + 1]
+    end = path[-1]
+    rest = step_ps - (len(path) - 1)
+    if rest > 0:
+        end = expm(A * rest) @ end
+    stored = float(model.total(end, _G))
+
+    p = end[:n].copy()
+    p[_A * nc:_S * nc] = 0.0
+    p[_G * nc:] = 0.0                           # "g" and the coherence
+    p = expm(model.matrix(storage.kappa_out_ueV, False)[0] * step.removal_ps) @ p
+
+    return StepResult(
+        step_ps=float(step_ps), photons=stored * share, stored=stored,
+        hole_left=float(model.total(end, _S) + model.total(end, _X)), in_injector=float(model.total(end, _A)),
+        left_after_removal=float(model.total(p, _S) + model.total(p, _X)),
+        photon_ps=float(end[n]), hole_ps=float(end[n + 1]), p_target=float(p0[_A * nc + model.index[model.c0]]),
+        fermi_offset_meV=float(contact.fermi_offset_meV), window_meV=float(model.window),
+        window_hole_meV=float(model.window_hole), t_ps=np.arange(len(path), dtype=float),
+        p_injector=model.total(path, _A), p_hole=model.total(path, _S) + model.total(path, _X),
+        p_photon=model.total(path, _G))
+
+
+def best(dot, contact, step, storage, T_K, step_ps=None, max_ps=300) -> StepResult:
+    """run at the Fermi offset (0.15 ... 0.90 of the window, steps of 0.05) with the most photons."""
+    window = _Model(dot, contact, step, storage, T_K).window
+    runs = [run(dot, replace(contact, fermi_offset_meV=float(0.05 * k * window)), step, storage, T_K, step_ps, max_ps)
+            for k in range(3, 19)]
+    return max(runs, key=lambda r: r.photons)
+
+
+def overlap(dot, contact, step, storage, T_K, step_ps, dt_ps=1.0, shift_meV=20.0, tail_ps=200.0) -> tuple:
+    """(overlap of two photons, light) of everything that leaves, leak included, from the first-order coherence.
+
+    The operator a rho(t_i) has one amplitude O_g per configuration of the "g" states and one, O_x = <g|..|s c0>, for
+    the target with the hole still there. With rho_sg = Re + i Im, O_x starts at Re - i Im and the bra-side
+    Hamiltonian couples O_x and the target's O_g with +i G / hbar [DR]. This sign reproduces a full density matrix
+    (check 10 of the verifier); -i G / hbar with the same start does not.
+    """
+    _positive("step_ps", step_ps)
+    _positive("dt_ps", dt_ps)
+    _finite("shift_meV", shift_meV)
+    _nonneg("tail_ps", tail_ps)
+    model = _Model(dot, contact, step, storage, T_K)
+    nc = model.nc
+    N = int(round((step_ps + step.hold_ps + storage.open_rise_ps + tail_ps) / dt_ps))
+    if N < 1:
+        raise ValueError(f"dt_ps must not exceed twice the length of the cycle, got {dt_ps}")
+    t = (np.arange(N) + 0.5) * dt_ps
+    opening = step_ps + step.hold_ps
+    if storage.open_rise_ps > 0:
+        frac = np.clip((t - opening) / storage.open_rise_ps, 0.0, 1.0)
+    else:
+        frac = (t > opening).astype(float)
+    kappa = storage.leak_ueV + (storage.kappa_out_ueV - storage.leak_ueV) * frac
+
+    cache = {}
+
+    def half(k, during):
+        if (k, during) not in cache:
+            shift = 0.0 if during else shift_meV
+            L, exits, back = model.matrix(k, during, shift, lines=during)
+            kap = (k + storage.kappa_int_ueV) * 1e-3 / HBAR
+            O = np.zeros((nc + 1, nc + 1), complex)
+            g = slice(_G * nc, 4 * nc)
+            O[:nc, :nc] = L[g, g]
+            O[np.arange(nc), np.arange(nc)] += 0.5 * kap           # an amplitude loses kappa / 2, not kappa
+            for state, r in back.items():
+                i = state - _G * nc
+                O[i, i] += 0.5 * r                                 # L already holds -r
+            i0 = model.g0 - _G * nc
+            O[nc, nc] = (-(0.5e-3 * storage.linewidth_ueV / HBAR + 0.5 * (exits[model.s0] + exits[model.g0]))
+                         + 1j * shift / HBAR)
+            O[nc, i0] = O[i0, nc] = 1j * model.G / HBAR
+            cache[k, during] = expm(L * dt_ps / 2.0), expm(O * dt_ps / 2.0)
+        return cache[k, during]
+
+    w = kappa * 1e-3 * dt_ps / HBAR
+    p = model.start()
+    O = np.zeros((nc + 1, N), complex)
+    P_g = np.zeros(N)
+    pairs = 0.0
+    for j in range(N):
+        U, V = half(float(kappa[j]), bool(t[j] < step_ps))
+        p = U @ (p if j == 0 else prev @ p)
+        if j:
+            O[:, :j] = V @ (prev_V @ O[:, :j])
+            pairs += w[j] * float(w[:j] @ np.abs(O[:nc, :j].sum(axis=0)) ** 2)
+        P_g[j] = model.total(p, _G)
+        O[:nc, j] = p[_G * nc:4 * nc]
+        O[nc, j] = p[4 * nc] - 1j * p[4 * nc + 1]
+        prev, prev_V = U, V
+    light = float(w @ P_g)
+    if not light > 0:
+        return float("nan"), light
+    return float((2.0 * pairs + np.sum((w * P_g) ** 2)) / light**2), light
+
+
+# ------------------------------------------------------------------ second photon
+
+def _length(U_meV):
+    return math.sqrt(math.pi / 2.0) * _COULOMB / U_meV
+
+
+def pair_energy(U1, U2, d) -> float:
+    """Coulomb energy [meV] of two s-type Gaussian charges of s-shell energies U1, U2 at distance d nm [DR]."""
+    _positive("U1", U1)
+    _positive("U2", U2)
+    _nonneg("d", d)
+    a = (_length(U1) ** 2 + _length(U2) ** 2) / 4.0
+    return float(_COULOMB * 0.5 * math.sqrt(math.pi / a) * erfcx(d / (2.0 * math.sqrt(a))))
+
+
+def attraction(dot, distance, U_hh_injector) -> tuple:
+    """(V_s, V_p, V_d) [meV]: attraction of the electrons of B to a hole in the s shell of the injector [DR]."""
+    if not isinstance(dot, StoredDot):
+        raise ValueError(f"dot must be a StoredDot, got {type(dot).__name__}")
+    _nonneg("distance", distance)
+    _positive("U_hh_injector", U_hh_injector)
+    Le, Lh = _length(dot.U_ee_meV), _length(U_hh_injector)
+    a = (Le**2 + Lh**2) / 4.0
+    top = math.sqrt(40.0 / a)
+    u, w = np.polynomial.legendre.leggauss(200)
+    q, w = 0.5 * top * (u + 1.0), 0.5 * top * w
+    x = q**2 * Le**2 / 4.0
+    d0 = 1.0 - 2.0 * x + x**2 / 2.0
+    f_d = d0 if dot.d_places == 4 else (2.0 * d0 + (1.0 - x) ** 2) / 3.0
+    weight = w * np.exp(-q * distance - q**2 * a)
+    return tuple(float(_COULOMB * weight @ f) for f in (np.ones_like(x), 1.0 - x, f_d))
+
+
+@lru_cache(maxsize=32)
+def hole_line(T, linewidth_ueV, extra_width_meV=0.6, distance_nm=6.5, length_nm=5.0):
+    """HopRates of a hole that moves distance_nm between two flat dots: acoustic and two LO phonons [DR, E]."""
+    _positive("T", T)
+    _nonneg("linewidth_ueV", linewidth_ueV)
+    _nonneg("extra_width_meV", extra_width_meV)
+    _positive("distance_nm", distance_nm)
+    _positive("length_nm", length_nm)
+    hbar, e, eps0 = 1.054571817e-34, 1.602176634e-19, 8.8541878128e-12
+    D, e14, eps, rho, cl, ct = 2.0 * e, 0.045, 14.0, 5300.0, 4400.0, 2600.0           # [E]
+    d, l, sz = distance_nm * 1e-9, length_nm * 1e-9, 0.5e-9
+    u, wu = np.polynomial.legendre.leggauss(80)
+    mu, wu = 0.5 * (u + 1.0), 0.5 * wu
+    w = np.linspace(0.02, 60.0, 3000)                                                 # rad / ps
+    ws = w * 1e12
+
+    def form(c):
+        q = ws[:, None] / c
+        return (2.0 * (1.0 - np.cos(q * d * mu)) * np.exp(-q**2 * (1.0 - mu**2) * l**2 / 2.0
+                                                          - q**2 * mu**2 * sz**2)) @ wu
+
+    fl, ft = form(cl), form(ct)
+    J_dp = D**2 / (4.0 * np.pi**2 * rho * hbar * cl**5) * ws**3 * fl
+    J_pz = ((e * e14 / (eps0 * eps)) ** 2 / (4.0 * np.pi**2 * rho * hbar) * ws
+            * (12.0 / 35.0 / cl**3 * fl + 16.0 / 35.0 / ct**3 * ft))
+    return os1.hop_rates(None, T, linewidth_ueV, extra_width_meV, 5.0, extra_density=(HBAR * w, (J_dp + J_pz) * 1e-12),
+                         lo_modes=(os1.LOMode(43.0, 0.077), os1.LOMode(30.0, 0.028)))
+
+
+def second_hole(line, L1, L2, hop_ps, photon_ps, hole_ps) -> float:
+    """Chance that the second hole of the injector hops as well; L1 after the first has gone, L2 before [DR]."""
+    if not isinstance(line, os1.HopRates):
+        raise ValueError(f"line must be a HopRates, got {type(line).__name__}")
+    _finite("L1", L1)
+    _finite("L2", L2)
+    _positive("hop_ps", hop_ps)
+    _nonneg("photon_ps", photon_ps)
+    _nonneg("hole_ps", hole_ps)
+    R0 = line.rate(0.0)
+    return float((line.rate(-L1) / R0 * photon_ps + line.rate(-L2) / R0 * hole_ps) / hop_ps)
+
+
+def count(arrived, p_second) -> tuple:
+    """(p1, p2, g2); an upper value, every second hole counts as a photon [DR]."""
+    _nonneg("arrived", arrived)
+    _nonneg("p_second", p_second)
+    p2 = arrived * min(p_second, 1.0)
+    p1 = arrived - p2
+    mean = p1 + 2.0 * p2
+    return p1, p2, (2.0 * p2 / mean**2 if mean > 0 else float("nan"))
+
+
+# ------------------------------------------------------------------ loading of the injector
+
+_LOAD_C = np.array([[1.0, .73, .66, .60], [.73, .72, .66, .60], [.66, .66, .64, .60], [.60, .60, .60, .58]])   # [E]
+_LOAD_PLACES = (2, 4, 6, 8)
+_LOAD_E = np.arange(-160.0, 301.0, 1.0)      # meV, table of the removal energy above the band edge
+
+
+@dataclass(frozen=True)
+class Loading:
+    chance: float
+    edge_meV: float
+    time_ps: float
+
+
+@lru_cache(maxsize=32)
+def _escape_table(T_K, gap_meV):
+    """Escape rate times escape_ps of one hole of shells 0..3 on _LOAD_E [DR]."""
+    E_LO, S, width = 43.0, 0.077, 2.0        # [E]
+    n = 1.0 / math.expm1(min(E_LO / (KB * T_K), 690.0))
+    dE = 0.5                                 # meV [A: numerical]
+    E = np.arange(0.0, 420.0 + dE / 2, dE)
+    trap = np.full(E.size, dE)
+    trap[0] = trap[-1] = dE / 2
+    form = np.stack([ir.shell_form(N, 2.0 * E / gap_meV) for N in range(4)], axis=1) * trap[:, None]
+    out = np.zeros((_LOAD_E.size, 4))
+    for k in range(-3, 9):
+        w = math.exp(-S * (2 * n + 1)) * (S * (n + 1 if k >= 0 else n)) ** abs(k) / math.factorial(abs(k))
+        sigma = math.sqrt(width**2 + 16.0 * abs(k)) / math.sqrt(8.0 * math.log(2.0))
+        gauss = np.exp(-0.5 * ((_LOAD_E[:, None] - k * E_LO - E) / sigma) ** 2) / (sigma * math.sqrt(2.0 * math.pi))
+        out += w * (gauss @ form)
+    return out
+
+
+def _chain(a, b, c, t):
+    """(chance of more than N holes, chance of exactly N) after t for the chain N+2 -> N+1 -> N -> lost [DR]."""
+    ea, eb, ec = np.exp(-a * t), np.exp(-b * t), np.exp(-c * t)
+    above = ea + a / (b - a) * (ea - eb)
+    exact = a * b * (ea / ((b - a) * (c - a)) + eb / ((a - b) * (c - b)) + ec / ((a - c) * (b - c)))
+    return above, exact
+
+
+def loading(levels_meV, U_meV, T_K, holes, surplus=0.01, escape_ps=40.0) -> Loading:
+    """Chance that the injector holds exactly `holes` holes after the surplus has left into an emptied well.
+
+    levels_meV = (0, l1, l2, l3) of the s, p, d, f shells. The band edge of the well is scanned from -6 to 90 meV
+    above the removal energy of the last wanted hole; times above 800 ps are excluded. No allowed edge: chance 0.
+    """
+    levels = np.asarray(levels_meV, dtype=float)
+    _finite("levels_meV", levels)
+    if levels.shape != (4,) or not levels[1] > levels[0]:
+        raise ValueError(f"levels_meV must be four numbers with the second above the first, got {levels_meV}")
+    _nonneg("U_meV", U_meV)
+    _positive("T_K", T_K)
+    _one_of("holes", holes, (1, 2))
+    _positive("surplus", surplus)
+    if not surplus < 1:
+        raise ValueError(f"surplus must be below 1, got {surplus}")
+    _positive("escape_ps", escape_ps)
+    table = _escape_table(float(T_K), float(levels[1] - levels[0]))
+    off = _LOAD_C - np.diag(np.diag(_LOAD_C))
+
+    def energy(n):
+        return float(levels @ n + U_meV * (np.diag(_LOAD_C) @ (n * (n - 1) / 2.0) + 0.5 * n @ off @ n))
+
+    def fillings(M):
+        return [np.array(n) for n in product(*(range(min(p, M) + 1) for p in _LOAD_PLACES)) if sum(n) == M]
+
+    r_last = energy(np.array([holes, 0, 0, 0])) - energy(np.array([holes - 1, 0, 0, 0]))
+    edges = np.arange(-6.0, 91.0)
+    rates = []
+    for M in (holes + 2, holes + 1, holes):
+        configs = fillings(M)
+        E = np.array([energy(n) for n in configs])
+        g = np.array([math.prod(comb(p, int(k)) for p, k in zip(_LOAD_PLACES, n)) for n in configs], dtype=float)
+        P = g * np.exp(-(E - E.min()) / (KB * T_K))
+        P /= P.sum()
+        total = np.zeros(edges.size)
+        for c, (n, pc) in enumerate(zip(configs, P)):
+            for i in range(4):
+                if n[i]:
+                    removal = E[c] - energy(n - np.eye(4, dtype=int)[i])
+                    total += pc * n[i] * np.interp(removal - r_last - edges, _LOAD_E, table[:, i])
+        rates.append(total / escape_ps)
+    a, b, c = rates
+    a = np.maximum(a, 1e-30)
+    b = np.where(np.abs(b - a) < 1e-7 * a, a * (1.0 + 1e-6), np.maximum(b, 1e-31))
+    c = np.maximum(c, 1e-32)
+    c = np.where((np.abs(c - a) < 1e-7 * a) | (np.abs(c - b) < 1e-7 * b), c * (1.0 + 2e-6), c)
+
+    lo, hi = np.zeros(edges.size), np.full(edges.size, 800.0)
+    ok = _chain(a, b, c, hi)[0] <= surplus
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        over = _chain(a, b, c, mid)[0] > surplus
+        lo, hi = np.where(over, mid, lo), np.where(over, hi, mid)
+    chance = np.where(ok, _chain(a, b, c, hi)[1], -1.0)
+    i = int(np.argmax(chance))
+    if not ok[i]:
+        return Loading(0.0, float("nan"), float("nan"))
+    return Loading(float(chance[i]), float(edges[i]), float(hi[i]))
+
+
+# ------------------------------------------------------------------ phonon factor
+
+@lru_cache(maxsize=32)
+def phonon_factor(ph, T_K, linewidth_ueV, g_ueV, cutoff_meV=5.0, refill_ps=4.0, lifetime_ns=1.2) -> float:
+    """Factor z by which acoustic phonon sidebands weaken g^2: same time spent by the electron without them [DR].
+
+    Uses the process tensor of swept_cavity and oneway_cavity.run; ph = None returns 1.
+    """
+    _positive("T_K", T_K)
+    _nonneg("linewidth_ueV", linewidth_ueV)
+    _positive("g_ueV", g_ueV)
+    _positive("cutoff_meV", cutoff_meV)
+    _positive("refill_ps", refill_ps)
+    _positive("lifetime_ns", lifetime_ns)
+    if ph is None:
+        return 1.0
+
+    def time_in(bath, g):
+        cycle = ow.Cycle(g_ueV=g, kappa_out_ueV=83.0, kappa_int_ueV=1.0, kappa_closed_ueV=0.2,
+                         gamma_loss_ueV=sc.HBAR / (1000.0 * lifetime_ns), tau_load_ps=5.0, shift_meV=0.0,
+                         open_at_ps=100.0, tail_ps=1.0)
+        r = ow.run(bath, cycle, ow.Refill(time_ps=refill_ps, back_ratio=0.0), want_overlap=False)
+        return float(np.sum(0.5 * (r.p_electron[1:] + r.p_electron[:-1]) * np.diff(r.t_ps)))
+
+    full, bare = (sc.bath(p, T_K, dt_ps=0.2, memory_ps=12.0, width_ueV=linewidth_ueV, cutoff_meV=cutoff_meV)
+                  for p in (ph, None))
+    want = time_in(full, g_ueV)
+    return float(brentq(lambda z: time_in(bare, g_ueV * math.sqrt(z)) - want, 0.05, 1.5, xtol=1e-3))

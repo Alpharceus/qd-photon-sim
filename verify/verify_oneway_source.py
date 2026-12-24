@@ -121,6 +121,12 @@ for T, tol in ((77, 0.3), (150, 0.1), (300, 0.1)):
     total = np.trapezoid(rates.r, rates.x_meV) / (2.0 * np.pi / osm.HBAR_MEV)
     check(f"3 detailed balance at 10 meV, {T} K", abs(db - 10.0) <= tol, f"{db:.4f} meV")
     check(f"3 sum rule, {T} K", abs(total - 1.0) <= 0.01, f"integral / (2 pi / hbar) = {total:.5f}")
+# a narrow line decays slowly: a time integral that stops too early leaves ripples that break the balance
+for T, extra in ((20, 0.1), (77, 0.1), (20, 0.05), (77, 0.05)):
+    ph, width, _ = dot(15, T)
+    rates = osm.hop_rates(ph, T, width, extra_width_meV=extra)
+    db = sc.KB / 1000.0 * T * np.log(rates.rate(10.0) / rates.rate(-10.0))
+    check(f"3 detailed balance at 10 meV, {T} K, extra width {extra} meV", abs(db - 10.0) <= 0.1, f"{db:.4f} meV")
 t = time.time()
 rates = osm.hop_rates(None, 300.0, 400.0, cutoff_meV=100.0)
 took = time.time() - t

@@ -60,7 +60,7 @@ READY = ("resonant_pulse", "tpe", "cw_resonant", "above_band", "p_shell", "elect
 # ---------------------------------------------------------------- 1. registration / payload
 reg = R.REGISTRY
 STARK_GATED = ("stark_gated_resonant",)                    # p10e: registered in drives.py, planned in section 3 of the engine checks
-ONE_WAY = ("electrical_one_way",)                          # oneway_drive.py; checked by verify_compose_oneway.py
+ONE_WAY = ("electrical_one_way", "electrical_one_hole")     # oneway_drive.py, onehole_drive.py; own verifiers
 check(f"registered drive kinds == the declared set ({len(R.kinds('drive'))} kinds, exact equality with the registry; R2 audit 16)",
       set(reg.kinds("drive")) == set(READY) | set(NEEDS_PHYSICS) | set(PHONON_READY) | set(STARK_GATED) | set(ONE_WAY)
       and len(reg.kinds("drive")) == len(set(reg.kinds("drive"))),

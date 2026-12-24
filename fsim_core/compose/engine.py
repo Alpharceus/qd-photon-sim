@@ -20,6 +20,7 @@ from .. import lindblad as lb
 from .. import resonant_source as rs
 from . import filterhook as _filterhook
 from . import observables as obs_mod
+from . import onehole_drive
 from . import oneway_drive
 from . import rates as rates_mod
 from . import solvers as solvers_mod
@@ -28,6 +29,7 @@ from .params import ParamSpec, central, corners, lhs, resolve_leaf, widest_tag
 from .registry import get as _get
 from .solvers import SolverUnavailable
 from .spec import AXIS_KEYS, T_K_SPEC, ComposedSpec, validate_spec
+from .types import dot_height_nm
 
 RANGE_NOTE = "midpoint, not a prediction"
 HEADLINE = ("g2_0", "hom_I", "B_lens", "rate_detected_Hz")
@@ -109,8 +111,9 @@ def _prepare(entries, values, T_K):
     plan = turnstile_drive.resolve(plan, em, rt, T_K, entries["material"].kind)          # identity unless a turnstile plan
     plan = turnstile_drive.flag_two_filters(plan, vals["setup"].get("filter_width_meV", 0.0))
     plan = oneway_drive.resolve(plan, em, rt, T_K, entries["material"].kind,             # identity unless a one-way plan
-                                height_nm=vals["material"].get("height_nm"),
+                                height_nm=dot_height_nm(em, vals["material"]),
                                 diameter_nm=vals["material"].get("diameter_nm"))
+    plan = onehole_drive.resolve(plan, em, rt, T_K, entries["material"].kind)            # identity unless a one-hole plan
     plan = _filterhook.attach(plan, em, sr, rt, vals, tr)       # r4: opt-in etalon filter / FSS gating (identity when off)
     return em, setup, sr, rt, plan, vals, reads
 
@@ -183,7 +186,7 @@ def _validity(ctx) -> tuple:
     if sr_why and sr_why != why:
         valid = False
         reasons.append(f"structure cannot be built: {sr_why}")
-    if rt.regime == "strong" and ctx.solver.name not in ("jc", "oneway"):     # oneway treats g exactly
+    if rt.regime == "strong" and ctx.solver.name not in ("jc", "oneway", "onehole"):     # these treat g exactly
         valid = False
         reasons.append(_strong_coupling_reason(ctx))
     return valid, reasons
@@ -191,15 +194,21 @@ def _validity(ctx) -> tuple:
 
 def _notes(ctx) -> list:
     n = list(ctx.rt.notes) + list(ctx.sr.notes) + list(ctx.select_issues)
+    if ctx.solver.name in ("oneway", "onehole"):        # they treat the coupling exactly, and jc cannot run these drives
+        n = [x for x in n if "use the jc solver" not in x]
     n += [str(x) for x in ctx.res.extra.get("notes", [])]
     n += [r for r in ctx.res.reasons]
     n += list(ctx.d.get("_warnings", []))
     dot = ctx.em.solved
-    if dot is not None and not any("y_as = " in x for x in n):      # the turnstile drive prints its own, longer version
+    if dot is not None and dot.text:
+        if not any(dot.text in x for x in n):                        # the turnstile note already holds the sentence
+            n.append(dot.text)
+    elif dot is not None and not any("y_as = " in x for x in n):    # the turnstile drive prints its own, longer version
         n.append(f"InGaAsP dot in InP (unmeasured; InGaAsP, not InAs): solved y_as = {dot.y_as:.4f}, strain "
                  f"{100.0 * dot.strain:.2f} %" + (" (above 2 % in magnitude)" if abs(dot.strain) > 0.02 else ""))
     if ctx.res.extra.get("phonons_exact"):
-        n.append("phonons: exact process tensor inside the solver; no separate HOM or efficiency factor is applied")
+        n.append(ctx.res.extra.get("phonon_note")
+                 or "phonons: exact process tensor inside the solver; no separate HOM or efficiency factor is applied")
     else:
         n.append("phonons (tier P0): HOM factor Z^2 unfiltered, efficiency x Z ZPL-filtered, never both")
     ep = ctx.d.get("eta_prep", float("nan"))
@@ -297,6 +306,8 @@ def evaluate_spec(spec, T_grid=None) -> dict:
         scalars["turnstile"] = ctx.res.extra["turnstile"]
     if "oneway" in ctx.res.extra:
         scalars["oneway"] = ctx.res.extra["oneway"]
+    if "onehole" in ctx.res.extra:
+        scalars["onehole"] = ctx.res.extra["onehole"]
     if "tau_jc_ps" in ctx.res.extra:
         scalars["tau_jc_ps"] = float(ctx.res.extra["tau_jc_ps"])
     for k in ("coherent_fraction", "flux_ns", "tpe_pi_area_rad"):
@@ -334,7 +345,7 @@ def captions(ctx) -> dict:
     tau = ("tau = slowest decay time of the one-excitation Liouvillian sector of the dot + cavity system (JC solver); "
            "it is NOT 1/(Gamma + k_nr) in the strong-coupling regime" if ctx.solver.name == "jc"
            else "tau = 1/(Gamma + k_nr), Gamma = Gamma0 (F_bg + F_P L) (Purcell lifetime)")
-    if ctx.solver.name == "oneway":
+    if ctx.solver.name in ("oneway", "onehole"):
         tau = ("1/(Gamma + k_nr) is the lifetime of a weakly coupled dot and this drive does not use it: the photon is "
                "stored in the closed cavity and leaves when the output opens")
     if ctx.plan.timing == "pulsed":
