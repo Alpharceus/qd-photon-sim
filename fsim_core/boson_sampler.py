@@ -12,8 +12,9 @@ This is the first-quantised form of the partial-distinguishability sum (Tichy, P
 Shchesnovich, Phys. Rev. A 91, 013844, 2015). A scalar pairwise two-photon overlap M means S_ij = sqrt(M) for i != j,
 so that a 50:50 coincidence probability is (1 - M)/2 (Hong, Ou and Mandel, Phys. Rev. Lett. 59, 2044, 1987).
 
-Not included: multiphoton emission (Source.g2 and Chip.dark_per_gate are carried but not used here), and losses
-inside the mesh that depend on the path.
+output_distribution, lossy_distribution and run_rates leave out multiphoton emission, dark counts, afterpulses and
+dead time; click_run prices these for on/off detectors and noisy_distribution mixes the wrong runs in. Not included:
+losses inside the mesh that depend on the path.
 """
 from __future__ import annotations
 
@@ -207,6 +208,8 @@ class Chip:
     detector: float                           # efficiency
     dark_per_gate: float
     number_resolving: bool
+    dead_time_s: float = 0.0                  # recovery time of an on/off detector
+    afterpulse: float = 0.0                   # per click, chance of one later false click, spread over later gates
 
 
 def _distinct_fraction(distribution, m, n):
@@ -259,6 +262,103 @@ def run_rates(source, chip, n, feed, extra_transmission=1.0, distribution=None):
     if chip.number_resolving:
         return rate
     return rate, rate * _distinct_fraction(distribution, chip.channels, n)
+
+
+def click_run(source, chip, n, feed, extra_transmission=1.0, clock_fraction=None):
+    """Runs of n photons on on/off detectors with recovery time, dark counts and afterpulses, and a source with g2.
+
+    Returns a dict. With p = source.photons, t = extra_transmission * chip.transmission * chip.detector,
+    m = chip.channels, per input port and trial q = p t / n ("passive") or p t ("switched", "sources"), and
+    f_trial = f clock ("passive", "sources") or f clock / n ("switched") for the clock fraction f:
+      clock_fraction        f as given, or the one of 0.0001, 0.0002, ..., 1 with the largest rate
+      h = 1 - exp(-n q / m) click chance per trial and detector (not returned) [DR, detectors equally lit]
+      live                  1 / (1 + h dead_time f_trial), non-paralysable [DR, A for the model]
+      clicks_per_detector_Hz  h f_trial live (photon clicks; dark counts and afterpulses are not added)
+      rate                  f_trial (q live)^n C(m, n) / C(m+n-1, n), Haar average for identical photons [DR]
+      wrong_g2              n (n-1) d2 d0 / d1^2: two photons from one input and none from another, per true run.
+                            d0, d1, d2 are the chances that a port gives 0, 1, 2 detected photons; the source gives
+                            two photons with chance P2 = g2 p^2 / 2 and one with p - 2 P2; in "passive" each photon
+                            picks one of n arms. [DR, upper bound A]
+      false_counts          per true run: n-1 photons and one dark count or afterpulse in one of the m-n+1 other
+                            channels, n (d0/d1) (m-n+1) d_eff F(n-1) / F(n), F(k) = C(m, k) / C(m+k-1, k),
+                            d_eff = dark_per_gate + afterpulse h ("switched": afterpulse h / n, only one gate in n
+                            counts); 0 for n = 1. [DR, A]
+    """
+    if not 1 <= n <= min(_MAX_PHOTONS, chip.channels):
+        raise ValueError(f"n must be between 1 and min({_MAX_PHOTONS}, channels), got {n}")
+    if feed not in ("passive", "switched", "sources"):
+        raise ValueError(f"unknown feed {feed!r}")
+    p, m = source.photons, chip.channels
+    values = (p, chip.transmission, chip.detector, extra_transmission, source.g2, chip.dark_per_gate, chip.afterpulse)
+    if not all(0.0 <= v <= 1.0 for v in values) or not source.clock_Hz > 0 or not chip.dead_time_s >= 0:
+        raise ValueError("probabilities must be in [0, 1], the clock positive and the dead time not negative")
+    t = extra_transmission * chip.transmission * chip.detector
+    if not p * t > 0:
+        raise ValueError("photons and transmissions must be positive")
+    q = p * t / n if feed == "passive" else p * t
+    per_trial = source.clock_Hz / n if feed == "switched" else source.clock_Hz
+    h = -np.expm1(-n * q / m)
+    if clock_fraction is None:
+        f = np.arange(1, 10001) / 10000.0
+    else:
+        if not 0.0 < clock_fraction <= 1.0:
+            raise ValueError(f"clock_fraction must be in (0, 1], got {clock_fraction}")
+        f = np.array([float(clock_fraction)])
+    live = 1.0 / (1.0 + h * chip.dead_time_s * f * per_trial)
+    rate = f * per_trial * (q * live) ** n * _distinct_fraction(None, m, n)
+    best = int(np.argmax(rate))
+
+    P2 = source.g2 * p * p / 2
+    a1, a2 = p - 2 * P2, P2
+    if feed == "passive":
+        a1, a2 = a1 / n + 2 * P2 * (n - 1) / n ** 2, P2 / n ** 2
+    d1 = a1 * t + 2 * a2 * t * (1 - t)
+    d2 = a2 * t * t
+    d0 = 1 - d1 - d2
+    false = 0.0
+    if n > 1:
+        d_eff = chip.dark_per_gate + chip.afterpulse * h / (n if feed == "switched" else 1)
+        false = (n * d0 / d1 * (m - n + 1) * d_eff
+                 * _distinct_fraction(None, m, n - 1) / _distinct_fraction(None, m, n))
+    return {"clock_fraction": float(f[best]), "clicks_per_detector_Hz": float(h * f[best] * per_trial * live[best]),
+            "live": float(live[best]), "rate": float(rate[best]), "wrong_g2": float(n * (n - 1) * d2 * d0 / d1 ** 2),
+            "false_counts": float(false)}
+
+
+def noisy_distribution(U, inputs, overlap, wrong_g2, false_counts):
+    """Probabilities over the patterns with n different channels, in the order they have in patterns(m, n).
+
+    (1 - wrong_g2 - false_counts) x the normalised no-collision distribution + wrong_g2 x the normalised one of
+    distinguishable photons + false_counts x uniform. [A]: wrong runs look distinguishable and false runs uniform.
+    """
+    if not (wrong_g2 >= 0 and false_counts >= 0 and wrong_g2 + false_counts <= 1):
+        raise ValueError("wrong_g2 and false_counts must be non-negative and sum to at most 1")
+    true = output_distribution(U, inputs, overlap)
+    m, n = np.shape(U)[0], len(inputs)
+    if n > m:
+        raise ValueError("more photons than channels")
+    distinct = np.array([len(set(s)) == n for s in patterns(m, n).tolist()])
+    other = output_distribution(U, inputs, 0.0)[distinct]
+    true = true[distinct]
+    if not (true.sum() > 0 and other.sum() > 0):
+        raise ValueError("no weight on patterns with different channels")
+    return ((1.0 - wrong_g2 - false_counts) * true / true.sum() + wrong_g2 * other / other.sum()
+            + false_counts / len(true))
+
+
+def source_from_scalars(scalars, clock_Hz, eta_out=1.0):
+    """Source from the "scalars" of compose.engine.evaluate_spec for the drives electrical_one_hole and one-way.
+
+    photons = n_ph x eta_out: n_ph does not contain eta_out (the structure's extraction), so pass it here.
+    overlap is scalars["onehole"]["overlap"] or scalars["oneway"]["overlap"]; g2 is g2_0.
+    """
+    info = scalars.get("onehole") or scalars.get("oneway")
+    if not info:
+        raise ValueError("scalars hold neither a onehole nor a oneway block")
+    values = (float(scalars["n_ph"]) * eta_out, float(info["overlap"]), float(scalars["g2_0"]), float(clock_Hz))
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"photons, overlap, g2 and clock must be finite, got {values}")
+    return Source(*values)
 
 
 def _aligned(*dists):

@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import replace
 from itertools import permutations, product
-from math import comb, factorial
+from math import ceil, comb, factorial
 from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "2")
@@ -17,8 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import numpy as np                                             # noqa: E402
+import yaml                                                    # noqa: E402
 
 from fsim_core import boson_sampler as bs                      # noqa: E402
+from fsim_core.compose import engine, ensure_loaded            # noqa: E402
 
 _N = [0, 0]
 
@@ -208,6 +211,99 @@ check("12. click_patterns, compare and runs_5sigma on hand-worked cases",
       clicks == {frozenset({0}): 0.5, frozenset({0, 1}): 0.5} and abs(c["tv"] - 0.6) < 1e-12
       and abs(c["chernoff"] + np.log(0.8)) < 1e-12 and abs(bs.runs_5sigma(p, p, q) / (25 * var / mean ** 2) - 1) < 1e-12
       and raises(lambda: bs.runs_5sigma(p, q, p)))
+
+# ------------------------------------------------------------------ 13. on/off detectors without imperfections
+clean = bs.Source(0.55, 0.96, 0.0, 800e6)
+ideal = bs.Chip(8, 0.597, 0.90, 0.0, False)                                  # [A] inputs of the rate checks
+worst = max(abs(bs.click_run(clean, ideal, n, f, 0.943, clock_fraction=1.0)["rate"]
+                / bs.run_rates(clean, ideal, n, f, 0.943)[1] - 1)
+            for n in range(1, 7) for f in ("passive", "switched", "sources"))
+check("13. no dead time, dark, afterpulse or g2: click_run equals run_rates' distinct rate (1e-12)", worst < 1e-12,
+      f"{worst:.1e}")
+
+# ------------------------------------------------------------------ 14, 15. rates with dead time
+EXTRA = {2: 0.965, 3: 0.943, 4: 0.943, 5: 0.922, 6: 0.922}                    # [A]
+for label, eta, tau, want in (("14. detector 0.90, dead time 42 ns", 0.90, 42e-9, (2.69e6, 3.85e4, 367, 1.98, 6.81e-3)),
+                              ("15. detector 0.25, dead time 3 ns", 0.25, 3e-9,
+                               (9.32e5, 5.99e3, 21.7, 0.0402, 4.60e-5))):
+    chip_d = bs.Chip(8, 0.597, eta, 0.0, False, dead_time_s=tau)
+    got = [bs.click_run(clean, chip_d, n, "passive", EXTRA[n])["rate"] for n in range(2, 7)]
+    worst = max(abs(g / w - 1) for g, w in zip(got, want))
+    check(f"{label}, passive, n = 2..6: rates within 1 %", worst < 0.01,
+          " ".join(f"{g:.3g}" for g in got) + f"; worst {worst:.2%}")
+frac = bs.click_run(clean, bs.Chip(8, 0.597, 0.90, 0.0, False, dead_time_s=42e-9), 4, "passive", 0.943)["clock_fraction"]
+check("14. best clock fraction for n = 4 is 0.29 (0.01)", abs(frac - 0.29) <= 0.01, f"{frac:.4f}")
+
+# ------------------------------------------------------------------ 16. dead time, click by click
+q, gap = 0.55 * 0.597 * 0.9 * 0.943 / 3, ceil(42e-9 * 800e6 - 1e-9)          # a detector is ready again gap gates later
+live = bs.click_run(clean, bs.Chip(8, 0.597, 0.90, 0.0, False, dead_time_s=42e-9), 3, "passive", 0.943, 1.0)["live"]
+sim = np.random.default_rng(42)
+ready, batches, size = [0] * 8, [], 1_000_000
+for b in range(20):
+    hit = sim.random((size, 3)) < q                                          # photon of port i detected in this gate
+    gates = np.flatnonzero(hit.any(axis=1))
+    where = np.where(hit[gates], sim.integers(0, 8, (len(gates), 3)), -1)
+    all_runs = seen = 0
+    for g, ds in zip((gates + b * size).tolist(), where.tolist()):
+        clicked = {d for d in ds if d >= 0}
+        whole = len(clicked) == 3
+        all_runs += whole
+        fired = 0
+        for d in clicked:
+            if g >= ready[d]:
+                ready[d] = g + gap
+                fired += 1
+        seen += whole and fired == 3
+    batches.append((seen, all_runs))
+seen, all_runs = np.array(batches, float).T
+loss = seen.sum() / all_runs.sum()
+sd = np.std(seen / all_runs, ddof=1) / np.sqrt(len(batches))
+check("16. n = 3, 42 ns: simulated loss factor equals live^3 within 4 sd or 5 %",
+      abs(loss - live ** 3) <= max(4 * sd, 0.05 * live ** 3),
+      f"sim {loss:.4f} +- {sd:.4f}, live^3 {live ** 3:.4f}, {int(all_runs.sum())} runs before dead time")
+
+# ------------------------------------------------------------------ 17. two photons from the source
+base = bs.Chip(8, 0.597, 0.90, 0.0, False)
+w = {g: bs.click_run(bs.Source(0.55, 0.96, g, 800e6), base, 4, "passive", 0.943)["wrong_g2"]
+     for g in (0.02, 2e-4, 1e-4)}
+check("17. wrong_g2, n = 4 passive, g2 = 0.02, is 0.11 (0.01) and linear at small g2",
+      abs(w[0.02] - 0.11) <= 0.01 and abs(w[2e-4] / w[1e-4] - 2) < 1e-3, f"{w[0.02]:.4f}, ratio {w[2e-4] / w[1e-4]:.5f}")
+
+# ------------------------------------------------------------------ 18. dark counts and afterpulses
+spad = bs.Chip(8, 0.597, 0.25, 1.25e-6, False, dead_time_s=3e-9, afterpulse=0.005)
+got = [bs.click_run(bs.Source(0.55, 0.98, 0.001, 800e6), spad, n, "passive", EXTRA[n])["false_counts"]
+       for n in (2, 3, 4)]
+check("18. false_counts, passive, n = 2, 3, 4: 0.022, 0.056, 0.11 within 10 %",
+      max(abs(g / x - 1) for g, x in zip(got, (0.022, 0.056, 0.11))) < 0.1, " ".join(f"{g:.4f}" for g in got))
+noisy_src = bs.Source(0.55, 0.96, 0.001, 800e6)
+a, b = (bs.click_run(noisy_src, spad, 4, f, 0.943)["false_counts"] for f in ("switched", "sources"))
+da, db = (1.25e-6 + 0.005 * -np.expm1(-4 * 0.55 * 0.597 * 0.25 * 0.943 / 8) / k for k in (4, 1))
+check("18. switched counts afterpulses in one gate in n only", abs(a / b / (da / db) - 1) < 1e-2, f"{a / b:.4f}")
+
+# ------------------------------------------------------------------ 19. noisy distribution
+idx = [0, 1, 2]
+keep = np.array([len(set(s)) == 3 for s in bs.patterns(8, 3).tolist()])
+good, bad = (bs.output_distribution(U8, idx, M)[keep] for M in (0.96, 0.0))
+good, bad = good / good.sum(), bad / bad.sum()
+mix = bs.noisy_distribution(U8, idx, 0.96, 0.1, 0.2)
+check("19. noisy_distribution sums to 1; limits true, distinguishable and uniform; bad shares raise",
+      len(mix) == comb(8, 3) and abs(mix.sum() - 1) < 1e-12
+      and np.abs(mix - (0.7 * good + 0.1 * bad + 0.2 / 56)).max() < 1e-12
+      and np.abs(bs.noisy_distribution(U8, idx, 0.96, 0, 0) - good).max() < 1e-12
+      and np.abs(bs.noisy_distribution(U8, idx, 0.96, 1, 0) - bad).max() < 1e-12
+      and np.abs(bs.noisy_distribution(U8, idx, 0.96, 0, 1) - 1 / 56).max() < 1e-12
+      and raises(lambda: bs.noisy_distribution(U8, idx, 0.96, 0.6, 0.6)))
+
+# ------------------------------------------------------------------ 20. source from the composed engine
+ensure_loaded()
+card = yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-q200k-inas.yaml").read_text(encoding="utf-8"))
+composed = card["design"]["composed"]
+sc = engine.evaluate_spec(composed)["scalars"]
+eta = composed["structure"]["params"]["eta_out"]["value"]
+s = bs.source_from_scalars(sc, 800e6, eta_out=eta)
+check("20. source_from_scalars on example-electrical-q200k-inas: photons 0.45 to 0.55",
+      0.45 <= s.photons <= 0.55 and s.overlap == sc["onehole"]["overlap"] and s.g2 == sc["g2_0"] and s.clock_Hz == 800e6,
+      f"photons {s.photons:.4f}, overlap {s.overlap:.4f}, g2 {s.g2:.2e}, eta_out {eta}")
 
 print(f"\n{_N[1]}/{_N[0]} boson sampler checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)
