@@ -32,10 +32,12 @@ import math
 
 from fsim_core.compose import rates as rates_mod
 from fsim_core.compose import registry as _registry
+from fsim_core.compose import onehole_drive
 from fsim_core.compose import oneway_drive
 from fsim_core.compose import turnstile_drive
 from fsim_core.compose.params import ParamSpec, central, resolve_leaf
 from fsim_core.compose.spec import T_K_SPEC
+from fsim_core.compose.types import dot_height_nm
 
 SCHEMA = "fsim.scene/1"
 FALLBACK = "fallback2d"
@@ -875,7 +877,11 @@ _ABOVE_BAND_MEV = 250.0          # display offset of an above-band pump over the
 _P_SHELL_MEV = 40.0              # display offset of a p-shell pump over the s-shell line [A]
 _OPTICAL_PULSED = ("resonant_pulse", "tpe", "phonon_assisted", "super", "dichromatic", "arp")
 _DRIVE_KINDS = _OPTICAL_PULSED + ("cw_resonant", "above_band", "p_shell", "electrical_pulsed", "electrical_cw",
-                                  "electrical_one_way", "stark_gated_resonant")
+                                  "electrical_one_way", "electrical_one_hole", "stark_gated_resonant")
+
+# one-hole source: calculated spacer thicknesses by barrier host, (n-type layer for a 5 ps electron contact,
+# p-type well for a 30 ps hole fill) in nm [DR]
+_ONEHOLE_SPACERS_NM = {"InAlAs": (4.3, 2.8), "InP": (5.9, 1.8)}
 
 
 def _beam(role, lam_x, delta_mev, label, tag, extra_mev=0.0, **kw):
@@ -901,6 +907,11 @@ def _emitter_rates(spec, mblk):
     em = ment.build(mv, T_K)
     rt = rates_mod.combine(em, sent.response(sv, em, T_K, 0.75), T_K)
     return ment, mv, T_K, em, rt
+
+
+def _reason(exc):
+    """A refusal in plain words: a ValueError (every named physics refusal) speaks for itself."""
+    return str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
 
 
 def _turnstile_f_rep(spec, dent, v, mblk):
@@ -1002,14 +1013,33 @@ def _drive_block(spec, lam, mblk):
                 if v["refill_model"] == "layer" else None,
                 "electrons": 1 if v["injector"] == "one" else 2,
                 "injector_U_factor": v["injector_U_factor"],
-                "reservoir": {"thickness_nm": 8.0, "spacer_nm": 6.5, "density_cm2": 2e12, "gate": v["injector"] == "one"}}
+                "reservoir": {"thickness_nm": 8.0, "spacer_nm": 6.5, "density_cm2": v["well_density_cm2"],
+                              "gate": v["injector"] == "one" or v["reservoir"] == "gated"}}
         try:
             ment, mv, _T, em, rt = _emitter_rates(spec, mblk)
-            dp, _own, height, _w, _n = oneway_drive.pair_of(em, rt, v, ment.kind, mv.get("height_nm"))
+            dp, _own, height, _w, _n = oneway_drive.pair_of(em, rt, v, ment.kind, dot_height_nm(em, mv))
             pair.update(dot_height_nm=height, tunnel_meV=dp.tunnel_meV)
         except Exception as e:                           # a refused dot pair must not break the device view
-            out["notes"].append(f"injector coupling not available: {type(e).__name__}: {e}")
+            out["notes"].append(f"injector coupling not available: {_reason(e)}")
         out["electrical"] = {"mechanism": oneway_drive.MECHANISM, "pair": pair, "steps": int(v["steps"]), "tag": "A"}
+    elif kind == "electrical_one_hole":
+        out["family"], out["temporal"] = "electrical", "pulsed"
+        num("f_rep_MHz", "hop_ps", "contact_ps", "step_ps")
+        out["pulse"] = {"shape": None, "f_rep_MHz": v["f_rep_MHz"], "fwhm_ps": None, "area_pi": None}
+        pair = {"carrier": "hole", "stored": int(v["stored"]), "holes": 2 if v["holes"] == "two" else 1,
+                "barrier_nm": None, "tunnel_meV": None, "dot_height_nm": None, "dot_diameter_nm": None, "host": None,
+                "injector_diameter_nm": v["injector_diameter_nm"], "injector_height_nm": v["injector_height_nm"],
+                "contact": {"time_ps": v["contact_ps"], "spacer_nm": None},
+                "reservoir": {"spacer_nm": None, "gate": v["depletion_meV"] >= 0, "depletion_meV": v["depletion_meV"]}}
+        try:
+            ment, _mv, T_K, em, rt = _emitter_rates(spec, mblk)
+            g = onehole_drive.pair_of(em, rt, v, T_K, ment.kind)          # needs no cavity
+            pair.update(barrier_nm=g.barrier_nm, tunnel_meV=g.tunnel_ueV / 1000.0, dot_height_nm=g.height_nm,
+                        dot_diameter_nm=g.diameter_nm, host=g.host)
+            pair["contact"]["spacer_nm"], pair["reservoir"]["spacer_nm"] = _ONEHOLE_SPACERS_NM.get(g.host, (None, None))
+        except Exception as e:                           # a refused dot pair must not break the device view
+            out["notes"].append(f"injector coupling not available: {_reason(e)}")
+        out["electrical"] = {"mechanism": onehole_drive.MECHANISM, "pair": pair, "tag": "A"}
     else:       # electrical_pulsed / electrical_cw
         out["family"] = "electrical"
         out["temporal"] = "pulsed" if kind == "electrical_pulsed" else "dc"

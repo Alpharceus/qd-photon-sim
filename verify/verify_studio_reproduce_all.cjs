@@ -35,14 +35,7 @@ const SHOTS = path.join(ROOT, ".workers", "devlib", "shots");
 let OWN = null;
 
 // ---- KNOWN_OPEN: {id, finding, desc, name: RegExp over the check name}
-const KNOWN_OPEN = [
-  { id: "F8", finding: 8, desc: "Open in Composer collapses a ranged log-scale leaf to the linear midpoint, the engine uses the geometric mean",
-    name: /^composer==papers (ding2016|munsch2013_trumpet|somaschi2016_qd1|tomm2021)\b/ },
-  { id: "F5", finding: 5, desc: "Composer Series with 'HOM visibility' sends the bare id hom_V, which has no 'intrinsic' convention",
-    name: /Series with HOM visibility|API series accepts every observable the Composer can send/ },
-  { id: "N2", finding: 0, desc: "NEW (found by this verifier): after a RUN that finished 'done', some KPI readouts of the shelf still show the empty dash although the API scalar is finite (repro: default example, swap the structure to planar_dbr, RUN, swap the drive to tpe, RUN: B, rate, F_P L and tau read '—')",
-    name: /^swap (structure|drive) -> .*: KPI readouts equal the API scalar/, detail: /page '—'/ },
-];
+const KNOWN_OPEN = [];
 
 function loadPlaywright() {
   const tries = [path.join(ROOT, ".workers", "studio", "node", "node_modules", "playwright-core"),

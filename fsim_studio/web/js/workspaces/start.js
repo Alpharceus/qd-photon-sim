@@ -15,6 +15,8 @@ const TILES = [
 
 // "Build a device" quick starts (wg-ui-2): class examples from cards/composed, opened in the Composer by name.
 const QUICK = [
+  { name: "example-electrical-ingaasp", title: "Electrical source, InGaAsP dot", sub: "one electron per clock cycle at 77 K, no laser" },
+  { name: "example-electrical-inas", title: "Electrical source, InAs dot", sub: "one hole per clock cycle at 77 K, no laser" },
   { name: "example-gaas-on-sin", title: "QD on a SiN chip", sub: "GaAs nanobeam on a Si₃N₄ strip, computed taper" },
   { name: "example-gaas-on-lnsin", title: "QD on LN-on-SiN", sub: "GaAs nanobeam on LiNbO₃ bonded over Si₃N₄" },
   { name: "example-inp-on-tfln", title: "Telecom QD on thin-film LN", sub: "InP nanobeam on an x-cut LiNbO₃ ridge" },

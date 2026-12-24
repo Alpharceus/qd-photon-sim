@@ -114,15 +114,18 @@ print(json.dumps(out))
 }
 
 
-// ---- R2 FIN2: the drive layer (13 drive kinds), the colour-band labels (GaN/AlN at 290 nm must say UV)
+// ---- R2 FIN2: the drive layer (14 drive kinds), the colour-band labels (GaN/AlN at 290 nm must say UV)
 const DRIVE_KINDS = ['resonant_pulse', 'tpe', 'phonon_assisted', 'super', 'dichromatic', 'arp', 'cw_resonant', 'above_band', 'p_shell',
-  'electrical_pulsed', 'electrical_cw', 'stark_gated_resonant', 'electrical_one_way'];
+  'electrical_pulsed', 'electrical_cw', 'stark_gated_resonant', 'electrical_one_way', 'electrical_one_hole'];
 // [name, structure kind, structure params, material, drive kind]
 const DRIVE_CASES = [
   ...DRIVE_KINDS.map((k) => ['drive-' + k, 'micropillar', {}, 'ingaas_gaas', k]),
   ['drive-visible-resonant_pulse', 'bulk_planar', { sil: 'weierstrass', mirror: true }, 'ingan_gan', 'resonant_pulse'],
   ['drive-uv-resonant_pulse', 'micropillar', {}, 'gan_aln', 'resonant_pulse'],
   ['drive-uv-electrical_cw', 'micropillar', {}, 'gan_aln', 'electrical_cw'],
+  // the one-hole source on its own dot: the parts and their sides
+  ['drive-one-hole-inas', 'micropillar', {}, 'inas_inalas_inp', 'electrical_one_hole'],
+  ['drive-one-hole-two-terminals', 'micropillar', {}, 'inas_inalas_inp', 'electrical_one_hole', { depletion_meV: -10 }],
 ];
 
 function describeDrives() {
@@ -131,9 +134,9 @@ import json, sys
 sys.path.insert(0, ${JSON.stringify(ROOT)})
 from fsim_studio.scene_compose import describe
 out = []
-for name, skind, sparams, mat, dkind in json.loads(sys.stdin.read()):
+for name, skind, sparams, mat, dkind, *dparams in json.loads(sys.stdin.read()):
     spec = {"schema": "fsim-composed/1", "T_K": 4.2, "material": {"kind": mat, "params": {}},
-            "structure": {"kind": skind, "params": sparams}, "drive": {"kind": dkind, "params": {}}, "setup": {"kind": "y", "params": {}}}
+            "structure": {"kind": skind, "params": sparams}, "drive": {"kind": dkind, "params": dparams[0] if dparams else {}}, "setup": {"kind": "y", "params": {}}}
     out.append(describe(spec))
 print(json.dumps(out))
 `;
@@ -399,7 +402,7 @@ print(json.dumps(out))
         check(false, `${name}: run`, String(err).slice(0, 300));
       }
     }
-    // pairwise pixel difference of the 13 drive scenes (same structure, material and camera)
+    // pairwise pixel difference of the 14 drive scenes (same structure, material and camera)
     const diffs = await page.evaluate((n) => {
       const arr = window.__imgs;
       const out = [];
@@ -412,12 +415,35 @@ print(json.dumps(out))
       return out;
     }, DRIVE_KINDS.length);
     const worst = diffs.reduce((m, d) => (d[2] < m[2] ? d : m), [0, 0, 1]);
-    check(diffs.length === 78 && diffs.every((d) => d[2] >= 0.001), 'drive scenes: all 13 are pairwise different by pixel diff (>= 0.1% of the viewport differs by > 40/255)',
+    check(diffs.length === 91 && diffs.every((d) => d[2] >= 0.001), 'drive scenes: all 14 are pairwise different by pixel diff (>= 0.1% of the viewport differs by > 40/255)',
       `${diffs.length} pairs, least different ${DRIVE_KINDS[worst[0]]} vs ${DRIVE_KINDS[worst[1]]}: ${(worst[2] * 100).toFixed(2)}%`);
     // visible dot: a green 530 nm pump draws in true colour (not the deep-red NIR stand-in); no "false colour" label
     const v = vis['drive-visible-resonant_pulse'];
     const dv = dd[DRIVE_KINDS.length];
     check(dv.drive.beams[0].band === 'visible' && dv.drive.beams[0].false_colour === false && v && v[0].rgb[1] > v[0].rgb[0], 'visible pump is drawn in its true (green) colour', v ? `rgb ${v[0].rgb.join(',')}` : '');
+    // the injector parts: built into a bare scene with the dot at the origin, so that x says the side (p contact < 0)
+    const partsOf = (desc) => page.evaluate(async (d) => {
+      const THREE = await import('three');
+      const { addDrive } = await import('/js/viz3d/builders/drive.js');
+      const scene = new THREE.Scene();
+      addDrive(d, { stage: { scene, addPickable() {}, markBloom() {} }, labels: { add() {} }, devBox: null, anchor: null });
+      const out = {};
+      scene.traverse((o) => { if (/^drive-(p-contact|n-contact|injector|hole|electron|reservoir|back-gate|gate-plate)/.test(o.name)) out[o.name] = o.position.x; });
+      return out;
+    }, desc);
+    const NEW = ['drive-injector-dot', 'drive-electron-layer', 'drive-hole-reservoir', 'drive-gate-plate'];
+    const hole = await partsOf(dd[DRIVE_CASES.length - 2]);
+    check(NEW.every((n) => n in hole) && !['drive-hole-layer', 'drive-reservoir', 'drive-back-gate'].some((n) => n in hole),
+      `one-hole (inas_inalas_inp): the four mesh names ${NEW.join(', ')} and none of the first drive's`, Object.keys(hole).join(','));
+    check(hole['drive-p-contact'] < 0 && hole['drive-injector-dot'] < 0 && hole['drive-hole-reservoir'] < hole['drive-injector-dot']
+      && hole['drive-gate-plate'] < hole['drive-hole-reservoir'] && hole['drive-electron-layer'] > 0,
+      'one-hole: injector, well and gate lie on the p side, the electron layer on the n side', JSON.stringify(hole));
+    const two = await partsOf(dd[DRIVE_CASES.length - 1]);
+    check('drive-hole-reservoir' in two && !('drive-gate-plate' in two), 'one-hole: the gate is gone with depletion_meV -10', Object.keys(two).join(','));
+    const first = await partsOf(dd[DRIVE_KINDS.indexOf('electrical_one_way')]);
+    check(first['drive-injector-dot'] > 0 && first['drive-hole-layer'] < 0 && first['drive-reservoir'] > first['drive-injector-dot']
+      && first['drive-back-gate'] > first['drive-reservoir'] && !('drive-electron-layer' in first),
+      'one-way: its own mesh names, injector, well and back gate on the n side, hole layer on the p side', JSON.stringify(first));
     await page.close();
 
     // colour band label: GaN/AlN at 290 nm says UV, never NIR; the visible InGaN dot says no false colour

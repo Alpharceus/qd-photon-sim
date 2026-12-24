@@ -44,6 +44,134 @@ function tempoText(d) {
   return `pulsed${p.f_rep_MHz ? `, ${nice(p.f_rep_MHz, 3)} MHz` : ''}`;
 }
 
+const ELECTRON_RGB = [0.45, 0.8, 1.0], HOLE_RGB = [1.0, 0.45, 0.45];
+const DISPLAY_GEOMETRY = 'display geometry; ';
+// a number with its unit, 'n/a' when there is none
+const withUnit = (v, unit) => (v != null ? `${nice(v, 3)} ${unit}` : 'n/a');
+
+/** Rows, colours and texts of the injector parts of the one-way source (one electron per clock cycle). */
+function electronFed(pair, steps) {
+  const res = pair.reservoir;
+  return {
+    carrierRgb: ELECTRON_RGB,
+    injector: {
+      scale: 1 / (pair.injector_U_factor || 1),                                       // larger charging energy: smaller dot
+      rows: [['barrier to the optical dot', `${nice(pair.barrier_nm, 3)} nm`],
+        ['tunnel coupling', withUnit(pair.tunnel_meV, 'meV')],
+        ['charging energy', `${nice(pair.injector_U_factor || 1, 3)} × the optical dot's`],
+        ['steps of the level', String(steps)],
+        ['electrons at the start', pair.electrons === 1 ? 'one, second removed through a drain level' : 'two']],
+      note: 'passes one electron to the optical dot per clock cycle',
+    },
+    layer: pair.layer ? {
+      mesh: 'drive-hole-layer', title: 'hole layer', rgb: HOLE_RGB,
+      rows: [['hole density', sheetDensity(pair.layer.density_cm2)], ['InP spacer to the dot', `${nice(pair.layer.spacer_nm, 3)} nm`]],
+      note: 'a patch of holes that refills the used hole shell',
+    } : null,
+    reservoir: res ? {
+      mesh: 'drive-reservoir', title: 'electron reservoir well',
+      rows: [['thickness', `${nice(res.thickness_nm, 3)} nm`], ['InP spacer to the injector', `${nice(res.spacer_nm, 3)} nm`],
+        ['electron density', sheetDensity(res.density_cm2)]],
+      note: 'a thin n-type well that fills the injector before the steps',
+    } : null,
+    gate: res?.gate ? { mesh: 'drive-back-gate', title: 'back gate', role: 'empties the reservoir well' } : null,
+  };
+}
+
+/** The same parts for the one-hole source (one hole per clock cycle). */
+function holeFed(pair) {
+  const { contact, reservoir: res } = pair;
+  const spacer = (nm, what) => (nm != null ? `${nice(nm, 3)} nm of ${pair.host} (${what})` : 'n/a');
+  const size = `${nice(pair.injector_diameter_nm, 3)} × ${nice(pair.injector_height_nm, 3)} nm`;
+  const ratio = pair.injector_diameter_nm / pair.dot_diameter_nm;
+  return {
+    carrierRgb: HOLE_RGB,
+    injector: {
+      scale: pair.dot_diameter_nm && Number.isFinite(ratio) ? Math.min(Math.max(ratio, 0.4), 1) : 0.7,
+      rows: [['barrier to the optical dot', withUnit(pair.barrier_nm, 'nm')],
+        ['tunnel coupling', withUnit(pair.tunnel_meV, 'meV')],
+        ['size', size],
+        ['holes at the start', pair.holes === 2 ? 'two, one of them hops' : 'one']],
+      note: 'passes one hole to the optical dot per clock cycle',
+    },
+    layer: {
+      mesh: 'drive-electron-layer', title: 'electron layer', rgb: ELECTRON_RGB,
+      rows: [['contact time', withUnit(contact.time_ps, 'ps')], ['spacer to the dot', spacer(contact.spacer_nm, 'for a 5 ps contact')],
+        ['electrons kept in the dot', String(pair.stored)]],
+      note: "an always-on contact that keeps the dot's electrons",
+    },
+    reservoir: {
+      mesh: 'drive-hole-reservoir', title: 'hole reservoir well',
+      rows: [['spacer to the injector', spacer(res.spacer_nm, 'for a 30 ps fill')],
+        ['Fermi level during the step', res.depletion_meV >= 0 ? `${nice(res.depletion_meV, 3)} meV below the band edge` : 'inside the band: the well stays full']],
+      note: 'a thin p-type well that fills the injector before the step',
+    },
+    gate: res.gate ? { mesh: 'drive-gate-plate', title: 'gate', role: 'empties the reservoir well after each fill' } : null,
+  };
+}
+
+/**
+ * The second (injector) dot beside the optical dot along the current path, the always-on layer on the other side, and the
+ * reservoir well with its gate behind the injector (display geometry). Electrons come from the n side; holes are the
+ * mirror image, from the p side.
+ */
+function addInjectorParts({ pair, tag, steps, stage, labels, rig, dot, dotR }) {
+  const hole = pair.carrier === 'hole';
+  const parts = hole ? holeFed(pair) : electronFed(pair, steps);
+  const side = hole ? -1 : 1;                                   // +1: towards the n contact
+  const out = side > 0 ? 'left' : 'right', back = side > 0 ? 'right' : 'left';   // label anchors, mirrored with the side
+  const gap = Math.max(dotR * 4.5, 0.32);
+  const disc = (mesh, x, radius, thick, rgb, opacity) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, thick, 40), glowMaterial(rgb, { opacity }));
+    m.position.set(x, dot.y, dot.z);
+    m.rotation.z = Math.PI / 2;
+    m.renderOrder = 7;
+    m.material.depthTest = false;
+    m.name = mesh;
+    rig.add(m);
+    return m;
+  };
+
+  const rInj = Math.max(dotR * 1.4, 0.09) * parts.injector.scale;
+  const inj = new THREE.Mesh(new THREE.SphereGeometry(rInj, 24, 14), glowMaterial(parts.carrierRgb, { opacity: 0.95 }));
+  inj.position.set(dot.x + side * gap, dot.y, dot.z);
+  inj.scale.y = 0.55;
+  inj.renderOrder = 7;
+  inj.material.depthTest = false;
+  inj.name = 'drive-injector-dot';
+  stage.markBloom(inj, 1.6);
+  rig.add(inj);
+  stage.addPickable(inj, { title: 'injector dot', tag, rows: parts.injector.rows, note: DISPLAY_GEOMETRY + parts.injector.note });
+  labels.add(rig, [dot.x + side * gap, dot.y + rInj + 0.04, dot.z], 'injector dot', { tag, anchor: out, priority: 74 });
+
+  const rDisc = Math.max(dotR * 2.4, 0.18);
+  const { layer, reservoir, gate } = parts;
+  if (layer) {
+    // thin layer on the side of the optical dot away from the injector
+    const x = dot.x - side * gap * 0.8;
+    const lay = disc(layer.mesh, x, rDisc, Math.max(dotR * 0.35, 0.02), layer.rgb, 0.45);
+    stage.addPickable(lay, { title: layer.title, tag: 'A', rows: layer.rows, note: DISPLAY_GEOMETRY + layer.note });
+    labels.add(rig, [x, dot.y - rDisc - 0.04, dot.z], layer.title, { tag: 'A', anchor: back, priority: 73 });
+  }
+  if (reservoir) {
+    // reservoir well on the far side of the injector (below it in the layer stack)
+    const x = dot.x + side * gap * 1.8, tRes = Math.max(dotR * 0.5, 0.03);
+    const slab = disc(reservoir.mesh, x, rDisc, tRes, parts.carrierRgb, 0.4);
+    stage.addPickable(slab, { title: reservoir.title, tag: 'A', rows: reservoir.rows, note: DISPLAY_GEOMETRY + reservoir.note });
+    labels.add(rig, [x, dot.y - rDisc - 0.04, dot.z], reservoir.title, { tag: 'A', anchor: out, priority: 72 });
+    if (gate) {
+      const xg = dot.x + side * gap * 2.3;
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(Math.max(tRes * 0.6, 0.02), rDisc * 1.8, rDisc * 1.8),
+        new THREE.MeshStandardMaterial({ color: 0xe0b84f, metalness: 0.6, roughness: 0.4 }));
+      plate.position.set(xg, dot.y, dot.z);
+      plate.name = gate.mesh;
+      rig.add(plate);
+      stage.addPickable(plate, { title: gate.title, tag: 'A', rows: [['role', gate.role]], note: DISPLAY_GEOMETRY + 'the third terminal, a design on paper' });
+      labels.add(rig, [xg, dot.y + rDisc + 0.04, dot.z], gate.title, { tag: 'A', anchor: out, priority: 71 });
+    }
+  }
+}
+
 export function addDrive(spec, { stage, labels, devBox, anchor }) {
   const d = spec.drive;
   if (!d || !d.family || d.family === 'none') return null;
@@ -267,79 +395,11 @@ export function addDrive(spec, { stage, labels, devBox, anchor }) {
     probes.push(a.clone().lerp(z, 0.36));
     pumpPaths.unshift({ src: a.clone(), end: dot.clone(), rgb: [1.0, 0.82, 0.3] });
     info.hasContacts = true;
-    const oneWay = e.mechanism === 'one-way' && e.pair;
-    if (oneWay) {
-      // the second (injector) dot beside the optical dot along the current path, on the n side (display geometry)
-      const fU = e.pair.injector_U_factor || 1;                             // larger charging energy: smaller dot
-      const rInj = Math.max(dotR * 1.4, 0.09) / fU;
-      const gap = Math.max(dotR * 4.5, 0.32);
-      const inj = new THREE.Mesh(new THREE.SphereGeometry(rInj, 24, 14), glowMaterial([0.45, 0.8, 1.0], { opacity: 0.95 }));
-      inj.position.set(dot.x + gap, dot.y, dot.z);
-      inj.scale.y = 0.55;
-      inj.renderOrder = 7;
-      inj.material.depthTest = false;
-      inj.name = 'drive-injector-dot';
-      stage.markBloom(inj, 1.6);
-      rig.add(inj);
-      stage.addPickable(inj, {
-        title: 'injector dot', tag: e.tag || 'A',
-        rows: [['barrier to the optical dot', `${nice(e.pair.barrier_nm, 3)} nm`],
-          ['tunnel coupling', e.pair.tunnel_meV != null ? `${nice(e.pair.tunnel_meV, 3)} meV` : 'n/a'],
-          ['charging energy', `${nice(fU, 3)} × the optical dot's`],
-          ['steps of the level', String(e.steps)],
-          ['electrons at the start', e.pair.electrons === 1 ? 'one, second removed through a drain level' : 'two']],
-        note: 'display geometry; passes one electron to the optical dot per clock cycle',
-      });
-      labels.add(rig, [dot.x + gap, dot.y + rInj + 0.04, dot.z], 'injector dot', { tag: e.tag || 'A', anchor: 'left', priority: 74 });
-      if (e.pair.layer) {
-        // thin hole layer on the side of the optical dot away from the injector (display geometry)
-        const rLay = Math.max(dotR * 2.4, 0.18);
-        const lay = new THREE.Mesh(new THREE.CylinderGeometry(rLay, rLay, Math.max(dotR * 0.35, 0.02), 40), glowMaterial([1.0, 0.45, 0.45], { opacity: 0.45 }));
-        lay.position.set(dot.x - gap * 0.8, dot.y, dot.z);
-        lay.rotation.z = Math.PI / 2;
-        lay.renderOrder = 7;
-        lay.material.depthTest = false;
-        lay.name = 'drive-hole-layer';
-        rig.add(lay);
-        stage.addPickable(lay, {
-          title: 'hole layer', tag: 'A',
-          rows: [['hole density', sheetDensity(e.pair.layer.density_cm2)],
-            ['InP spacer to the dot', `${nice(e.pair.layer.spacer_nm, 3)} nm`]],
-          note: 'display geometry; a patch of holes that refills the used hole shell',
-        });
-        labels.add(rig, [dot.x - gap * 0.8, dot.y - rLay - 0.04, dot.z], 'hole layer', { tag: 'A', anchor: 'right', priority: 73 });
-      }
-      const res = e.pair.reservoir;
-      if (res) {
-        // electron reservoir well on the far side of the injector (below it in the layer stack), with its back gate (display geometry)
-        const rRes = Math.max(dotR * 2.4, 0.18);
-        const tRes = Math.max(dotR * 0.5, 0.03);
-        const slab = new THREE.Mesh(new THREE.CylinderGeometry(rRes, rRes, tRes, 40), glowMaterial([0.45, 0.8, 1.0], { opacity: 0.4 }));
-        slab.position.set(dot.x + gap * 1.8, dot.y, dot.z);
-        slab.rotation.z = Math.PI / 2;
-        slab.renderOrder = 7;
-        slab.material.depthTest = false;
-        slab.name = 'drive-reservoir';
-        rig.add(slab);
-        stage.addPickable(slab, {
-          title: 'electron reservoir well', tag: 'A',
-          rows: [['thickness', `${nice(res.thickness_nm, 3)} nm`], ['InP spacer to the injector', `${nice(res.spacer_nm, 3)} nm`],
-            ['electron density', sheetDensity(res.density_cm2)]],
-          note: 'display geometry; a thin n-type well that fills the injector before the steps',
-        });
-        labels.add(rig, [dot.x + gap * 1.8, dot.y - rRes - 0.04, dot.z], 'electron reservoir well', { tag: 'A', anchor: 'left', priority: 72 });
-        if (res.gate) {
-          const plate = new THREE.Mesh(new THREE.BoxGeometry(Math.max(tRes * 0.6, 0.02), rRes * 1.8, rRes * 1.8),
-            new THREE.MeshStandardMaterial({ color: 0xe0b84f, metalness: 0.6, roughness: 0.4 }));
-          plate.position.set(dot.x + gap * 2.3, dot.y, dot.z);
-          plate.name = 'drive-back-gate';
-          rig.add(plate);
-          stage.addPickable(plate, { title: 'back gate', tag: 'A', rows: [['role', 'empties the reservoir well']], note: 'display geometry; the third terminal, a design on paper' });
-          labels.add(rig, [dot.x + gap * 2.3, dot.y + rRes + 0.04, dot.z], 'back gate', { tag: 'A', anchor: 'left', priority: 71 });
-        }
-      }
-    }
-    const iTxt = oneWay ? 'one electron per clock cycle'
+    // drives with an injector dot (one-way: one electron per cycle; one-hole: one hole per cycle)
+    const pair = (e.mechanism === 'one-way' || e.mechanism === 'one-hole') ? e.pair : null;
+    const holeFed = pair?.carrier === 'hole';
+    if (pair) addInjectorParts({ pair, tag: e.tag || 'A', steps: e.steps, stage, labels, rig, dot, dotR });
+    const iTxt = pair ? `one ${holeFed ? 'hole' : 'electron'} per clock cycle`
       : e.I_uA != null ? `I = ${nice(e.I_uA, 3)} µA` : e.mu != null ? `μ = ${nice(e.mu, 3)} carriers per period` : String(e.mechanism);
     labels.add(rig, [dot.x - px, dot.y + ph / 2 + 0.05, dot.z], 'p contact', { tag: 'A', anchor: 'right', priority: 70 });
     labels.add(rig, [dot.x + px, dot.y + ph / 2 + 0.05, dot.z], 'n contact', { tag: 'A', anchor: 'left', priority: 70 });

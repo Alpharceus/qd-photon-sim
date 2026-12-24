@@ -1,0 +1,57 @@
+# Electrical one-electron-per-cycle source: InGaAsP dot in InP in a small closed cavity, 77 K, no laser. A class example, not a device that has been made.
+# Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
+meta:
+  id: example-electrical-ingaasp
+  role: composed-example
+  label: Electrical source, InGaAsP dot
+  summary: 'InGaAsP dot in InP, 11 nm wide, driven by one electron per clock cycle at 77 K, without a laser. A class example: a calculation
+    for a device nobody has made.'
+  note: class example built from registry kinds; not a paper reproduction
+design:
+  name: example-electrical-ingaasp
+  platform: composed
+  composed:
+    schema: fsim-composed/1
+    solver: auto
+    T_K:
+      value: 77
+      unit: K
+      tag: A
+      source: operating temperature of the class example
+    material:
+      kind: ingaasp_inp
+      params:
+        diameter_nm:
+          value: 11
+          unit: nm
+          tag: A
+          source: design size of the class example
+        height_nm:
+          value: 6
+          unit: nm
+          tag: A
+          source: design size of the class example
+    structure:
+      kind: open_cavity
+      params:
+        g_ueV:
+          value: 289
+          unit: ueV
+          tag: E
+          source: calculated for a small cavity and a 1.2 ns lifetime
+        kappa_ueV:
+          value: 84
+          unit: ueV
+          tag: A
+          source: open width of the class example
+        eta_out:
+          value: 1.0
+          unit: '1'
+          tag: A
+          source: the photon stays on the chip; losses after the cavity are not included
+    drive:
+      kind: electrical_one_way
+      params: {}
+    setup:
+      kind: lens_fibre_det
+      params: {}

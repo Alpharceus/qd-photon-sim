@@ -43,11 +43,13 @@ const READOUTS = [
   { key: "F_P_eff", label: "F_P L", tex: String.raw`F_{\mathrm P}L`, unit: "" },
   { key: "tau_ps", label: "τ", tex: String.raw`\tau`, unit: "ps" },
 ];
-// The one-way source stores the photon in a closed cavity: its results show photons per cycle instead of F_P L and τ.
+// Drives with their own clock cycle (solvers "oneway" and "onehole") store the photon in a closed cavity: their results
+// show photons per cycle instead of F_P L and τ.
+const OWN_CYCLE_SOLVERS = new Set(["oneway", "onehole"]);
 const ALL_READOUTS = [...READOUTS, { key: "n_ph", label: "n_ph", tex: String.raw`n_{\mathrm{ph}}`, unit: "" }];
-const ONEWAY_READOUTS = ["g2_0", "hom_I", "n_ph", "B_first_lens", "rate_detected_Hz"].map((k) => ALL_READOUTS.find((r) => r.key === k));
+const OWN_CYCLE_READOUTS = ["g2_0", "hom_I", "n_ph", "B_first_lens", "rate_detected_Hz"].map((k) => ALL_READOUTS.find((r) => r.key === k));
 /** The tiles of the shelf for the solver of the result shown (none yet: the usual six). */
-const readoutsFor = (solver) => (solver === "oneway" ? ONEWAY_READOUTS : READOUTS);
+const readoutsFor = (solver) => (OWN_CYCLE_SOLVERS.has(solver) ? OWN_CYCLE_READOUTS : READOUTS);
 const DEFAULT_OBS = ["g2_0", "hom_I", "B_first_lens"];
 const DEFAULT_EXAMPLE = "example-pillar-resonant";
 // P1-10: the server's per-point estimate is calibrated by the last measured run (wall time / estimate, per run mode), kept per browser.
@@ -1071,7 +1073,7 @@ function syncStale() {
 
 /**
  * P1-9: the 3D scene's emission animator. RUN plays generic pulses as progress feedback; a result plays the run's own numbers:
- * beta (else the first-lens efficiency) as the in-mode share, tau_ps as the glow decay (none for the one-way source), the drive's f_rep
+ * beta (else the first-lens efficiency) as the in-mode share, tau_ps as the glow decay (none for a drive with its own cycle), the drive's f_rep
  * for the pulse spacing.
  */
 function syncEmission() {
@@ -1086,7 +1088,7 @@ function syncEmission() {
   sc.setEmission({
     state: "result", beta: v, betaSym: useBeta ? "β" : "η",
     betaWhat: hy ? "into the beam mode" : useBeta ? "into the mode" : "collected at the first lens", betaShort: hy ? "into the beam mode" : useBeta ? "into the mode" : "collected",
-    tau_ps: s.solver === "oneway" ? null : s.tau_ps, f_rep_MHz: S.sceneSpec?.drive?.pulse?.f_rep_MHz,
+    tau_ps: OWN_CYCLE_SOLVERS.has(s.solver) ? null : s.tau_ps, f_rep_MHz: S.sceneSpec?.drive?.pulse?.f_rep_MHz,
     stages: hy && v > 0 ? S.hy?.stages() : null,
   });
 }
@@ -1297,7 +1299,7 @@ function renderResults() {
   S.charts.tcurve.setEmpty(running && S.mode === "tsweep" ? loadingPlate() : emptyState({
     title: r && (r.curves?.T_hs || []).length <= 1 ? "Single temperature" : "No T sweep yet",
     body: r && (r.curves?.T_hs || []).length <= 1 ? "Run a T sweep to draw the curves against temperature." : "Choose T sweep and RUN.", iconName: "chart" }));
-  S.charts.hom.setEmpty(emptyState({ title: "No HOM curve", body: r ? (r.scalars?.series_unavailable?.hom_vs_dt || "This drive and solver return no photon-separation curve.") : "Runs of pulsed coherent drives fill this plot.", iconName: "chart" }));
+  S.charts.hom.setEmpty(emptyState({ title: "No HOM curve", body: r ? (r.scalars?.series_unavailable?.hom_vs_dt || "This drive and solver return no photon-separation curve.") : "Runs of pulsed drives fill this plot.", iconName: "chart" }));
   // P2-2: a chart that does not apply to the current mode collapses to its one-line hint
   const tPts = (r?.curves?.T_hs || []).length;
   S.charts.series.el.classList.toggle("is-hint", !S.series && !(running && S.mode === "series"));
@@ -1305,7 +1307,8 @@ function renderResults() {
   S.charts.hom.el.classList.toggle("is-hint", !homSeries());
   if (!S.series) S.charts.series.setTitle("Series", "Choose Series, pick a parameter and observables, then RUN.");
   if (tPts <= 1) S.charts.tcurve.setTitle("Against temperature", r ? "Single temperature: run a T sweep to draw the curves." : "Choose T sweep and RUN.");
-  if (!homSeries()) S.charts.hom.setTitle("HOM visibility against photon separation", r ? (r.scalars?.series_unavailable?.hom_vs_dt || "This drive and solver return no photon-separation curve.") : "Runs of pulsed coherent drives fill this plot.");
+  S.charts.hom.setTitle("HOM visibility against photon separation", homSeries() ? "Falls only if the dot's line drifts slowly (spectral diffusion)."
+    : r ? (r.scalars?.series_unavailable?.hom_vs_dt || "This drive and solver return no photon-separation curve.") : "Runs of pulsed drives fill this plot.");
   syncTrendNote();
   S.charts.series.render();
   S.charts.tcurve.render();
@@ -1359,7 +1362,10 @@ function captionFor(key, s) {
   if (key === "B_first_lens") return { line: `${Conv} brightness, first lens`, why: String(s.brightness_convention || `${conv} brightness at the first collection lens`).replace(/;\s*/g, ". ") };
   if (key === "hom_I") return { line: `${Conv} photon overlap`, why: String.raw`${conv} overlap of two photons. The pure-dephasing linewidth is $\Gamma_{\mathrm{ph}} = 2\gamma_{\mathrm{ph}}$.` };
   if (key === "g2_0") return { line: `${Conv}: source only`, why: String.raw`${conv} $g^{(2)}(0)$: no laser leakage and no dark counts are added.` };
-  if (key === "n_ph") return { line: "Photons out per clock cycle", why: String.raw`Photons that leave the cavity through the opened output in one clock cycle, averaged over all hole states. $B_{\mathrm{lens}}$ multiplies this by $\eta_{\mathrm{pol}}\,\beta\,\eta_{\mathrm{out}}$; the structure's $\eta_{\mathrm{out}}$ in this run is ` + `${fmt(s.eta_out)}.` };
+  if (key === "n_ph") {
+    const counted = s.solver === "onehole" ? ", with the chance that the injector is loaded correctly included." : ", averaged over all hole states.";
+    return { line: "Photons out per clock cycle", why: "Photons that leave the cavity through the opened output in one clock cycle" + counted + String.raw` $B_{\mathrm{lens}}$ multiplies this by $\eta_{\mathrm{pol}}\,\beta\,\eta_{\mathrm{out}}$; the structure's $\eta_{\mathrm{out}}$ in this run is ` + `${fmt(s.eta_out)}.` };
+  }
   const engine = s.captions?.[key];   // the engine's formula caption, chosen from the solver and the pulse/cw timing (audit 17)
   if (engine && (key === "rate_detected_Hz" || key === "tau_ps")) {
     return { line: key === "tau_ps" ? "Emission lifetime" : "Photons counted per second", why: captionRich(engine) };
@@ -1462,7 +1468,6 @@ function homSeries() {
 function buildHom() {
   const hs = homSeries();
   if (!hs) return null;
-  S.charts.hom.setSub?.(hs.note);
   const out = stacked([{ x: hs.x, y: hs.y, label: "$I_{\\mathrm{HOM}}$", unit: "", tag: hs.tag }], { xTitle: `photon separation $\\Delta t$ (${hs.x_unit || "ns"})`, xLog: true });
   // a visibility lives in 0..1: axis 0..1.05 so a 0.90 curve does not read as 1; extended only when the data rise above that
   const ymax = Math.max(...hs.y.filter(isNum), 0);

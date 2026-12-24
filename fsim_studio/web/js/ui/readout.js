@@ -107,7 +107,7 @@ export function createReadout({ key, label, labelText, onInspect }) {
       markEl.title = richPlain(spec.marker.title || spec.marker.text);
     }
     if (!spec || spec.pending) {
-      valueEl.textContent = spec?.pending ? "" : "—";
+      setRich(valueEl, spec?.pending ? "" : "—");       // through setRich: it remembers its last text and skips repeats
       unitEl.textContent = "";
       valueBtn.setAttribute("aria-label", `${name}: ${spec?.pending ? "running" : "not run yet"}`);
       root.classList.remove("is-nan");
@@ -128,7 +128,7 @@ export function createReadout({ key, label, labelText, onInspect }) {
     let shownText = "n/a";
     if (text == null) {
       root.classList.add("is-nan");
-      valueEl.textContent = "n/a";
+      setRich(valueEl, "n/a");
       unitEl.textContent = "";
       setRich(capEl, spec.reason || spec.caption || "not computed for this design");
       root.dataset.state = "nan";

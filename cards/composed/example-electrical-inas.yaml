@@ -1,0 +1,52 @@
+# Electrical one-hole-per-cycle source: InAs dot in InAlAs keeping six electrons, in a small closed cavity, 77 K, no laser. A class example, not a device that has been made.
+# Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
+meta:
+  id: example-electrical-inas
+  role: composed-example
+  label: Electrical source, InAs dot
+  summary: 'InAs dot in InAlAs, 30 nm wide, that keeps six electrons and receives one hole per clock cycle at 77 K, without a laser. A class
+    example: a calculation for a device nobody has made.'
+  note: class example built from registry kinds; not a paper reproduction
+design:
+  name: example-electrical-inas
+  platform: composed
+  composed:
+    schema: fsim-composed/1
+    solver: auto
+    T_K:
+      value: 77
+      unit: K
+      tag: A
+      source: operating temperature of the class example
+    material:
+      kind: inas_inalas_inp
+      params:
+        diameter_nm:
+          value: 30
+          unit: nm
+          tag: A
+          source: design size of the class example
+    structure:
+      kind: open_cavity
+      params:
+        g_ueV:
+          value: 243
+          unit: ueV
+          tag: E
+          source: 289 ueV x sqrt(1.2 ns / 1.7 ns)
+        kappa_ueV:
+          value: 84
+          unit: ueV
+          tag: A
+          source: open width of the class example
+        eta_out:
+          value: 1.0
+          unit: '1'
+          tag: A
+          source: the photon stays on the chip; losses after the cavity are not included
+    drive:
+      kind: electrical_one_hole
+      params: {}
+    setup:
+      kind: lens_fibre_det
+      params: {}

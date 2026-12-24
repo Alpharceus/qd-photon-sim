@@ -296,7 +296,7 @@ check("ridge incompatible (c): falls back with the structure's own reason, not K
 HC_MEV_NM = 1239841.98          # h c in meV nm, written out here (the module's constant is not reused)
 DRIVE_KINDS = ("resonant_pulse", "tpe", "phonon_assisted", "super", "dichromatic", "arp", "cw_resonant", "above_band", "p_shell",
                "electrical_pulsed", "electrical_cw", "stark_gated_resonant",
-               "electrical_one_way")
+               "electrical_one_way", "electrical_one_hole")
 
 
 def dspec(kind, dparams=None, mat="ingaas_gaas", skind="micropillar"):
@@ -306,21 +306,22 @@ def dspec(kind, dparams=None, mat="ingaas_gaas", skind="micropillar"):
 
 
 blocks = {k: describe(dspec(k))["drive"] for k in DRIVE_KINDS}
-check("drive: all 13 drive kinds carry a drive block of their own kind",
+check("drive: all 14 drive kinds carry a drive block of their own kind",
       all(blocks[k]["kind"] == k and blocks[k]["family"] != "none" for k in DRIVE_KINDS))
 dumped = {k: json.dumps(b, sort_keys=True, default=str) for k, b in blocks.items()}
-check("drive: the 13 drive blocks are pairwise different", len(set(dumped.values())) == len(DRIVE_KINDS))
+check("drive: the 14 drive blocks are pairwise different", len(set(dumped.values())) == len(DRIVE_KINDS))
 check("drive: block is JSON-safe", all(json.loads(json.dumps(b)) == b for b in blocks.values()))
 fam = {"resonant_pulse": "optical", "tpe": "optical", "phonon_assisted": "optical", "super": "optical", "dichromatic": "optical",
        "arp": "optical", "cw_resonant": "optical", "above_band": "optical", "p_shell": "optical",
        "electrical_pulsed": "electrical", "electrical_cw": "electrical", "stark_gated_resonant": "stark_gated",
-       "electrical_one_way": "electrical"}
+       "electrical_one_way": "electrical", "electrical_one_hole": "electrical"}
 check("drive: family per kind (optical / electrical / stark_gated)", all(blocks[k]["family"] == fam[k] for k in DRIVE_KINDS))
 check("drive: beam count (2 for super and dichromatic, 1 other optical, 0 electrical, 1 laser for stark_gated)",
       all(len(blocks[k]["beams"]) == (2 if k in ("super", "dichromatic") else 0 if fam[k] == "electrical" else 1) for k in DRIVE_KINDS))
 check("drive: pulsed vs cw: cw_resonant and the gated laser are cw, pulse drives are pulsed, electrical_cw is dc",
       blocks["cw_resonant"]["temporal"] == "cw" and blocks["stark_gated_resonant"]["temporal"] == "cw" and blocks["electrical_cw"]["temporal"] == "dc"
-      and all(blocks[k]["temporal"] == "pulsed" for k in ("resonant_pulse", "tpe", "phonon_assisted", "super", "dichromatic", "arp", "electrical_pulsed", "electrical_one_way")))
+      and all(blocks[k]["temporal"] == "pulsed" for k in ("resonant_pulse", "tpe", "phonon_assisted", "super", "dichromatic", "arp", "electrical_pulsed", "electrical_one_way",
+                                                          "electrical_one_hole")))
 check("drive: above_band with cw=True turns cw", describe(dspec("above_band", {"cw": True}))["drive"]["temporal"] == "cw")
 lamX = describe(dspec("resonant_pulse"))["overlays"]["emission"]["lambda_nm"]
 eX = HC_MEV_NM / lamX
@@ -360,9 +361,35 @@ check("drive: one-way pair carries the injector's charging-energy factor (defaul
       ow_["injector_U_factor"] == 1.1
       and describe(dspec("electrical_one_way", {"injector_U_factor": 1.3}))["drive"]["electrical"]["pair"]
       ["injector_U_factor"] == 1.3)
-check("drive: one-way pair carries the electron reservoir well; a back gate only for injector one",
-      ow_["reservoir"] == {"thickness_nm": 8.0, "spacer_nm": 6.5, "density_cm2": 2e12, "gate": False}
-      and ow1["reservoir"]["gate"] is True)
+check("drive: one-way pair carries the electron reservoir well; a back gate unless two terminals (one_voltage)",
+      ow_["reservoir"] == {"thickness_nm": 8.0, "spacer_nm": 6.5, "density_cm2": 1.2e12, "gate": True}
+      and ow1["reservoir"]["gate"] is True
+      and describe(dspec("electrical_one_way", {"reservoir": "one_voltage"}))["drive"]["electrical"]["pair"]
+      ["reservoir"]["gate"] is False)
+# one-hole source: the pair needs no cavity, so a structure with one and without one give the same numbers
+oh_ = {sk: describe(dspec("electrical_one_hole", mat="inas_inalas_inp", skind=sk))["drive"] for sk in ("open_cavity", "bulk_planar")}
+check("drive: one-hole pair carries the carrier, the counts and the injector size",
+      all(d["electrical"]["mechanism"] == "one-hole" and d["electrical"]["pair"]["carrier"] == "hole"
+          and d["electrical"]["pair"]["stored"] == 6 and d["electrical"]["pair"]["holes"] == 2
+          and d["electrical"]["pair"]["injector_diameter_nm"] == 20.0 and d["electrical"]["pair"]["injector_height_nm"] == 2.5
+          for d in oh_.values()))
+oh2 = describe(dspec("electrical_one_hole", {"stored": "2", "holes": "one"}, mat="inas_inalas_inp"))["drive"]["electrical"]["pair"]
+check("drive: one-hole pair follows stored = 2 and holes = one", oh2["stored"] == 2 and oh2["holes"] == 1)
+check("drive: one-hole pair has barrier, tunnel coupling, dot size and the InAlAs spacers, with and without a cavity",
+      all(all(isinstance(d["electrical"]["pair"][k], float) and d["electrical"]["pair"][k] > 0.0
+              for k in ("barrier_nm", "tunnel_meV", "dot_height_nm", "dot_diameter_nm"))
+          and d["electrical"]["pair"]["host"] == "InAlAs" and d["electrical"]["pair"]["contact"] == {"time_ps": 5.0, "spacer_nm": 4.3}
+          and d["electrical"]["pair"]["reservoir"]["spacer_nm"] == 2.8 and not d["notes"] for d in oh_.values()),
+      str([(d["electrical"]["pair"]["barrier_nm"], d["notes"]) for d in oh_.values()]))
+oh2t = describe(dspec("electrical_one_hole", {"depletion_meV": -10.0}, mat="inas_inalas_inp"))["drive"]["electrical"]["pair"]
+check("drive: one-hole gate is there while the step empties the well, and gone at depletion_meV = -10",
+      oh_["open_cavity"]["electrical"]["pair"]["reservoir"]["gate"] is True and oh2t["reservoir"]["gate"] is False
+      and oh2t["reservoir"]["depletion_meV"] == -10.0)
+ohx = describe(dspec("electrical_one_hole", mat="ingaas_gaas"))["drive"]
+check("drive: one-hole on another material keeps the view: None values and a note in plain words",
+      all(ohx["electrical"]["pair"][k] is None for k in ("barrier_nm", "tunnel_meV", "dot_height_nm", "dot_diameter_nm", "host"))
+      and ohx["electrical"]["pair"]["contact"]["spacer_nm"] is None and ohx["electrical"]["pair"]["reservoir"]["spacer_nm"] is None
+      and any(n.startswith("injector coupling not available: one-hole source:") for n in ohx["notes"]), str(ohx["notes"]))
 check("drive: above-band and p-shell pumps are flagged display defaults [A]",
       blocks["above_band"]["beams"][0]["display_default"] is True and blocks["p_shell"]["beams"][0]["tag"] == "A")
 d_x = describe(spec("micropillar"))

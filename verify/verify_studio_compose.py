@@ -449,6 +449,13 @@ def run_checks(tmp):
           all(J(DeviceDesign.load(edir / f"{e['name']}.yaml").composed) == e["design"]["composed"]
               and validate_spec(e["design"]["composed"])["ok"] is True for e in ex))
 
+    _oh = json.loads(json.dumps(next(e for e in ex if e["name"] == "example-pillar-resonant")["design"]["composed"]))
+    _oh["drive"] = {"kind": "electrical_one_hole", "params": {}}
+    _ov = j(post("/api/compose/validate", {"spec": _oh}))
+    _msgs = [i["message"] for i in _ov.get("issues", []) if i.get("level") == "error"]
+    check("10h one-hole drive on an InAs/GaAs micropillar is refused in plain words",
+          _ov.get("ok") is False and any(m.startswith("one-hole source:") for m in _msgs), str(_msgs))
+
     def leaves(node):
         if isinstance(node, dict):
             if "tag" in node and "value" in node:

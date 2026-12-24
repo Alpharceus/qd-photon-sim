@@ -176,7 +176,9 @@ def validate_payload(spec) -> dict:
             out["eta_s"] = float(engine.estimate(spec, 1))
         except Exception as exc:  # noqa: BLE001 -- SolverUnavailable etc.: reported as an issue
             out["ok"] = False
-            out["issues"].append({"level": "error", "path": "solver", "message": f"{type(exc).__name__}: {exc}"})
+            # a ValueError is a named physics refusal and speaks for itself
+            msg = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
+            out["issues"].append({"level": "error", "path": "solver", "message": msg})
     return out
 
 
