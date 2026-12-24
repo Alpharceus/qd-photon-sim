@@ -210,7 +210,7 @@ for name, sp, needle in (
         ("ingaasp_inp", spec(mat="ingaasp_inp"), "needs an InAs dot with calculated levels"),
         ("inas_gaas_sk", spec(mat="inas_gaas_sk"), "needs an InAs dot with calculated levels"),
         ("bulk_planar", spec(st="bulk_planar"), "no cavity mode"),
-        ("detuned cavity", spec(sp={"g_ueV": G, "kappa_ueV": KAPPA, "detuning_ueV": 200.0}), "detuning"),
+        ("detuning beyond the limit", spec(sp={"g_ueV": G, "kappa_ueV": KAPPA, "detuning_ueV": -2001.0}), "detuning"),
         ("Q_closed too low", spec(dp={"Q_closed": 1e4}, sp={"g_ueV": G, "kappa_ueV": 50.0}), "Q_closed"),
         ("step shorter than the early opening", spec(dp={"step_ps": 5.0, "hold_ps": -10.0}), "lengthen the step"),
         ("solver lindblad", spec(solver="lindblad"), "runs only on the 'onehole' solver"),
@@ -240,6 +240,16 @@ check("5. injector 2.5 nm high at 150 K: electrons stay out of it",
       not any(ELECTRONS_ENTER in r for r in s["invalid_reasons"])
       and s["onehole"]["injector_electron_margin_meV"] > 5.0 * 0.08617 * 150.0,
       f"margin {s['onehole']['injector_electron_margin_meV']:.1f} meV")
+
+s = run(spec(sp={"g_ueV": G, "kappa_ueV": KAPPA, "detuning_ueV": 500.0}))
+note = [n_ for n_ in s["notes"] if "from the cavity" in n_]
+check("5. a cavity detuned by 500 ueV runs, is valid and gives fewer photons than on resonance",
+      s["valid"] and s["n_ph"] < base["n_ph"] and abs(s["onehole"]["detuning_ueV"] - 500.0) < 1e-6
+      and b["detuning_ueV"] == 0.0,
+      f"n_ph {s['n_ph']:.4f} vs {base['n_ph']:.4f}, overlap {s['hom_I']:.4f}; {s['invalid_reasons']}")
+check("5. the detuned run has one note with the detuning, the run on resonance none",
+      len(note) == 1 and "+500 ueV" in note[0] and not any("from the cavity" in n_ for n_ in base["notes"]),
+      str(note))
 
 g_pair = pair_of(spec())
 check("5. pair_of needs no cavity and gives the same geometry as the run",

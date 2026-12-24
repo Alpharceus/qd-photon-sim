@@ -53,6 +53,8 @@ _WELL_EDGE_MEV = -60.0                         # [A] first level of the injector
 _WELL_MASS_RATIO = 1.8                         # [E] well mass / dot mass of a hole
 _FILL_LEVEL_MEV = 3.0                          # [A] level above the band edge during the fill
 _SURPLUS = 0.01                                # surplus of the loading (onehole_source.loading)
+_MAX_STEP_PS = 300                             # ps, longest step the automatic choice looks at (onehole_source.run)
+_MAX_DETUNING_UEV = 2000.0                     # [A] checked against a second program up to here
 _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm", "hop_ps", "contact_ps", "relax_ps",
                 "extra_width_meV", "lens_share", "hole_gap_factor", "fermi_offset_meV", "step_ps", "hold_ps",
                 "removal_ps", "depletion_meV", "auger_ps", "Q_closed", "leak_ueV", "open_rise_ps", "f_rep_MHz")
@@ -279,9 +281,9 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePla
     geometry = pair_of(em, rt, p, T_K, material_kind)
     if not (rt.kappa_ns is not None and rt.kappa_ns > 0.0 and float(rt.g_ns) > 0.0):
         _refuse("the structure has no cavity mode; choose a structure with a coupling g and a width kappa")
-    if abs(float(rt.detuning_ueV)) > 50.0:
-        _refuse(f"the structure's cavity detuning is {float(rt.detuning_ueV):.4g} ueV; the model parks the dot on the "
-                "cavity resonance, so set the structure detuning below 50 ueV")
+    if abs(float(rt.detuning_ueV)) > _MAX_DETUNING_UEV:
+        _refuse(f"the structure's cavity detuning is {float(rt.detuning_ueV):.4g} ueV; the model's fixed line width is not "
+                f"trusted beyond {_MAX_DETUNING_UEV:g} ueV, where phonon side bands decide")
     width_open = _HBAR_UEV_NS * float(rt.kappa_ns)
     Q = float(p["Q_closed"])
     loss = 1000.0 * float(em.E_X_meV) / Q                        # ueV
@@ -322,11 +324,12 @@ class OneHoleSolver(Solver):
         U_A = g.U_hh_injector
         # the photon's dephasing follows the rates passed in (setup.hom_fast_fraction); the hop keeps the resolved width
         width_ueV = _HBAR_UEV_NS * float(rt.gamma_star_ns)
+        detuning = float(rt.detuning_ueV)          # dot minus mode, ueV
         try:
             z = oh.phonon_factor(em.phonon, T, width_ueV, g_ueV)
             storage = oh.Storage(g_ueV=g_ueV, linewidth_ueV=width_ueV, kappa_out_ueV=out, kappa_int_ueV=loss,
                                  leak_ueV=leak, open_rise_ps=rise, lifetime_ns=1.0 / (em.gamma0_ns + em.k_nr_ns),
-                                 auger_ps=float(p["auger_ps"]), phonon_factor=z)
+                                 auger_ps=float(p["auger_ps"]), phonon_factor=z, detuning_meV=detuning * 1e-3)
             t_c = float(p["contact_ps"])
             contact = oh.ElectronContact(fermi_offset_meV=offset, s_ps=t_c, p_ps=t_c, d_ps=t_c,
                                          relax_ps=float(p["relax_ps"]))
@@ -427,6 +430,12 @@ class OneHoleSolver(Solver):
             notes.append(f"one-hole: the level solver's band step holds the sixth electron "
                          f"{g.last_electron_room_meV:.0f} meV deep; with the lowest published step it is not bound; "
                          "In0.52Al0.48As holds it")
+        if abs(detuning) > 0.0:
+            notes.append(f"one-hole: the dot's line lies {detuning:+.4g} ueV from the cavity; the photon keeps the "
+                         "cavity's frequency, the dot fills the cavity more slowly")
+        if step_in == 0.0 and res.step_ps >= _MAX_STEP_PS:
+            notes.append(f"one-hole: the chosen step length is at its limit of {_MAX_STEP_PS:g} ps; a longer step could "
+                         "give more photons")
         if lost > 0.1:
             notes.append(f"one-hole: more than one tenth of the photons are lost in the cavity ({lost:.3f} per cycle); "
                          "raise drive.Q_closed")
@@ -477,7 +486,7 @@ class OneHoleSolver(Solver):
             electron_gaps_meV=[dot.D_e_meV, dot.D_e2_meV], hole_gaps_meV=[dot.D_h_meV, dot.D_h2_meV],
             injector_gaps_meV=[g1, gap2], last_electron_room_meV=g.last_electron_room_meV,
             injector_electron_margin_meV=margin, phonon_factor=z,
-            g_ueV=g_ueV, kappa_out_ueV=out, loss_ueV=loss, leak_ueV=leak, fermi_offset_meV=x_F,
+            g_ueV=g_ueV, detuning_ueV=detuning, kappa_out_ueV=out, loss_ueV=loss, leak_ueV=leak, fermi_offset_meV=x_F,
             window_meV=res.window_meV, window_hole_meV=res.window_hole_meV, p_target=res.p_target, step_ps=res.step_ps,
             photons=res.photons, stored_photon=res.stored, hole_left=res.hole_left, in_injector=res.in_injector,
             left_after_removal=res.left_after_removal, loading=load.chance, loading_time_ps=load.time_ps,

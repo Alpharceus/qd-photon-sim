@@ -50,7 +50,7 @@ excluded:
 
   - structure: [bulk_planar, edge_ridge, hybrid_waveguide, mesa_reflector, nitride_planar_cavity, phc_waveguide, photonic_nanowire, planar_dbr, sil_mesa]
     drive: electrical_one_hole
-    reason: "the one-hole source needs a cavity mode with the dot on resonance: structures without a coupling g and width kappa, and the detuned nitride planar cavity, are refused with a named reason"
+    reason: "the one-hole source needs a cavity mode within 2 meV of the dot: structures without a coupling g and width kappa, and the detuned nitride planar cavity, are refused with a named reason"
   - material: [cdse_znse, cspbbr3_colloidal, gaas_algaas_droplet, gan_aln, inas_gaas_sk, inas_ingaas_metamorphic_cband, inas_inp_cband, ingaas_gaas, ingaasp_inp, ingan_gan, inp_gainp_red]
     drive: electrical_one_hole
     reason: "the one-hole source needs an InAs dot with calculated shell levels (inas_inalas_inp or inas_inp_solved): every other material is refused with a named reason"

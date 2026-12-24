@@ -199,7 +199,8 @@ bad_inputs += [(oh.HoleStep, {}, k, v) for k, v in (("hop_ps", 0.0), ("width_meV
 good_store = dict(g_ueV=200.0, linewidth_ueV=60.0, kappa_out_ueV=83.0)
 bad_inputs += [(oh.Storage, good_store, k, v) for k, v in (
     ("g_ueV", 0.0), ("linewidth_ueV", -1.0), ("kappa_out_ueV", 0.0), ("kappa_int_ueV", -1.0), ("leak_ueV", -0.1),
-    ("open_rise_ps", -1.0), ("lifetime_ns", 0.0), ("auger_ps", -1.0), ("phonon_factor", float("nan")))]
+    ("open_rise_ps", -1.0), ("lifetime_ns", 0.0), ("auger_ps", -1.0), ("phonon_factor", float("nan")),
+    ("detuning_meV", float("nan")), ("detuning_meV", float("inf")))]
 case = dict(dot=dot, contact=contact, step=step, storage=storage, T_K=T, step_ps=n)
 bad_inputs += [(oh.run, case, k, v) for k, v in (("dot", None), ("contact", None), ("step", None), ("storage", None),
                                                  ("T_K", 0.0), ("step_ps", 0.0), ("max_ps", -1))]
@@ -229,46 +230,54 @@ for fn, good, name, value in bad_inputs:
 
 
 # ------------------------------------------------------------------ 10. overlap against a full density matrix
-def full_overlap(dot, contact, step, storage, T_K, step_ps, tail_ps, shift_meV=20.0):
-    """overlap() with dt 1 ps and no opening ramp, from the density matrix of all states: the classical states, one
-    photon-gone copy v(c) of each "g" state and a sink; a = sum_c |v(c)><g(c)|, G1 = tr(a^+ e^{Lt}(a rho))."""
-    model = oh._Model(dot, contact, step, storage, T_K)
+def full_liouvillian(model, storage, kappa, during, shift_meV):
+    """(Liouvillian, a) of all states: the classical states, one photon-gone copy v(c) of each "g" state and a sink;
+    a = sum_c |v(c)><g(c)|. The line rates and the detuning are written out here, not taken from model.matrix."""
     nc, m = model.nc, 4 * model.nc
     dim = m + nc + 1
     ket = lambda to, frm: np.outer(np.eye(dim)[to], np.eye(dim)[frm])
     v = lambda i: i - 3 * nc + m                          # copy of the "g" state i
     a = sum(ket(m + i, 3 * nc + i) for i in range(nc))
     one = np.eye(dim)
+    W = model.W + (model.H if during else 0.0)
+    kap = (kappa + storage.kappa_int_ueV) * 1e-3 / oh.HBAR
+    jumps = []
+    for i, j in product(range(m), range(m)):
+        if W[j, i] > 0:                                   # an electron jump does not look at the photon
+            op = ket(j, i) + (ket(v(j), v(i)) if i >= 3 * nc else 0.0)
+            jumps.append(math.sqrt(W[j, i]) * op)
+    jumps += [math.sqrt(model.decay[i]) * ket(dim - 1, i) for i in range(m) if model.decay[i] > 0]
+    jumps.append(math.sqrt(kap) * a)
+    jumps.append(math.sqrt(storage.linewidth_ueV * 1e-3 / oh.HBAR) * sum(ket(nc + i, nc + i) for i in range(nc)))
+    if during:
+        exits = W.sum(axis=0) + model.decay
+        for s, g, delta, prob in model.lines:
+            gam = 0.5e-3 * storage.linewidth_ueV + 0.5 * oh.HBAR * (exits[s] + exits[g] + kap)
+            x = delta + storage.detuning_meV
+            rate = float(prob @ (2.0 * model.G**2 * gam / ((x**2 + gam**2) * oh.HBAR)))
+            jumps += [math.sqrt(rate) * ket(g, s), math.sqrt(rate) * ket(s, g)]
+    H = model.G / oh.HBAR * (ket(model.s0, model.g0) + ket(model.g0, model.s0))
+    H = H + (storage.detuning_meV + (0.0 if during else shift_meV)) / oh.HBAR * ket(model.s0, model.s0)
+    L = -1j * (np.kron(H, one) - np.kron(one, H.T))
+    for c in jumps:
+        cc = c.T @ c
+        L += np.kron(c, c) - 0.5 * (np.kron(cc, one) + np.kron(one, cc.T))
+    return L, a
 
-    def liouvillian(kappa, during):
-        W = model.W + (model.H if during else 0.0)
-        kap = (kappa + storage.kappa_int_ueV) * 1e-3 / oh.HBAR
-        jumps = []
-        for i, j in product(range(m), range(m)):
-            if W[j, i] > 0:                               # an electron jump does not look at the photon
-                op = ket(j, i) + (ket(v(j), v(i)) if i >= 3 * nc else 0.0)
-                jumps.append(math.sqrt(W[j, i]) * op)
-        jumps += [math.sqrt(model.decay[i]) * ket(dim - 1, i) for i in range(m) if model.decay[i] > 0]
-        jumps.append(math.sqrt(kap) * a)
-        jumps.append(math.sqrt(storage.linewidth_ueV * 1e-3 / oh.HBAR) * sum(ket(nc + i, nc + i) for i in range(nc)))
-        if during:
-            back = model.matrix(kappa, True)[2]
-            for s, g, _, _ in model.lines:
-                jumps += [math.sqrt(back[g]) * ket(g, s), math.sqrt(back[g]) * ket(s, g)]
-        H = model.G / oh.HBAR * (ket(model.s0, model.g0) + ket(model.g0, model.s0))
-        if not during:
-            H = H + shift_meV / oh.HBAR * ket(model.s0, model.s0)
-        L = -1j * (np.kron(H, one) - np.kron(one, H.T))
-        for c in jumps:
-            cc = c.T @ c
-            L += np.kron(c, c) - 0.5 * (np.kron(cc, one) + np.kron(one, cc.T))
-        return L
 
+def full_overlap(dot, contact, step, storage, T_K, step_ps, tail_ps, shift_meV=20.0):
+    """overlap() with dt 1 ps and no opening ramp, from the density matrix of full_liouvillian;
+    G1 = tr(a^+ e^{Lt}(a rho))."""
+    model = oh._Model(dot, contact, step, storage, T_K)
+    nc, m = model.nc, 4 * model.nc
+    dim = m + nc + 1
     N = int(round(step_ps + step.hold_ps + tail_ps))
     cache = {}
     rho = np.zeros(dim * dim, complex)
     start = model.start()[:m]
     rho[np.arange(m) * (dim + 1)] = start
+    a = full_liouvillian(model, storage, 0.0, False, shift_meV)[1]
+    one = np.eye(dim)
     lower = np.kron(a, one)                               # rho -> a rho
     trace = a.reshape(-1)                                 # X -> tr(a^+ X)
     number = (a.T @ a).reshape(-1)
@@ -278,7 +287,7 @@ def full_overlap(dot, contact, step, storage, T_K, step_ps, tail_ps, shift_meV=2
         during = t < step_ps
         kappa = storage.kappa_out_ueV if t > step_ps + step.hold_ps else storage.leak_ueV
         if (kappa, during) not in cache:
-            cache[kappa, during] = expm(liouvillian(kappa, during) * 0.5)
+            cache[kappa, during] = expm(full_liouvillian(model, storage, kappa, during, shift_meV)[0] * 0.5)
         U = cache[kappa, during]
         w[j] = kappa * 1e-3 / oh.HBAR
         rho = U @ (rho if j == 0 else prev @ rho)
@@ -354,6 +363,61 @@ for fn in (oh.run, oh.overlap):
     except ValueError as exc:
         ok, det = str(exc).startswith("step_ps ") and "got" in str(exc), str(exc)
     check(f"11. ValueError of {fn.__name__} with step 5 and hold -10", ok, det)
+
+# ------------------------------------------------------------------ 12. detuning of the dot from the cavity
+d, c, s, st = photon_case(row6)
+a, b = oh.run(d, c, s, st, T), oh.run(d, c, s, replace(st, detuning_meV=0.0), T)
+oa, ob = oh.overlap(d, c, s, st, T, n), oh.overlap(d, c, s, replace(st, detuning_meV=0.0), T, n)
+check("12. detuning 0 given explicitly: photons, step and overlap bit-identical to the default",
+      a.photons == b.photons and a.step_ps == b.step_ps and oa == ob, f"{a.photons!r}, step {a.step_ps:g}, {oa[0]!r}")
+
+# +0.7 meV against the density matrix: hole in the injector, 400 ps without light, then the step; the photon in the
+# cavity leaves through the output (no ramp, no leak) after a pause of 5 ps
+d2, c2, s2, st2 = photon_case(REFS["photon"][16])
+s2 = replace(s2, hold_ps=5.0)
+st2 = replace(st2, open_rise_ps=0.0, leak_ueV=0.0, detuning_meV=0.7)
+model = oh._Model(d2, c2, s2, st2, 150.0)
+m = 4 * model.nc
+dim = m + model.nc + 1
+p0 = np.zeros(m)
+p0[model.index[model.c0]] = 1.0
+p0 = expm((model.W - np.diag(model.W.sum(axis=0) + model.decay)) * 400.0) @ p0
+rho = np.zeros(dim * dim, complex)
+rho[np.arange(m) * (dim + 1)] = p0
+L, lower = full_liouvillian(model, st2, 0.0, True, 0.0)
+rho = expm(L * 30.0) @ rho
+stored = float(((lower.T @ lower).reshape(-1) @ rho).real)
+k1, ki = st2.kappa_out_ueV * 1e-3 / oh.HBAR, st2.kappa_int_ueV * 1e-3 / oh.HBAR
+want = stored * math.exp(-ki * 5.0) * k1 / (k1 + ki) * -math.expm1(-(k1 + ki) * 200.0)
+x = oh.run(d2, c2, s2, st2, 150.0, 30.0)
+x0 = oh.run(d2, c2, s2, replace(st2, detuning_meV=0.0), 150.0, 30.0)
+check("12. +0.7 meV: photons equal those of the density matrix within 1e-3, well below detuning 0",
+      abs(x.photons - want) <= 1e-3 and x.photons < x0.photons - 0.01,
+      f"{x.photons:.6f} vs {want:.6f}; detuning 0: {x0.photons:.6f}")
+ov_st = replace(st2, leak_ueV=CAV["leak_ueV"])
+want = full_overlap(d2, c2, s2, ov_st, 150.0, 30.0, 40.0)
+got = oh.overlap(d2, c2, s2, ov_st, 150.0, 30.0, tail_ps=40.0)
+check("12. +0.7 meV: overlap and light equal those of the density matrix within 1e-8",
+      max(abs(got[0] - want[0]), abs(got[1] - want[1])) <= 1e-8,
+      f"overlap {got[0]:.8f} vs {want[0]:.8f}, light {got[1]:.8f} vs {want[1]:.8f}")
+
+for sign in (1.0, -1.0):
+    ph, ovs = [], []
+    for v in (0.0, 0.25, 0.5, 1.0):
+        ss = replace(st, detuning_meV=sign * v)
+        x = oh.run(d, c, s, ss, T)
+        ph.append(x.photons)
+        ovs.append(oh.overlap(d, c, s, ss, T, x.step_ps)[0])
+    check(f"12. detuning {sign:+g} x (0, 0.25, 0.5, 1) meV: photons fall, overlap between 0.9 and 1",
+          ph[0] > ph[1] > ph[2] > ph[3] and all(0.9 <= o <= 1.0 for o in ovs),
+          "photons " + ", ".join(f"{v:.4f}" for v in ph) + "; overlap " + ", ".join(f"{v:.4f}" for v in ovs))
+
+hs = replace(s, hold_ps=-10.0)
+ss = replace(st, leak_ueV=0.0, open_rise_ps=20.0, detuning_meV=0.5)
+x = oh.run(d, c, hs, ss, T, n)
+light = oh.overlap(d, c, hs, ss, T, n, dt_ps=0.25)[1]
+check("12. hold -10, rise 20, 0.5 meV: photons of run equal the light of overlap within 2e-3",
+      abs(x.photons - light) <= 2e-3, f"{x.photons:.5f} vs {light:.5f}")
 
 print(f"\n{_N[1]}/{_N[0]} onehole_source checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

@@ -139,7 +139,7 @@ class HoleStep:
 
 @dataclass(frozen=True)
 class Storage:
-    """Cavity and losses; auger_ps = 0 means no Auger loss."""
+    """Cavity and losses; auger_ps = 0 means no Auger loss. detuning_meV is the target line minus the cavity."""
     g_ueV: float
     linewidth_ueV: float
     kappa_out_ueV: float
@@ -149,12 +149,14 @@ class Storage:
     lifetime_ns: float = 1.7
     auger_ps: float = 0.0
     phonon_factor: float = 1.0
+    detuning_meV: float = 0.0
 
     def __post_init__(self):
         for name in ("g_ueV", "kappa_out_ueV", "lifetime_ns", "phonon_factor"):
             _positive(name, getattr(self, name))
         for name in ("linewidth_ueV", "kappa_int_ueV", "leak_ueV", "open_rise_ps", "auger_ps"):
             _nonneg(name, getattr(self, name))
+        _finite("detuning_meV", self.detuning_meV)
 
 
 @dataclass(frozen=True)
@@ -295,7 +297,10 @@ class _Model:
         self.n = 4 * nc + 2                          # the last two are Re and Im of rho_sg
 
     def matrix(self, kappa_ueV, hop, shift_meV=0.0, lines=True):
-        """(generator, exit rates of the classical states, {g state: reabsorption rate}) at output coupling kappa."""
+        """(generator, exit rates of the classical states, {g state: reabsorption rate}) at output coupling kappa.
+
+        shift_meV moves the target line further from the cavity than storage.detuning_meV; the detuning moves every line.
+        """
         st, nc = self.storage, self.nc
         kap = (kappa_ueV + st.kappa_int_ueV) * 1e-3 / HBAR
         W = self.W + self.H if hop else self.W
@@ -314,14 +319,15 @@ class _Model:
         if lines:
             for s, g, delta, prob in self.lines:
                 gam = gamma(s, g)
-                r = float(prob @ (2.0 * self.G**2 * gam / ((delta**2 + gam**2) * HBAR)))
+                d = delta + st.detuning_meV
+                r = float(prob @ (2.0 * self.G**2 * gam / ((d**2 + gam**2) * HBAR)))
                 L[g, s] += r
                 L[s, s] -= r
                 L[s, g] += r
                 L[g, g] -= r
                 back[g] = r
         s, g, re, im = self.s0, self.g0, m, m + 1
-        G, gam, D = self.G / HBAR, gamma(s, g) / HBAR, shift_meV / HBAR
+        G, gam, D = self.G / HBAR, gamma(s, g) / HBAR, (shift_meV + st.detuning_meV) / HBAR
         L[s, im] -= 2.0 * G
         L[g, im] += 2.0 * G
         L[im, s] += G
@@ -583,7 +589,8 @@ def overlap(dot, contact, step, storage, T_K, step_ps, dt_ps=1.0, shift_meV=20.0
     The operator a rho(t_i) has one amplitude O_g per configuration of the "g" states and one, O_x = <g|..|s c0>, for
     the target with the hole still there. With rho_sg = Re + i Im, O_x starts at Re - i Im and the bra-side
     Hamiltonian couples O_x and the target's O_g with +i G / hbar [DR]. This sign reproduces a full density matrix
-    (check 10 of the verifier); -i G / hbar with the same start does not.
+    (check 10 of the verifier); -i G / hbar with the same start does not. storage.detuning_meV turns O_x against rho_sg
+    throughout; shift_meV is added to it after the step.
     """
     _positive("step_ps", step_ps)
     _positive("dt_ps", dt_ps)
@@ -619,7 +626,7 @@ def overlap(dot, contact, step, storage, T_K, step_ps, dt_ps=1.0, shift_meV=20.0
                 O[i, i] += 0.5 * r                                 # L already holds -r
             i0 = model.g0 - _G * nc
             O[nc, nc] = (-(0.5e-3 * storage.linewidth_ueV / HBAR + 0.5 * (exits[model.s0] + exits[model.g0]))
-                         + 1j * shift / HBAR)
+                         + 1j * (shift + storage.detuning_meV) / HBAR)
             O[nc, i0] = O[i0, nc] = 1j * model.G / HBAR
             cache[k, during] = expm(L * dt_ps / 2.0), expm(O * dt_ps / 2.0)
         return cache[k, during]
