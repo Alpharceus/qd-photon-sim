@@ -518,6 +518,10 @@ class OneHoleSolver(Solver):
         reasons = []
         if not loaded:
             reasons.append(f"one-hole: the injector cannot be loaded with exactly {count_word} within 800 ps")
+        if real is not None and not (real.loading >= 0.5 and real.g2 < 0.5):
+            reasons.append(f"one-hole: the injector cannot be loaded at this temperature or setting (it holds its "
+                           f"{count_word} in {real.loading:.3g} of the cycles and the g2 of the gate cycle is "
+                           f"{real.g2:.3g}; at least 0.5 and below 0.5 are needed)")
         if cycle_ps > period_ps:
             reasons.append(f"one-hole: the clock cycle ({cycle_ps:.4g} ps: " +
                            (f"fill {_FILL_PS:g} ps, loading {load_ps:.4g} ps, step {res.step_ps:g} ps" if real is None

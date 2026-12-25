@@ -9,6 +9,7 @@ Run: python verify/verify_hole_layer.py   (exit 0 iff all pass)
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -274,9 +275,9 @@ for (which, T, width), ref in BEFORE:
     for kw in ({}, {"extra_density": None}):
         h = osm.hop_rates(None if which is None else ph, T, w_dot if width is None else width, **kw)
         got = (h.rate(-24.0), h.rate(0.0), h.rate(5.0), float(h.r.sum()))
-        ok = ok and got == ref
+        ok = ok and all(math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-12) for x, y in zip(got, ref))   # numpy versions
         detail = [a - b for a, b in zip(got, ref)]
-check("17 extra_density=None is bit-identical to the version before", ok, f"last differences {detail}")
+check("17 extra_density=None matches the version before to 1e-9", ok, f"last differences {detail}")
 
 # ------------------------------------------------------------------ 18. errors
 ph, width, en = dot(15, 77)

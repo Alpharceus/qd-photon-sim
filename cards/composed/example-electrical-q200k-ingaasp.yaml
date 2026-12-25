@@ -5,7 +5,8 @@ meta:
   role: composed-example
   label: Electrical source, InGaAsP dot, calculated cavity
   summary: 'The electrical InGaAsP source with a calculated cavity and a real gate voltage. About 0.52 photons per cycle behind the output and a g2
-    of about 0.014 at 77 K, without a laser. A class example: the numbers are calculated, for a device nobody has made.'
+    of about 0.015 at 77 K, without a laser. A class example: the numbers are calculated, for a device nobody has made. They assume that the line can be moved 10 meV when
+    the output opens, which has not been shown for this gate; below about 2.5 meV the overlap is too low.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-q200k-ingaasp

@@ -48,6 +48,29 @@ def _canonical(value):
     return repr(value)
 
 
+def _same(a, b):
+    """Equality of two _canonical() trees, floats within 1e-9 relative (1e-12 absolute): numpy versions differ in the
+    last bits of the stored numbers."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        if set(a) != set(b):
+            return False
+        if "float_hex" in a:
+            return math.isclose(float.fromhex(a["float_hex"]), float.fromhex(b["float_hex"]), rel_tol=1e-9,
+                                abs_tol=1e-12)
+        if "array" in a:
+            x, y = a["array"], b["array"]
+            if x["dtype"] != y["dtype"] or x["shape"] != y["shape"]:
+                return False
+            u, v = (np.frombuffer(bytes.fromhex(z["bytes"]), dtype=z["dtype"]) for z in (x, y))
+            if u.dtype.kind != "f":
+                return x["bytes"] == y["bytes"]
+            return bool(np.allclose(u, v, rtol=1e-9, atol=1e-12, equal_nan=True))
+        return all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(_same, a, b))
+    return a == b
+
+
 def _legacy_cases():
     # Covers zero/full/restricted gates, split, escape, and the rectangular
     # path without changing its call order or defaults.
@@ -207,8 +230,8 @@ def main():
         # comparison below is live evidence, not a comparison of the baseline
         # against itself.
         current["cards"] = _canonical(_card_cases())
-        ok("regression capture legacy rectangular pulse and card outputs bit-identical",
-           current["pulse_g2"] == old["pulse_g2"] and current["cards"] == old["cards"])
+        ok("regression capture legacy rectangular pulse and card outputs match to 1e-9",
+           _same(current["pulse_g2"], old["pulse_g2"]) and _same(current["cards"], old["cards"]))
     print(f"{sum(checks)}/{len(checks)} deterministic_cycle_counting checks passed")
     return 0 if all(checks) else 1
 

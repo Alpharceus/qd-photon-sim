@@ -58,7 +58,7 @@ Every parameter in a card carries one of four tags:
 | Tag | Meaning |
 |---|---|
 | `[V]` | Verified against the cited paper |
-| `[DR]` | Derived from published data |
+| `[DR]` | Derived from published data, or calculated; the source text says when the calculation is not in this repository |
 | `[E]` | Estimate or class range |
 | `[A]` | Assumption |
 

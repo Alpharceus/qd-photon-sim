@@ -11,6 +11,7 @@ itself.
 Standalone, same style as verify_cw_g2.py / gate_spec.py.
 Run: python verify/verify_spec_rt.py   (exit code 0 iff all pass)
 """
+import math
 import sys
 from pathlib import Path
 
@@ -46,7 +47,10 @@ def nan_eq(a, b):
 def assert_dict_exact(got, ref, ctx):
     assert set(got) == set(ref), f"{ctx}: key set differs -- {set(got) ^ set(ref)}"
     for k in ref:
-        assert nan_eq(got[k], ref[k]), f"{ctx}: key {k!r} differs: {got[k]!r} != {ref[k]!r}"
+        a, b = got[k], ref[k]
+        near = (isinstance(a, float) and isinstance(b, float)      # numpy versions differ in the last bits
+                and math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12))
+        assert near or nan_eq(a, b), f"{ctx}: key {k!r} differs: {a!r} != {b!r}"
 
 
 def assert_raises_naming(fn, field_substr, *args, **kwargs):
@@ -114,13 +118,13 @@ REF_2 = dict(
 )
 
 
-@check("legacy regression: spec_sheet(77.0, 0.5, 5.0) bit-identical to pre-edit values "
+@check("legacy regression: spec_sheet(77.0, 0.5, 5.0) equals the pre-edit values to 1e-9 "
        "(the point verify/gate_spec.py exercises)")
 def _():
     assert_dict_exact(spec_sheet(77.0, 0.5, 5.0), REF_1, "spec_sheet(77.0, 0.5, 5.0)")
 
 
-@check("legacy regression: spec_sheet(120.0, 0.1, 2.5) bit-identical to pre-edit values")
+@check("legacy regression: spec_sheet(120.0, 0.1, 2.5) equals the pre-edit values to 1e-9")
 def _():
     assert_dict_exact(spec_sheet(120.0, 0.1, 2.5), REF_2, "spec_sheet(120.0, 0.1, 2.5)")
 

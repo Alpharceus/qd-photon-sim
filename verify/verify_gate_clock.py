@@ -179,5 +179,45 @@ for name, gate in (("example-electrical-inas", "ideal"), ("example-electrical-in
 check("6. a run without either electrical drive has no gate",
       sc._gate({"B_first_lens": 0.5, "hom_I": 0.9, "g2_0": 0.0}) is None)
 
+# ------------------------------------------------------------------ 7. a few kelvin, carriers carried over, no loading
+levels = np.linspace(-100.0, 100.0, 201)
+for lever in (0.5, 0.9, 1.2):
+    stored, worst = gc.electron_store(77.0, lever), 0.0
+    for level in levels:
+        E = np.array([-23.0, 23.0, 38.0]) - lever * level          # thermal numbers: ratio exp(-E / kT) per electron
+        w = np.array([1.0, np.exp(-E[0] / (gc.KB * 77.0)), np.exp(-E[:2].sum() / (gc.KB * 77.0)),
+                      np.exp(-E.sum() / (gc.KB * 77.0))])
+        worst = max(worst, float(np.max(np.abs(stored(level)[1] / (w / w.sum()) - 1.0))))
+    check(f"7. electron numbers of B at 77 K, lever {lever:g}: thermal to 1e-12", worst <= 1e-12, f"worst {worst:.2g}")
+for T in (4.2, 1.0):
+    w = [gc.electron_store(T, 0.9)(level)[1] for level in levels]
+    check(f"7. electron numbers of B at {T:g} K are finite and sum to 1",
+          all(np.all(np.isfinite(p)) and abs(p.sum() - 1.0) <= 1e-12 for p in w))
+s = scalars(example(G_ONEHOLE, 4.2, material={"diameter_nm": 25}, drive={"gate": "real"}))
+check("7. InAs 4.2 K with the real gate runs, photons and g2 finite",
+      bool(np.isfinite(s["B_first_lens"]) and np.isfinite(s["g2_0"])), f"{s['B_first_lens']:.3f}, g2 {s['g2_0']:.4f}")
+
+CARD = {T: scalars(example(G_ONEWAY, T)) for T in (77, 100, 120, 150, 200, 230)}
+for T, g2, photons in ((77, 0.0150, 0.517), (120, 0.0213, 0.386)):      # photons: as with B emptied, within 1 %
+    s = CARD[T]
+    check(f"7. card {T} K, carriers kept in B: g2 {g2} within 0.0003", abs(s["g2_0"] - g2) <= 3e-4, f"{s['g2_0']:.5f}")
+    check(f"7. card {T} K, carriers kept in B: photons {photons} within 1 %", abs(s["B_first_lens"] / photons - 1.0) <= 0.01,
+          f"{s['B_first_lens']:.4f}")
+
+
+def unloadable(s):
+    return any("cannot be loaded at this temperature or setting" in r for r in s["invalid_reasons"])
+
+
+for T, s in CARD.items():
+    bad = T >= 200
+    check(f"7. card {T} K is {'invalid: the injector cannot be loaded' if bad else 'valid'}",
+          (not s["valid"] and unloadable(s)) if bad else (bool(s["valid"]) and not unloadable(s)),
+          "; ".join(s["invalid_reasons"]))
+s = scalars(inas(100, 1300.0, 250.0))
+check("7. InAs 100 K, injector loaded in less than half of the cycles: invalid",
+      s["onehole"]["gate"]["loading"] < 0.5 and not s["valid"] and unloadable(s),
+      f"loading {s['onehole']['gate']['loading']:.3f}")
+
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

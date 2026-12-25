@@ -1,8 +1,9 @@
 """Is the photon source on screen good enough for the group's boson sampler?
 
 The sampler is an 8-channel Clements mesh of Mach-Zehnder interferometers fed by ONE dot through a passive splitter
-(800 MHz clock, chip transmission 0.597). Each level n is the number of photons used at once; its limits are calculated
-[DR], December 2026: at the limit about 500 to 800 complete runs (median
+(800 MHz clock, chip transmission 0.597). Each level n is the number of photons used at once. Its limits were calculated
+outside this repository [A: input from outside the repository], December 2026, and assume the 800 MHz clock; a slower
+source changes the rate of runs, not the limits on overlap and g2. At the limit about 500 to 800 complete runs (median
 over random meshes) separate the result from non-interfering photons by 5 standard deviations with detectors that give no
 false counts. The 5-photon row does not hold with avalanche diodes, whose false counts spoil it.
 
@@ -23,7 +24,7 @@ class Level:
 
 
 LEVELS = (Level(2, 0.05, 0.90, 0.05), Level(3, 0.15, 0.94, 0.03),
-          Level(4, 0.30, 0.96, 0.02), Level(5, 0.50, 0.96, 0.01))   # [DR]
+          Level(4, 0.30, 0.96, 0.02), Level(5, 0.50, 0.96, 0.01))   # [A: input from outside the repository]
 GOAL = 4
 QUANTITIES = ("photons", "overlap", "g2")
 

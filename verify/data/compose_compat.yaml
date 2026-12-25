@@ -190,6 +190,8 @@ dead_control:
     drive.electrical_one_way.residue: {drive.injector: one}
     drive.electrical_one_way.drain: {drive.injector: one}
     drive.electrical_one_way.edge_meV: {drive.injector: one}
+    # the gate has no pause by default, so the level of the pause acts only with one
+    drive.electrical_one_way.wait_gain_meV: {drive.wait_ps: 150.0}
     # these two act through the refill of the injector, which is next to nothing while a third terminal empties the well
     drive.electrical_one_way.well_density_cm2: {drive.reservoir: one_voltage}
     drive.electrical_one_way.offset_meV: {drive.reservoir: one_voltage}

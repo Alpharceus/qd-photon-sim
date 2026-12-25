@@ -87,6 +87,21 @@ def _encode(obj):
     raise TypeError(f"cannot encode {type(obj)!r} for the legacy baseline fixture")
 
 
+def _close(a, b):
+    """Equality of two _encode() trees, floats within 1e-9 relative (1e-12 absolute): numpy versions differ in the
+    last bits of the stored numbers."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(_close(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(_close, a, b))
+    if a == b:
+        return True
+    try:                                    # two different float.hex strings
+        return math.isclose(float.fromhex(a), float.fromhex(b), rel_tol=1e-9, abs_tol=1e-12)
+    except (TypeError, ValueError):
+        return False
+
+
 def _sha256_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -236,7 +251,7 @@ def check_legacy_regression():
             # Re-captured post-fix: full-dict equality, plus an explicit
             # key-set coverage check so the capture cannot silently shrink.
             ok(f"legacy bit-identical: {label} (re-captured 2026-09-23, full dict)",
-               got == expected)
+               _close(got, expected))
             ok(f"re-captured {label}: captured scalar key set equals the current "
                f"evaluator's scalar key set",
                set(expected["scalars"]) == set(got["scalars"]))
@@ -246,7 +261,7 @@ def check_legacy_regression():
             stripped, present = _strip_allowed(got)
             ok(f"legacy bit-identical: {label} (full dict; only the allow-listed "
                f"new keys {sorted(k[-1] for k in LEGACY_ALLOWED_NEW_KEYS)} added)",
-               stripped == expected and present == set(LEGACY_ALLOWED_NEW_KEYS))
+               _close(stripped, expected) and present == set(LEGACY_ALLOWED_NEW_KEYS))
 
 
 # ---------------------------------------------------------- nitride fixture

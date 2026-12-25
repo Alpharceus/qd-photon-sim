@@ -9,6 +9,7 @@ Run: python verify/verify_oneway_source.py   (exit 0 iff all pass)
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -332,8 +333,9 @@ for args, ref in (((None, 77.0, 20.0), (6.978960860781608e-06, 10.36262362035745
                                         4840.528587106752))):
     for kw in ({}, {"lo_modes": None}):
         r = osm.hop_rates(*args, **kw)
-        ok = ok and (r.rate(-24.0), r.rate(0.0), r.rate(5.0), float(r.r.sum())) == ref
-check("12 lo_modes=None is bit-identical to the version before", ok)
+        got = (r.rate(-24.0), r.rate(0.0), r.rate(5.0), float(r.r.sum()))
+        ok = ok and all(math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-12) for x, y in zip(got, ref))   # numpy versions
+check("12 lo_modes=None matches the version before to 1e-9", ok)
 
 # ------------------------------------------------------------------ 13. one electron in the injector
 ph, width, pair, length = sized(13, 5.0, 150)

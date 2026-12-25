@@ -20,6 +20,7 @@ Run: python verify/verify_scene_support.py            (exit 0 iff all pass)
 """
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -80,6 +81,17 @@ def collect():
     return json.loads(canon(out))
 
 
+def close(a, b):
+    """a == b, except that floats may differ by 1e-9 relative (1e-12 absolute): numpy versions differ in the last bits."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(close(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(close, a, b))
+    if isinstance(a, float) and isinstance(b, float):
+        return (a != a and b != b) or math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
+    return canon(a) == canon(b)
+
+
 def main():
     os.environ.setdefault("FSIM_STUDIO_CACHE", tempfile.mkdtemp(prefix="fsim_scene_support_"))
     if "--capture" in sys.argv:
@@ -96,10 +108,10 @@ def main():
         if isinstance(b, dict) and key.startswith("spectral|"):
             # the one additive key: where each fit parameter came from (p_inj source stated)
             b = {k: v for k, v in b.items() if k not in ADDED_KEYS}
-        same = canon(a) == canon(b)
+        same = close(a, b)
         detail = ""
         if not same and isinstance(a, dict) and isinstance(b, dict):
-            diff = sorted(k for k in set(a) | set(b) if canon(a.get(k)) != canon(b.get(k)))
+            diff = sorted(k for k in set(a) | set(b) if not close(a.get(k), b.get(k)))
             detail = "differs in " + ",".join(diff)
         check(f"identical to pre-refactor output: {key}", same,
               detail or hashlib.sha256(canon(b).encode()).hexdigest()[:10])

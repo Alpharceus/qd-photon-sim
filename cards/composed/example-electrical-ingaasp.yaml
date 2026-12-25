@@ -38,7 +38,7 @@ design:
           value: 289
           unit: ueV
           tag: E
-          source: calculated for a small cavity and a 1.2 ns lifetime; stands for a light volume of 0.10 cubic wavelengths, smaller than any cavity designed so far
+          source: calculated for a small cavity and a 1.2 ns lifetime; stands for a light volume of 0.10 cubic wavelengths, smaller than the cavities calculated for this device (0.63)
         kappa_ueV:
           value: 84
           unit: ueV

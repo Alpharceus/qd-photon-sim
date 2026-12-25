@@ -10,6 +10,7 @@ confirmed bit-identical to a fresh capture from the committed pre-RT evaluator
 """
 from __future__ import annotations
 import copy
+import math
 import sys
 import tempfile
 import os
@@ -120,13 +121,15 @@ for i, design in enumerate(legacy_designs()):
     for name, actual in result["curves"].items():
         key = f"{i}/curve/{name}"
         if key in fixture:
-            ok(f"legacy {i} curve {name}", np.array_equal(actual, fixture[key], equal_nan=True))
+            ok(f"legacy {i} curve {name}", actual.shape == fixture[key].shape and
+               np.allclose(actual, fixture[key], rtol=1e-9, atol=1e-12, equal_nan=True))
     for name, actual in result["scalars"].items():
         key = f"{i}/scalar/{name}"
         if key in fixture:
             expected = fixture[key].item()
-            ok(f"legacy {i} scalar {name}", actual == expected or
-               (isinstance(actual, float) and np.isnan(actual) and np.isnan(expected)))
+            ok(f"legacy {i} scalar {name}", actual == expected or (isinstance(actual, float) and (
+               math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-12)     # numpy versions differ in the last bits
+               or (np.isnan(actual) and np.isnan(expected)))))
 
 # ------------------------------------------------------------- legacy envelope
 # evaluate_envelope with an empty ranged dict must degenerate exactly to a

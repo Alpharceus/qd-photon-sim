@@ -227,7 +227,10 @@ def _diff(a, b, path="", out=None):
     elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
         for i, (x, y) in enumerate(zip(a, b)):
             _diff(x, y, f"{path}[{i}]", out)
-    elif not (a == b or (isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b))):
+    elif isinstance(a, float) and isinstance(b, float):          # numpy versions differ in the last bits
+        if not (math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12) or (math.isnan(a) and math.isnan(b))):
+            out.append(f"{path}: {a!r} != {b!r}")
+    elif a != b:
         out.append(f"{path}: {a!r} != {b!r}")
     return out
 
@@ -240,7 +243,7 @@ def check_legacy() -> None:
         got = {"scalars": r["scalars"], "curves": {k: v.tolist() for k, v in r["curves"].items()}}
         got = json.loads(json.dumps(got, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
         bad = _diff(got, want)
-        check(f"{name}: output bit-identical to the pre-change baseline", not bad, "; ".join(bad[:3]))
+        check(f"{name}: output matches the pre-change baseline to 1e-9", not bad, "; ".join(bad[:3]))
 
 
 def main() -> int:

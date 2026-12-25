@@ -163,9 +163,9 @@ def electron_store(T_K, lever):
 
     def stored(level):
         E = np.array([-_B_ABOVE, _B_NEXT, _B_NEXT + _B_U8]) - lever * level
-        fo = 1.0 / (1.0 + np.exp(np.clip(E / kT, -60.0, 60.0)))
-        r = fo / np.maximum(1.0 - fo, 1e-300)
-        w = np.concatenate([[1.0], np.cumprod(r)])
+        # log weights: the ratios of neighbouring numbers, exp(-E / kT), overflow at a few kelvin
+        log_w = np.concatenate([[0.0], np.cumsum(-E / kT)])
+        w = np.exp(log_w - log_w.max())
         return shifts, w / w.sum()
 
     return stored
@@ -419,8 +419,9 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
     U_step = cyc.sliced(E_wait if gate.wait_ps > 0.0 else E_fill, 0.0, step_ps, cyc.step_con)
     U_open = cyc.phase(0.0, OPEN_GAIN, open_ps, cyc.open_con) if open_ps > 0.0 else np.eye(_SIZE)
 
-    reset = np.zeros((_SIZE, _SIZE))        # the light has left and B is emptied; A keeps its carriers
-    reset[_idx(np.full(_SIZE, n) if perfect_loading else _A, 0, 0), np.arange(_SIZE)] = 1.0
+    reset = np.zeros((_SIZE, _SIZE))        # the light has left; A keeps its carriers, B those not yet used
+    keep = (np.full(_SIZE, n), 0) if perfect_loading else (_A, _B)      # perfect loading: nothing is carried over
+    reset[_idx(*keep, 0), np.arange(_SIZE)] = 1.0
     T_map = reset @ U_open @ U_step @ U_wait @ U_fill
     if perfect_loading:
         start = np.zeros(_SIZE)
