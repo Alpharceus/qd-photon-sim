@@ -194,7 +194,7 @@ def params() -> list:
            "After the opening the level returns to the step with the output closed, so an electron left in the dot "
            "emits into the closed cavity; that light is not counted. Adds to the cycle.", lo=0.0, hi=2000.0,
            visible_if={"gate": ["real"]}),
-        _P("injector_diameter_nm", "nm", 0.0, r"d_{\mathrm{inj}}",
+        _P("injector_diameter_nm", "nm", 0.0, r"D_{\mathrm A}",
            "Width of the injector dot in the gate cycle; 0 = as wide as the optical dot.", lo=0.0, hi=60.0,
            visible_if={"gate": ["real"]}),
         _P("shift_ps", "ps", 20.0, r"t_{\mathrm{sh}}", "Duration of the line shift.", lo=0.0, hi=500.0),
