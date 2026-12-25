@@ -9,6 +9,9 @@ followed one by one: their number is thermal in each phase. Calculated, nothing 
 Levels are given as the gain of a carrier that hops from A to B (meV): 0 in the step (resonance), positive in the fill
 (A lies above B), negative in the wait. A voltage edge follows E(t) = E_to + (E_from - E_to) exp(-t / RC).
 
+The open level, the dipole length, a removal phase, the lines of B and the counting of g2 are arguments of run(); the
+defaults are the module constants and the plain cycle.
+
 Photons per cycle = the drive's ideal photons x ratio, ratio = stored photons of this cycle / stored photons of the same
 cycle with an ideal gate. g2 = 2 P(2) / mean^2 on photons plus carriers in B at the opening.
 
@@ -17,7 +20,7 @@ Units: meV, ps, nm, K.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Callable
 
@@ -288,8 +291,9 @@ def fill_first_meV(T_K, fermi, U, gap, fill_ps, mass_ratio, carriers):
 
 
 class _Cycle:
-    def __init__(self, dots, gate, T_K, early_hops):
+    def __init__(self, dots, gate, T_K, early_hops, open_gain=OPEN_GAIN, dipole_nm=FIELD_SHIFT_NM, line=None):
         self.d, self.g, self.T, self.early = dots, gate, T_K, early_hops
+        self.dipole_nm, self.line = dipole_nm, line
         d, c = dots, dots.contact
         first = fill_first_meV(T_K, c.fill_fermi_meV, d.U_A_meV, d.gap_A_meV, gate.fill_contact_ps, c.mass_ratio,
                                d.carriers)
@@ -302,7 +306,7 @@ class _Cycle:
                 at = first + c.offset_meV + c.lever * (gate.fill_gain_meV - level)
             return _contact_rates(T_K, c.rest_fermi_meV, at, *args)
 
-        self.wait_con, self.step_con, self.open_con = (rest(E) for E in (gate.wait_gain_meV, 0.0, OPEN_GAIN))
+        self.wait_con, self.step_con, self.open_con = (rest(E) for E in (gate.wait_gain_meV, 0.0, open_gain))
         life = gate.off_line_life_ns or d.lifetime_ns
         self.lost_per_ps = 1e-3 / life
         self.kc = d.loss_ueV * 1e-3 / HBAR
@@ -350,9 +354,13 @@ class _Cycle:
         levels = np.atleast_1d(levels)
         if hops:
             self._hops(G, levels)
-        det = FIELD_SHIFT_NM * np.abs(levels) / d.distance_nm
-        feed = float(np.mean(0.25 * (d.g_ueV * 1e-3) ** 2 * d.line_weight
-                             * (d.optical.rate(det) + d.optical.rate(-det))))
+        if self.line is None:
+            det = self.dipole_nm * np.abs(levels) / d.distance_nm
+            feed = float(np.mean(0.25 * (d.g_ueV * 1e-3) ** 2 * d.line_weight
+                                 * (d.optical.rate(det) + d.optical.rate(-det))))
+        else:                           # every line with its own weight and side: line minus cavity is the gain
+            det, weight = self.line(levels)
+            feed = float(np.mean(np.sum(0.5 * (d.g_ueV * 1e-3) ** 2 * weight * d.optical.rate(det), axis=1)))
         i = np.flatnonzero(_B > 0)
         _move(G, i, _idx(_A[i], _B[i] - 1, np.minimum(_M[i] + 1, _NM - 1)), _B[i] * feed)
         _move(G, i, _idx(_A[i], _B[i] - 1, _M[i]), _B[i] * self.lost_per_ps)
@@ -396,33 +404,64 @@ class _Cycle:
         return U
 
 
-def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfect_loading=False) -> GateResult:
+def _ideal(cyc, hold_ps):
+    """State at the end of a step of hold_ps at resonance with the injector loaded."""
+    v = np.zeros(_SIZE)
+    v[_idx(cyc.d.carriers, 0, 0)] = 1.0
+    return expm(cyc.generator(0.0, None, escape=False) * max(hold_ps, 0.0)) @ v
+
+
+def calibrate_feed(dots: Dots, gate: Gate, T_K, hold_ps, stored_target, line=None):
+    """(dots, f): the factor f on g^2 of the one-way feed with which the ideal cycle holds stored_target photons at the
+    end of a step of hold_ps, as the exact cavity run does [DR]."""
+    scaled = lambda f: replace(dots, g_ueV=dots.g_ueV * math.sqrt(f))
+    lo, hi = 0.02, 4.0
+    for _ in range(40):
+        f = math.sqrt(lo * hi)
+        if float(_ideal(_Cycle(scaled(f), gate, float(T_K), True, line=line), hold_ps) @ _M) > stored_target:
+            hi = f
+        else:
+            lo = f
+    f = math.sqrt(lo * hi)
+    return scaled(f), f
+
+
+def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfect_loading=False, open_gain=OPEN_GAIN,
+        dipole_nm=FIELD_SHIFT_NM, line=None, removal_ps=0.0, photons_only=False) -> GateResult:
     """The periodic cycle: fill, wait, step (step_ps long, its voltage edge included) and the open output (open_ps).
     The ideal cycle it is compared with has a step of step_ps - EDGE_RC x rc_ps at resonance, the drive's own step.
 
     early_hops False: no hop outside the step. perfect_loading True: A starts each step with its carriers, without any
     exchange with its reservoir (both for checks of the limits).
+
+    open_gain: level while the output is open. dipole_nm: dipole length of the line of B. line(levels) -> (detunings,
+    weights), each of shape (levels, lines), replaces the single line of the dipole and dots.line_weight. removal_ps:
+    after the opening the level returns to the step with the output closed; that light is not counted. photons_only: g2
+    counts the photons in the cavity at the opening, without the carriers left in B (their line is off and they do not
+    emit).
     """
     for name, value in (("fill_ps", gate.fill_ps), ("rc_ps", gate.rc_ps), ("step_ps", step_ps),
                         ("fill_contact_ps", gate.fill_contact_ps)):
         if not value > 0.0:
             raise ValueError(f"{name} must be > 0, got {value}")
-    cyc = _Cycle(dots, gate, float(T_K), early_hops)
+    cyc = _Cycle(dots, gate, float(T_K), early_hops, open_gain, dipole_nm, line)
     n = dots.carriers
     E_fill, E_wait = gate.fill_gain_meV, gate.wait_gain_meV
     if perfect_loading:
         cyc.fill_con = cyc.wait_con = cyc.step_con = cyc.open_con = None
     stray = STRAY_PER_ESCAPE * gate.escape_per_ns * 1e-3
 
-    U_fill = cyc.phase(OPEN_GAIN, E_fill, gate.fill_ps, cyc.fill_con, stray)
+    U_fill = cyc.phase(0.0 if removal_ps > 0.0 else open_gain, E_fill, gate.fill_ps, cyc.fill_con, stray)
     U_wait = cyc.phase(E_fill, E_wait, gate.wait_ps, cyc.wait_con) if gate.wait_ps > 0.0 else np.eye(_SIZE)
     U_step = cyc.sliced(E_wait if gate.wait_ps > 0.0 else E_fill, 0.0, step_ps, cyc.step_con)
-    U_open = cyc.phase(0.0, OPEN_GAIN, open_ps, cyc.open_con) if open_ps > 0.0 else np.eye(_SIZE)
+    U_open = cyc.phase(0.0, open_gain, open_ps, cyc.open_con) if open_ps > 0.0 else np.eye(_SIZE)
 
     reset = np.zeros((_SIZE, _SIZE))        # the light has left; A keeps its carriers, B those not yet used
     keep = (np.full(_SIZE, n), 0) if perfect_loading else (_A, _B)      # perfect loading: nothing is carried over
     reset[_idx(*keep, 0), np.arange(_SIZE)] = 1.0
     T_map = reset @ U_open @ U_step @ U_wait @ U_fill
+    if removal_ps > 0.0:
+        T_map = cyc.phase(open_gain, 0.0, removal_ps, cyc.step_con) @ T_map
     if perfect_loading:
         start = np.zeros(_SIZE)
         start[_idx(n, 0, 0)] = 1.0
@@ -435,13 +474,11 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
         at_step = U_wait @ U_fill @ start
     at_open = U_step @ at_step
 
-    ideal = np.zeros(_SIZE)
-    ideal[_idx(n, 0, 0)] = 1.0
     # the ideal gate has no edge, so its step is the drive's own: the real one is longer by the edge
-    ideal = expm(cyc.generator(0.0, None, escape=False) * max(step_ps - EDGE_RC * gate.rc_ps, 0.0)) @ ideal
+    ideal = _ideal(cyc, step_ps - EDGE_RC * gate.rc_ps)
     stored, stored_ideal = float(at_open @ _M), float(ideal @ _M)
 
-    K = np.minimum(_M + _B, 2)
+    K = _M if photons_only else np.minimum(_M + _B, 2)
     p1, p2 = float(at_open[K == 1].sum()), float(at_open[K == 2].sum())
     mean = p1 + 2.0 * p2
     return GateResult(

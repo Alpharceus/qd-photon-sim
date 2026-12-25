@@ -14,6 +14,7 @@ import json
 import math
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "2")
@@ -130,7 +131,14 @@ def direct_layer(d, h, T, density, barrier, hold, injector, order="intermediate"
     res = osm.run_source(bath, pair, rates, clock, cavity, src.refill_ps, p_electrons=p_e, p_holes=p_h)
     cnt = osm.count(pair, rates, clock, p_e, p_h)
     kept = math.exp(-3.0 * hold / (math.exp(energies["B_e"] / (ts.KB_MEV_K * T)) / 1000.0 * 1000.0))
-    return res.overlap, src.stored * res.photons / res.stored_at_open * kept, cnt, src
+    return res.overlap, weighted_photons(bath, pair, rates, clock, cavity, src, p_e) * p_h[6] * kept, cnt, src
+
+
+def weighted_photons(bath, pair, rates, clock, cavity, src, p_e):
+    """Photons out of the cavity per cycle that starts with six holes, the line weight in the coupling."""
+    weak = replace(cavity, g_ueV=cavity.g_ueV * math.sqrt(src.line_weight_eff))
+    return osm.run_source(bath, pair, rates, clock, weak, src.refill_ps, p_electrons=p_e, p_holes=[0.0] * 6 + [1.0],
+                          want_overlap=False).photons
 
 
 def refilled(o, p1, p2, g2):
@@ -232,10 +240,11 @@ check("6. sweep over Q_closed runs and the photon number rises with it", not sw[
       ", ".join(f"{v:.4f}" for v in n))
 
 # ------------------------------------------------------------------ 8. hole layer against the independent prototype
-# (T, layer, hold): stored photons (equal, intermediate, hard_wall), p1, g2, overlap and photons (intermediate)
-PROTO = {(15.0, 5.0, 77.0, 1e12, 45.0): ((0.774, 0.820, 0.826), 0.990, 0.00137, 0.989, 0.812),
-         (13.0, 5.0, 150.0, 1e12, 45.0): ((0.571, 0.654, 0.680), 0.956, 0.0177, 0.984, 0.643),
-         (10.0, 7.0, 150.0, 2e12, 70.0): ((0.637, 0.647, 0.669), 0.915, 0.0039, 0.990, 0.648)}
+# (T, layer, hold): stored photons (equal, intermediate, hard_wall), p1, g2, overlap and photons (intermediate).
+# The photons are the engine's own since it puts the line weight into the exact run (before: prototype 0.812, 0.643, 0.648)
+PROTO = {(15.0, 5.0, 77.0, 1e12, 45.0): ((0.774, 0.820, 0.826), 0.990, 0.00137, 0.989, 0.755),
+         (13.0, 5.0, 150.0, 1e12, 45.0): ((0.571, 0.654, 0.680), 0.956, 0.0177, 0.984, 0.510),
+         (10.0, 7.0, 150.0, 2e12, 70.0): ((0.637, 0.647, 0.669), 0.915, 0.0039, 0.990, 0.544)}
 layer_runs = {}
 for (d, h, T, dens, hold), (stored, p1, g2, m, n) in PROTO.items():
     for order, st_ref in zip(("equal", "intermediate", "hard_wall"), stored):
@@ -257,8 +266,8 @@ for (d, h, T, dens, hold), (stored, p1, g2, m, n) in PROTO.items():
 HOT = dict(layer_density_cm2=2e12, barrier_nm=7.5, hold_ps=70.0, drain="level")
 one = run(layer_spec(13.0, 5.0, 230.0, injector="one", **HOT))
 two = run(layer_spec(13.0, 5.0, 230.0, **HOT))
-check("9. 13 x 5 nm, 230 K, one electron: overlap 0.96 to 0.985, photons 0.55 to 0.67, g2 below 0.005",
-      0.96 <= one["hom_I"] <= 0.985 and 0.55 <= one["n_ph"] <= 0.67 and one["g2_0"] < 0.005,
+check("9. 13 x 5 nm, 230 K, one electron: overlap 0.96 to 0.985, photons 0.28 to 0.40, g2 below 0.005",
+      0.96 <= one["hom_I"] <= 0.985 and 0.28 <= one["n_ph"] <= 0.40 and one["g2_0"] < 0.005,
       f"overlap {one['hom_I']:.4f}, photons {one['n_ph']:.4f}, g2 {one['g2_0']:.5f}, valid {one['valid']} "
       f"{'; '.join(one['invalid_reasons'])[:100]}")
 check("9. with two electrons g2 is more than 10 times larger", two["g2_0"] > 10.0 * one["g2_0"],
@@ -472,11 +481,12 @@ def direct_contact(d, h, T, hold, factor):
     rates_ = osm.hop_rates(em_.phonon, T, w_, 0.6, 5.0, extra_density=hl.hop_noise(b_, under_, T, h, 8.0),
                            lo_modes=osm.lo_modes(osm.lateral_width_nm(b_.U_ee_meV, h), h, d, 8.0))
     cavity = ow.Cycle(g_ueV=G, kappa_out_ueV=KAPPA - 1.0, kappa_int_ueV=1.0, kappa_closed_ueV=LEAK, tail_ps=TAIL)
-    res = osm.run_source(sc.bath(em_.phonon, T, dt_ps=0.2, memory_ps=12, width_ueV=w_, cutoff_meV=5.0), pair_, rates_,
-                         clock, cavity, src.refill_ps, p_electrons=osm.shell_numbers(b_.U_inj_meV, b_.inj_gap_meV, T, 2),
-                         p_holes=[0.0] * 6 + [1.0])
+    bath_ = sc.bath(em_.phonon, T, dt_ps=0.2, memory_ps=12, width_ueV=w_, cutoff_meV=5.0)
+    p_e = osm.shell_numbers(b_.U_inj_meV, b_.inj_gap_meV, T, 2)
+    res = osm.run_source(bath_, pair_, rates_, clock, cavity, src.refill_ps, p_electrons=p_e, p_holes=[0.0] * 6 + [1.0])
+    six = osm.contact_holes(pair_, contact, T, 2)[6]
     kept = math.exp(-hold / (math.exp(en_["B_e"] / (ts.KB_MEV_K * T)) / 1000.0 * 1000.0))
-    return src, res.overlap, src.stored * res.photons / res.stored_at_open * kept
+    return src, res.overlap, weighted_photons(bath_, pair_, rates_, clock, cavity, src, p_e) * six * kept
 
 
 contact_runs = {}

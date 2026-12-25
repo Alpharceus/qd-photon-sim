@@ -6,7 +6,7 @@ meta:
   label: Electrical source, InAs dot, thicker barrier and real gate
   summary: 'The electrical InAs source with a calculated cavity, a thicker barrier between the two dots and a real gate voltage. About 0.33
     photons per cycle behind the output and a g2 of about 0.009 at 77 K, without a laser. A class example: the numbers are calculated, for a
-    device nobody has made. The barrier must be right to about a third of an atomic layer. With this clock it reaches the 3-photon row at 90 K and none at 100 K.'
+    device nobody has made. The barrier must be right to about a third of an atomic layer. With this clock it reaches the 3-photon row at 90 K and none at 100 K. With a 0.5 meV line the 4-photon row needs a faster clock (fill 1000 ps, wait 450 ps): about 0.32 photons, an overlap of 0.97 and a g2 of 0.019.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-inas-gate

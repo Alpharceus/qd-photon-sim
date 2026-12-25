@@ -12,7 +12,8 @@ band, E_LO) are imported at load time, not copied.
 Conventions: rates 1/ns, energies meV, hbar = 6.582e-4 meV ns; gamma* is the
 repo convention (coherence decays at (Gamma + gamma*)/2, so a measured excess
 Lorentzian FWHM of W gives gamma* = W / hbar). The gamma*(T) model is linear by
-default (lo_phonon for ingaasp_inp and the two solved InAs dots), gamma*(4 K) + a_ac (T - 4 K), clipped at 0, with no LO-phonon term. devlib-p10e adds the switch
+default (lo_phonon for ingaasp_inp and the two solved InAs dots; the InP-family dots also offer inp_wide, see
+_INP_WIDE), gamma*(4 K) + a_ac (T - 4 K), clipped at 0, with no LO-phonon term. devlib-p10e adds the switch
 `gamma_T_model = "lo_phonon"`: the TOTAL non-resonant width of spectral.gamma_of_T,
 Gamma(T) = Gamma0 + a_ac T + b_LO / (exp(E_LO/kT) - 1) with Gamma0 = gamma*(4 K) read as the T -> 0 width, a_ac the
 slope and (b_LO_meV, E_LO_meV) the LO constants of the entry; gamma* = Gamma(T)/hbar (width_kind = "total": right for
@@ -21,6 +22,7 @@ to the 4 K reference. Tamariz et al., 2020 (GaN/AlN single dot, 76.8 meV at 300 
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, replace
 from typing import ClassVar
@@ -186,6 +188,30 @@ def _import_number(ref: str) -> float:
     return float(cur)
 
 
+# dephasing_T model "inp_wide": zero-phonon width in meV at (T in K) of an InP-family dot [E]. Read from published whole
+# lines (a charged InAs/InGaAlAs dash, Dusanowski et al., Appl. Phys. Lett. 108, 163108, 2016; a charged InAs/InP dot,
+# Holewa et al., ACS Photonics, 2022) through this engine's own line shape; no coherence time is measured there [E]
+_INP_WIDE = ((77.0, 0.5), (100.0, 1.2), (120.0, 2.2))
+_INP_WIDE_KINDS = ("ingaasp_inp", "inas_inalas_inp")
+
+
+def inp_wide_meV(T_K: float) -> float:
+    """Log of the width linear in 1/T between the points of _INP_WIDE, the end slopes continued beyond them [E]."""
+    x = 1.0 / max(float(T_K), 1e-6)
+    i = 0 if x >= 1.0 / _INP_WIDE[1][0] else 1
+    (t0, w0), (t1, w1) = _INP_WIDE[i], _INP_WIDE[i + 1]
+    f = (x - 1.0 / t0) / (1.0 / t1 - 1.0 / t0)
+    return math.exp(math.log(w0) + f * (math.log(w1) - math.log(w0)))
+
+
+def width_note(material_kind: str, gamma_T_model, T_K: float):
+    """The plain note of the electrical drives when the present width law is used at 60 K or above, else None."""
+    if material_kind in _INP_WIDE_KINDS and gamma_T_model != "inp_wide" and T_K >= 60.0:
+        return ("The line width at this temperature has not been measured for this kind of dot; the published whole "
+                "lines suggest a wider one. Check gamma_T_model = inp_wide.")
+    return None
+
+
 def load_data(path: str = DATA_PATH) -> dict:
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
@@ -284,13 +310,16 @@ class DataMaterial(Material):
                                 l_xy_nm=float(g("l_xy_nm")), l_z_nm=float(g("l_z_nm")),
                                 alpha_ps2=alpha if alpha > 0 else None)
         gs = max(0.0, float(g("gamma_star_4K_ns")) + float(g("a_ac_ns_per_K")) * (T - T_REF_K))
-        lo_model = str(g("gamma_T_model")) == "lo_phonon"
+        model = str(g("gamma_T_model"))
+        lo_model = model in ("lo_phonon", "inp_wide")        # inp_wide: never below the entry's lo_phonon law
         if lo_model:
             # total width of spectral.gamma_of_T in meV, back to a rate (Gamma0 = gamma*(4 K) as the T -> 0 width)
             G_meV = float(_gamma_of_T(max(T, 1e-6), float(g("gamma_star_4K_ns")) * HBAR_MEV_NS,
                                       float(g("a_ac_ns_per_K")) * HBAR_MEV_NS, float(g("b_LO_meV")),
                                       float(g("E_LO_meV"))))
             gs = max(0.0, G_meV / HBAR_MEV_NS)
+        if model == "inp_wide":
+            gs = max(gs, inp_wide_meV(T) / HBAR_MEV_NS)
         trans = {"X", "XX"}
         if g("charge_state") != "X":
             trans.add(str(g("charge_state")))
@@ -428,6 +457,11 @@ def build_entries(path: str = DATA_PATH) -> list:
         enums = _ENUMS
         if "gamma_T_model" in m:                       # per-kind default of the dephasing temperature model
             enums = tuple(replace(p, default=m["gamma_T_model"]) if p.name == "gamma_T_model" else p for p in _ENUMS)
+        if kind in _INP_WIDE_KINDS:
+            enums = tuple(replace(p, choices=p.choices + ("inp_wide",),
+                                  help=p.help + r" inp_wide: the zero-phonon width 0.5 / 1.2 / 2.2 meV at 77 / 100 / 120 K "
+                                  r"read from published whole lines of InP-family dots [E], never below lo_phonon.")
+                          if p.name == "gamma_T_model" else p for p in enums)
         specs += [_spec_from_leaf(n, dot[n], helps.get(n)) for n in _DOT_PARAMS
                   if not (host and n == "x_ga")] if dot else []
         cls = InAsDotMaterial if host else SolvedDotMaterial if dot else DataMaterial

@@ -31,7 +31,7 @@ from .. import oneway_source as osm
 from .. import swept_cavity as sc
 from .. import turnstile as ts
 from ..lindblad import HBAR_MEV_NS
-from . import turnstile_drive
+from . import materials, turnstile_drive
 from .params import ParamSpec
 from .registry import Solver
 from .types import DrivePlan, SolverResult
@@ -294,7 +294,7 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
 
 
 # ------------------------------------------------------------------ resolve
-def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePlan:
+def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, gamma_T_model=None) -> DrivePlan:
     """Fill a one-hole plan with the geometry and the cavity numbers; identity for any other plan.
     Raises SolverUnavailable (a ValueError) where the model has no number."""
     p = plan.inputs.get("onehole")
@@ -314,7 +314,8 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePla
         _refuse(f"the output is not positive: the open cavity width {width_open:.4g} ueV is not above the closed-cavity "
                 f"loss E_X / Q_closed = {loss:.4g} ueV; raise drive.Q_closed or widen the cavity")
     resolved = {"geometry": geometry, "g_ueV": _HBAR_UEV_NS * float(rt.g_ns), "kappa_out_ueV": out, "loss_ueV": loss,
-                "material_kind": material_kind, "linewidth_ueV": _HBAR_UEV_NS * float(rt.gamma_star_ns)}
+                "material_kind": material_kind, "linewidth_ueV": _HBAR_UEV_NS * float(rt.gamma_star_ns),
+                "gamma_T_model": gamma_T_model}
     return replace(plan, inputs={**plan.inputs, "onehole_resolved": resolved})
 
 
@@ -543,6 +544,9 @@ class OneHoleSolver(Solver):
         if n == 2 and g.L1 < 3.0 * g.hop_width_meV:
             reasons.append(f"one-hole: L1 = {g.L1:.3g} meV is below three hop widths "
                            f"({3.0 * g.hop_width_meV:.3g} meV): the second hole is not locked out")
+        wide = materials.width_note(r["material_kind"], r.get("gamma_T_model"), T)
+        if wide:
+            notes.append("one-hole: " + wide)
         curve_name = turnstile_drive._WIDTH_CURVES.get(r["material_kind"])
         fwhm = HBAR_MEV_NS * float(rt.gamma_star_ns)
         if curve_name is not None and T > 60.0:

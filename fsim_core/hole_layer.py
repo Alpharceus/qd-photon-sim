@@ -832,6 +832,9 @@ class LayerSource:
     density_felt_cm2: float
     notes: tuple
     holes_at_photon: tuple = ()     # first photon by hole number 0..12, normalised
+    # line weight that acts in the exchange: first slope of the six-hole rate model on the chosen cavity over
+    # 0.5 g^2 R(0) [DR]
+    line_weight_eff: float = float("nan")
 
 
 def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level_order="intermediate",
@@ -929,8 +932,13 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
             stored[i] += arrive[:, N] @ photon
     best = int(np.argmax(stored))
     line, cavity = trials[best]
+    first_ps = 0.01
+    slope = _System(states, 6, T_K, S, ecut_meV=max(55.0, 5.5 * KB * T_K)).run(
+        optical, cavity, [first_ps], g_ueV, kappa_int_ueV, leak_ueV)[0][0] / first_ps
+    full = 0.5 * (g_ueV * 1e-3) ** 2 * optical.rate(0.0)
     refill = _exit_times(states, T_K, S, [line])[0][2]
     return LayerSource(stored=float(stored[best]), leaving=float(_OPENING * stored[best]), p1=count.p1, p2=count.p2,
                        g2=count.g2, refill_ps=refill, line_weight=line[1], line_meV=line[0], cavity_meV=float(cavity),
                        lock_meV=pair.lock_meV, lock_bare_meV=bare.lock_meV, density_felt_cm2=float(felt),
-                       notes=tuple(notes), holes_at_photon=tuple(float(x) for x in by_holes))
+                       notes=tuple(notes), holes_at_photon=tuple(float(x) for x in by_holes),
+                       line_weight_eff=float(slope / full) if full > 0.0 else float(line[1]))

@@ -4,9 +4,11 @@ meta:
   id: example-electrical-q200k-ingaasp
   role: composed-example
   label: Electrical source, InGaAsP dot, calculated cavity
-  summary: 'The electrical InGaAsP source with a calculated cavity and a real gate voltage. About 0.52 photons per cycle behind the output and a g2
-    of about 0.015 at 77 K, without a laser. A class example: the numbers are calculated, for a device nobody has made. They assume that the line can be moved 10 meV when
-    the output opens, which has not been shown for this gate; below about 2.5 meV the overlap is too low.'
+  summary: 'The electrical InGaAsP source with a calculated cavity and a real gate voltage. At 77 K, with the present line width of the
+    model, about 0.44 photons per cycle behind the output, an overlap of 0.98 and a g2 of about 0.006 (0.019 if the line moves up when the
+    output opens), without a laser. With a line of 0.5 meV the overlap falls to about 0.91 at this opening voltage, which passes only 2
+    photons; a higher overlap needs a dot whose line moves up when the output opens, and that is not known for this dot. A class example: the
+    numbers are calculated, for a device nobody has made, and nobody has reported a 1550 nm dot as narrow as the 11 nm of the model.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-q200k-ingaasp
@@ -69,35 +71,55 @@ design:
           tag: A
           source: order of the hole d and 2s levels, unmeasured
         hold_ps:
-          value: 50
+          value: 70
           unit: ps
           tag: A
-          source: hold of the 77 K design step, 80 ps with the voltage edge; not scanned here
+          source: clock of the release calculation; with a longer hold the electron left in the dot is fewer
         open_rise_ps:
           value: 20
           unit: ps
           tag: A
           source: opening time asked of the filter cavity; nobody has measured it
         f_rep_MHz:
-          value: 500
+          value: 600
           unit: MHz
           tag: A
-          source: the long fill of the real gate needs a slower clock
+          source: the fill, the wait and the removal phase of the real gate set the clock
         gate:
           value: real
           unit: ''
           tag: A
           source: the gate voltage is followed in time
         fill_ps:
-          value: 1500
+          value: 900
           unit: ps
           tag: A
-          source: clock chosen by scanning this calculation at 77 K, fill 1000 to 3000 ps and wait 0 to 500 ps, for the most photons with g2 below 0.015
+          source: clock searched with this calculation at 77 K for the most photons
+        fill_gain_meV:
+          value: 94
+          unit: meV
+          tag: DR
+          source: gate stack solved at a fill field of 2 kV/cm
         wait_ps:
-          value: 150
+          value: 400
           unit: ps
           tag: A
-          source: chosen in the same scan; the pause lowers g2 at the cost of some photons
+          source: chosen in the same search
+        wait_gain_meV:
+          value: -50
+          unit: meV
+          tag: A
+          source: depth of the wait, chosen in the same search
+        open_gain_meV:
+          value: -75
+          unit: meV
+          tag: A
+          source: level while the output is open, chosen so that the sixth hole mostly stays when the field lowers the line
+        removal_ps:
+          value: 120
+          unit: ps
+          tag: A
+          source: an electron left in the dot emits into the closed cavity; closing the output this fast has not been shown
     setup:
       kind: lens_fibre_det
       params: {}

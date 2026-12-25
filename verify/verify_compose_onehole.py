@@ -324,9 +324,11 @@ fact(one_hole_notes(dp(bg_frac=0.1)), "bg_frac")
 # ------------------------------------------------------------------ 7. the first drive is untouched
 s = run(spec(drive="electrical_one_way", mat="ingaasp_inp", mp={"diameter_nm": 11.0, "height_nm": 6.0},
              sp={"g_ueV": 289.0, "kappa_ueV": 84.0}))
-# recorded before this drive; the longer time range of narrow lines in oneway_source.hop_rates then moved the photon number by 6e-7
-BEFORE = {"g2_0": 0.0004695263630856081, "n_ph": 0.8939712200925323, "hom_I": 0.9952836030051047,
-          "B_first_lens": 0.44698561004626614, "rate_detected_Hz": 111746402.51156653}
+# recorded before this drive; the longer time range of narrow lines in oneway_source.hop_rates then moved the photon number by 6e-7.
+# n_ph, B_first_lens and the rate again since the one-way drive puts the line weight into the exact run (before:
+# 0.8939712200925323, 0.44698561004626614, 111746402.51156653)
+BEFORE = {"g2_0": 0.0004695263630856081, "n_ph": 0.8703681918008174, "hom_I": 0.9952836030051047,
+          "B_first_lens": 0.4351840959004087, "rate_detected_Hz": 108796023.97510217}
 got = {k: s[k] for k in BEFORE}
 # the last bits depend on the number of threads of the linear algebra library
 check("7. electrical_one_way (11 x 6 nm, 77 K) equals the numbers recorded before to 1e-8",

@@ -110,10 +110,16 @@ def _prepare(entries, values, T_K):
         plan = replace(plan, inputs={**plan.inputs, "T_K": float(T_K)})
     plan = turnstile_drive.resolve(plan, em, rt, T_K, entries["material"].kind)          # identity unless a turnstile plan
     plan = turnstile_drive.flag_two_filters(plan, vals["setup"].get("filter_width_meV", 0.0))
+    def injector_dot(diameter_nm):                 # the material again with another width (a one-way injector)
+        return entries["material"].build(
+            obs_mod.TrackedVals({**vals["material"], "diameter_nm": diameter_nm}, reads["material"]), T_K)
+
     plan = oneway_drive.resolve(plan, em, rt, T_K, entries["material"].kind,             # identity unless a one-way plan
                                 height_nm=dot_height_nm(em, vals["material"]),
-                                diameter_nm=vals["material"].get("diameter_nm"))
-    plan = onehole_drive.resolve(plan, em, rt, T_K, entries["material"].kind)            # identity unless a one-hole plan
+                                diameter_nm=vals["material"].get("diameter_nm"),
+                                gamma_T_model=vals["material"].get("gamma_T_model"), injector_dot=injector_dot)
+    plan = onehole_drive.resolve(plan, em, rt, T_K, entries["material"].kind,            # identity unless a one-hole plan
+                                 gamma_T_model=vals["material"].get("gamma_T_model"))
     plan = _filterhook.attach(plan, em, sr, rt, vals, tr)       # r4: opt-in etalon filter / FSS gating (identity when off)
     return em, setup, sr, rt, plan, vals, reads
 
