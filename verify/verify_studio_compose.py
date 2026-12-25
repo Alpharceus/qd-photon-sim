@@ -437,7 +437,7 @@ def run_checks(tmp):
     from fsim_core.device import DeviceDesign
     from fsim_core.compose import tiers as tiers_core
     edir = api_compose.EXAMPLES_DIR
-    files = sorted(p.stem for p in edir.glob("*.yaml"))
+    files = [p.stem for p in sorted(edir.glob("*.yaml"))]          # by file name, as the endpoint sorts
     ex = j(c.get("/api/compose/examples"))
     check("10a /api/compose/examples == cards/composed/*.yaml (>= 6 files)",
           [e["name"] for e in ex] == files and len(files) >= 6, ",".join(files))

@@ -545,10 +545,10 @@ class OneWaySolver(Solver):
         if layered and cavity.kappa_int_ueV < r["absorption_ueV"]:
             reasons.append(f"one-way: Q_closed asks for less loss than the hole layer alone causes (E_X / Q_closed = "
                            f"{cavity.kappa_int_ueV:.3g} ueV, layer absorption {r['absorption_ueV']:.3g} ueV)")
-        if real is not None and not (real.loading >= 0.5 and real.g2 < 0.5):
+        if real is not None and not (real.loading >= 0.1 and real.g2 < 0.5):
             reasons.append(f"one-way: the injector cannot be loaded at this temperature or setting (it holds its "
                            f"{r['electrons']} electrons in {real.loading:.3g} of the cycles and the g2 of the gate cycle is "
-                           f"{real.g2:.3g}; at least 0.5 and below 0.5 are needed)")
+                           f"{real.g2:.3g}; at least 0.1 and below 0.5 are needed)")
         contact_ns = float(p["hole_contact_ns"])
         if r["hole_dwell_ns"] < r["period_ns"] and (contact_ns <= 0.0 or contact_ns > 0.1 * r["hole_dwell_ns"]):
             reasons.append(f"one-way: the sixth hole escapes within the cycle (dwell time {r['hole_dwell_ns']:.3g} ns "

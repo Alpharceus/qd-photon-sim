@@ -1,0 +1,118 @@
+# Electrical one-hole-per-cycle source: InAs dot in InAlAs keeping six electrons, with a thicker barrier to the injector dot and a real gate voltage, in the calculated H1 cavity (light volume 0.63 cubic wavelengths). 77 K, no laser. A class example with calculated numbers, not a device that has been made.
+# Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
+meta:
+  id: example-electrical-inas-gate
+  role: composed-example
+  label: Electrical source, InAs dot, thicker barrier and real gate
+  summary: 'The electrical InAs source with a calculated cavity, a thicker barrier between the two dots and a real gate voltage. About 0.33
+    photons per cycle behind the output and a g2 of about 0.009 at 77 K, without a laser. A class example: the numbers are calculated, for a
+    device nobody has made. The barrier must be right to about a third of an atomic layer. With this clock it reaches the 3-photon row at 90 K and none at 100 K.'
+  note: class example built from registry kinds; not a paper reproduction
+design:
+  name: example-electrical-inas-gate
+  platform: composed
+  composed:
+    schema: fsim-composed/1
+    solver: auto
+    T_K:
+      value: 77
+      unit: K
+      tag: A
+      source: operating temperature of the class example
+    material:
+      kind: inas_inalas_inp
+      params:
+        diameter_nm:
+          value: 25
+          unit: nm
+          tag: A
+          source: design size of the class example
+    structure:
+      kind: open_cavity
+      params:
+        g_ueV:
+          value: 96.6
+          unit: ueV
+          tag: DR
+          source: 76.7 ueV / sqrt(0.63), light volume at the dot in an H1 cavity from two field solvers, lifetime 1.7 ns
+        kappa_ueV:
+          value: 60
+          unit: ueV
+          tag: DR
+          source: open width of a storage cavity behind a filter cavity (coupling 60 ueV, filter width 120 ueV)
+        eta_out:
+          value: 0.915
+          unit: '1'
+          tag: DR
+          source: light behind the real filter cavity over an ideal output, 8-state model; acts on the brightness, not on n_ph; later losses are not included
+    drive:
+      kind: electrical_one_hole
+      params:
+        Q_closed:
+          value: 180000
+          unit: '1'
+          tag: E
+          source: loss budget, middle case with unimproved surfaces, output detuned by 1.0 meV included. Range 80 000 to 500 000
+        contact_ps:
+          value: 10
+          unit: ps
+          tag: A
+          source: a slower electron contact takes fewer electrons out of the dot; best near 10 to 20 ps
+        removal_ps:
+          value: 150
+          unit: ps
+          tag: A
+          source: long enough at 77 K to bring g2 from 0.011 to about 0.001; costs clock rate only
+        hold_ps:
+          value: -12
+          unit: ps
+          tag: A
+          source: the output starts to open 12 ps before the step ends, because the photon is lost quickly
+        open_rise_ps:
+          value: 20
+          unit: ps
+          tag: A
+          source: opening time asked of the filter cavity; nobody has measured it
+        hop_ps:
+          value: 33
+          unit: ps
+          tag: A
+          source: the hop time is the input; two barrier models give 4.3 and 5.1 nm of InAlAs between the dots for it
+        f_rep_MHz:
+          value: 300
+          unit: MHz
+          tag: A
+          source: the long fill and wait of the real gate need a slower clock
+        gate:
+          value: real
+          unit: ''
+          tag: A
+          source: the gate voltage is followed in time
+        fill_ps:
+          value: 1550
+          unit: ps
+          tag: A
+          source: clock found with the cycle calculation at 77 K
+        wait_ps:
+          value: 900
+          unit: ps
+          tag: A
+          source: clock found with the cycle calculation at 77 K
+        gate_rc_ps:
+          value: 11
+          unit: ps
+          tag: E
+          source: gate time constant of the class example
+        fill_gain_meV:
+          value: 37.7
+          unit: meV
+          tag: DR
+          source: level shift between fill and step from the gate stack solved for this device
+        wait_gain_meV:
+          value: -11
+          unit: meV
+          tag: DR
+          source: level shift between wait and step from the gate stack solved for this device
+    setup:
+      kind: lens_fibre_det
+      params: {}

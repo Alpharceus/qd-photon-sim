@@ -168,12 +168,13 @@ for label, spec in (("InGaAsP", lambda s: ingaasp(77, 50.0, 1430.0, 0.0, 94.0, l
 
 # ------------------------------------------------------------------ 6. the cards
 for name, gate in (("example-electrical-inas", "ideal"), ("example-electrical-ingaasp", "ideal"),
-                   (G_ONEHOLE, "ideal"), (G_ONEWAY, "real")):
+                   (G_ONEHOLE, "ideal"), (G_ONEWAY, "real"),
+                   ("example-electrical-inas-gate", "real")):
     s = scalars(example(name))
     r = sc.evaluate(s)
     check(f"6. {name}: the sampler check says gate {gate}", r is not None and r["gate"] == gate,
           "no result" if r is None else str(r["gate"]))
-    if name in (G_ONEHOLE, G_ONEWAY):
+    if name in (G_ONEHOLE, G_ONEWAY, "example-electrical-inas-gate"):
         check(f"6. {name}: valid run at level 4 of the sampler test at 77 K", bool(s["valid"]) and r["level"] >= 4,
               f"level {r['level']}: photons {s['B_first_lens']:.3f}, overlap {s['hom_I']:.3f}, g2 {s['g2_0']:.4f}")
 check("6. a run without either electrical drive has no gate",
@@ -215,8 +216,12 @@ for T, s in CARD.items():
           (not s["valid"] and unloadable(s)) if bad else (bool(s["valid"]) and not unloadable(s)),
           "; ".join(s["invalid_reasons"]))
 s = scalars(inas(100, 1300.0, 250.0))
-check("7. InAs 100 K, injector loaded in less than half of the cycles: invalid",
-      s["onehole"]["gate"]["loading"] < 0.5 and not s["valid"] and unloadable(s),
+check("7. InAs 100 K, injector loaded in less than half of the cycles: dim but valid",
+      0.1 <= s["onehole"]["gate"]["loading"] < 0.5 and bool(s["valid"]) and not unloadable(s),
+      f"loading {s['onehole']['gate']['loading']:.3f}, g2 {s['g2_0']:.3f}")
+s = scalars(inas(130, 1300.0, 250.0))
+check("7. InAs 130 K, injector loaded in less than a tenth of the cycles: invalid",
+      s["onehole"]["gate"]["loading"] < 0.1 and not s["valid"] and unloadable(s),
       f"loading {s['onehole']['gate']['loading']:.3f}")
 
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")

@@ -79,7 +79,8 @@ for bad, label in ((math.nan, "NaN"), (None, "None"), (math.inf, "infinity")):
 check("no photons per cycle gives None", sc.evaluate({"B_first_lens": math.nan, "hom_I": 0.99, "g2_0": 0.0}) is None)
 check("no overlap gives None", sc.evaluate({"B_first_lens": 0.5, "hom_I": None, "g2_0": 0.0}) is None)
 
-for name in ("example-electrical-inas", "example-electrical-ingaasp", "example-electrical-q200k-inas"):
+for name in ("example-electrical-inas", "example-electrical-ingaasp", "example-electrical-q200k-inas",
+             "example-electrical-inas-gate"):
     s = engine.evaluate_spec(example(name))["scalars"]
     r = sc.evaluate(s)
     check(f"{name}: B_first_lens equals n_ph x eta_out", abs(s["B_first_lens"] - s["n_ph"] * s["eta_out"]) < 1e-12,
@@ -87,7 +88,7 @@ for name in ("example-electrical-inas", "example-electrical-ingaasp", "example-e
     check(f"{name}: evaluated through the engine", r is not None and r["rows"][0]["photons"]["value"] == s["B_first_lens"],
           "no result" if r is None else f"level {r['level']}: photons {s['B_first_lens']:.3f}, overlap {s['hom_I']:.4f}, "
           f"g2 {s['g2_0']:.5f}")
-    if name == "example-electrical-q200k-inas":
+    if name in ("example-electrical-q200k-inas", "example-electrical-inas-gate"):
         check(f"{name}: passes the goal of 4 photons", r is not None and r["passes_goal"])
 
 cw = example("example-pillar-resonant")
