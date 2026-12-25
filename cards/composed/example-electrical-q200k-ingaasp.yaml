@@ -1,0 +1,102 @@
+# Electrical one-electron-per-cycle source, InGaAsP dot in InP, with the cavity that a field calculation gives (one missing hole, H1, light volume 0.63 cubic wavelengths) and a real gate. 77 K, no laser. A class example with calculated numbers, not a device that has been made.
+# Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
+meta:
+  id: example-electrical-q200k-ingaasp
+  role: composed-example
+  label: Electrical source, InGaAsP dot, calculated cavity
+  summary: 'The electrical InGaAsP source with a calculated cavity and a real gate voltage. About 0.52 photons per cycle behind the output and a g2
+    of about 0.014 at 77 K, without a laser. A class example: the numbers are calculated, for a device nobody has made.'
+  note: class example built from registry kinds; not a paper reproduction
+design:
+  name: example-electrical-q200k-ingaasp
+  platform: composed
+  composed:
+    schema: fsim-composed/1
+    solver: auto
+    T_K:
+      value: 77
+      unit: K
+      tag: A
+      source: operating temperature of the class example
+    material:
+      kind: ingaasp_inp
+      params:
+        diameter_nm:
+          value: 11
+          unit: nm
+          tag: A
+          source: design size of the class example
+        height_nm:
+          value: 6
+          unit: nm
+          tag: A
+          source: design size of the class example
+    structure:
+      kind: open_cavity
+      params:
+        g_ueV:
+          value: 115.1
+          unit: ueV
+          tag: DR
+          source: 289 ueV x sqrt(0.10 / 0.63), light volume at the dot in an H1 cavity from two field solvers, lifetime 1.2 ns
+        kappa_ueV:
+          value: 90
+          unit: ueV
+          tag: DR
+          source: open width of the storage cavity
+        eta_out:
+          value: 0.915
+          unit: '1'
+          tag: DR
+          source: light behind the real filter cavity over an ideal output, 8-state model; acts on the brightness, not on n_ph; later losses are not included
+    drive:
+      kind: electrical_one_way
+      params:
+        Q_closed:
+          value: 136300
+          unit: '1'
+          tag: E
+          source: cavity loss of 4.3 ueV plus 1.6 ueV absorbed by a hole-layer patch of 90 nm radius
+        layer_patch_nm:
+          value: 90
+          unit: nm
+          tag: A
+          source: radius of the hole-layer patch of the class example
+        level_order:
+          value: intermediate
+          unit: ''
+          tag: A
+          source: order of the hole d and 2s levels, unmeasured
+        hold_ps:
+          value: 50
+          unit: ps
+          tag: A
+          source: hold of the 77 K design step, 80 ps with the voltage edge; not scanned here
+        open_rise_ps:
+          value: 20
+          unit: ps
+          tag: A
+          source: opening time asked of the filter cavity; nobody has measured it
+        f_rep_MHz:
+          value: 500
+          unit: MHz
+          tag: A
+          source: the long fill of the real gate needs a slower clock
+        gate:
+          value: real
+          unit: ''
+          tag: A
+          source: the gate voltage is followed in time
+        fill_ps:
+          value: 1500
+          unit: ps
+          tag: A
+          source: clock chosen by scanning this calculation at 77 K, fill 1000 to 3000 ps and wait 0 to 500 ps, for the most photons with g2 below 0.015
+        wait_ps:
+          value: 150
+          unit: ps
+          tag: A
+          source: chosen in the same scan; the pause lowers g2 at the cost of some photons
+    setup:
+      kind: lens_fibre_det
+      params: {}

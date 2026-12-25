@@ -1,0 +1,450 @@
+"""The real gate of the two electrical sources: one clock cycle with a finite gate voltage.
+
+The drives' own solvers assume a perfect gate: the injector dot A holds exactly its carriers and none hops early. This
+module follows the carriers through the voltage edges of a real gate. It is a master equation on (carriers in A 0..3,
+extra carriers in B 0..2, photons in the closed cavity 0..2) through fill, wait, step and opening, repeated until the
+cycle is periodic [DR]. A carrier is an electron or a hole, depending on the drive. The carriers that B keeps are not
+followed one by one: their number is thermal in each phase. Calculated, nothing measured.
+
+Levels are given as the gain of a carrier that hops from A to B (meV): 0 in the step (resonance), positive in the fill
+(A lies above B), negative in the wait. A voltage edge follows E(t) = E_to + (E_from - E_to) exp(-t / RC).
+
+Photons per cycle = the drive's ideal photons x ratio, ratio = stored photons of this cycle / stored photons of the same
+cycle with an ideal gate. g2 = 2 P(2) / mean^2 on photons plus carriers in B at the opening.
+
+Units: meV, ps, nm, K.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Callable
+
+import numpy as np
+from scipy.linalg import expm
+
+from . import hole_layer as hl
+from . import injector_reservoir as ir
+from . import onehole_source as oh
+from . import oneway_source as osm
+
+HBAR = osm.HBAR_MEV                  # meV ps
+KB = osm.KB_MEV                      # meV / K
+
+_NA, _NB, _NM = 4, 3, 3
+_SIZE = _NA * _NB * _NM
+_A, _B, _M = (np.array(v) for v in zip(*[(a, b, m) for a in range(_NA) for b in range(_NB) for m in range(_NM)]))
+
+EDGE_RC = 4.0                        # a voltage edge is followed for 4 RC; the step is longer by this than the drive's
+OPEN_GAIN = -20.0                    # [E] meV, level of A against B while the output is open
+FIELD_SHIFT_NM = 0.4                 # [E] dipole length: the line of B moves by this times the change of the field
+SP_CHANNEL = 0.1                     # [E] s carrier of A into the p shell of B, relative to the direct hops
+STRAY_PER_ESCAPE = 0.07              # [E] chance per escaping carrier that B catches it
+# [E] InAs hop line: the layer noise falls linearly to zero below this energy. An estimate: it stands for fluctuations of the
+# charge layers that are slow compared with the hop, which only shift the levels for a whole cycle and supply no hop energy.
+_LAYER_CUT_MEV = 2.0
+_SLICE_PS = 2.0                      # [A: numerical] longest slice of a voltage edge and of the step
+_SAMPLES = 16                        # [A: numerical] levels averaged within a slice
+_G_DEG = (1.0, 2.0, 1.0, 4.0)        # ground states of A with 0, 1, 2, 3 carriers (s, s2, s2 p)
+
+# the charge layers next to the two dots: density cm^-2, mass, thickness nm, collision width meV
+GATE_ELECTRONS = (2.5e11, 0.06, 8.0, 4.0)     # [DR] gate layer of the InGaAsP stack in the fill (self-consistent profile)
+GATE_CONFINEMENT_MEV = 41.0                   # [DR] its lowest level above the band edge in the fill (same profile)
+GATE_ELECTRONS_NM = 10.4                      # [E] centre of that layer to centre of A, on the far side from B
+N_LAYER = (6e11, 0.045, 5.0, 5.0)             # [E] electron layer that supplies the electrons of B of the InAs stack
+N_LAYER_NM = 8.8                              # [E] its distance from B
+WELL_HOLES = (1e11, 0.1, 6.0, 5.0)            # [E] hole layer behind A of the InAs stack
+WELL_HOLES_NM = 4.5                           # [E] its distance from A
+VEH_MEV = 16.0                                # [E] shift of the hop per extra electron of B (InAs)
+_B_ABOVE, _B_NEXT, _B_U8 = 23.0, 23.0, 15.0   # [E] meV, Fermi level above the 6th / 7th electron, 8th - 7th (InAs)
+
+
+def params(defaults):
+    """ParamSpecs of the gate choice and of the real gate, in the order of `defaults` = {name: (value, tag, source)}."""
+    from .compose.params import ParamSpec
+
+    text = {
+        "fill_ps": ("ps", r"t_{\mathrm{fill}}", 50.0, 5000.0,
+                    "Length of the fill, in which the reservoir loads the injector dot. Counts in the cycle length."),
+        "wait_ps": ("ps", r"t_{\mathrm{wait}}", 0.0, 3000.0,
+                    "Pause between the fill and the step, with the reservoir emptied. Counts in the cycle length."),
+        "gate_rc_ps": ("ps", r"\tau_{RC}", 0.01, 100.0,
+                       "Time constant with which the gate voltage follows its switching. The step lasts four of these "
+                       "longer than the entered step."),
+        "fill_gain_meV": ("meV", r"E_{\mathrm{fill}}", -200.0, 300.0,
+                          "Energy a carrier would gain by hopping from the injector to the dot during the fill. Far from "
+                          "zero keeps it from hopping early."),
+        "wait_gain_meV": ("meV", r"E_{\mathrm{wait}}", -200.0, 300.0,
+                          "Energy a carrier would gain by hopping from the injector to the dot during the pause. "
+                          "Negative: the hop has to take up energy."),
+        "fill_contact_ps": ("ps", r"\tau_{\mathrm{cA}}", 0.1, 1000.0,
+                            "Time in which the reservoir puts one carrier into a free place of the injector dot."),
+        "escape_per_ns": ("1/ns", r"\gamma_{\mathrm{esc}}", 0.0, 100.0,
+                          "Rate at which one carrier waiting in the injector dot is lost over a barrier, beyond what the "
+                          "reservoir takes back."),
+        "off_line_life_ns": ("ns", r"\tau_{\mathrm{off}}", 0.0, 1000.0,
+                             "Life of a carrier that has arrived in the dot early and waits there with the line off the "
+                             "cavity. 0 = the dot's radiative lifetime."),
+        "layer_sink": ("1", r"s_{\mathrm{sink}}", 0.0, 10.0,
+                       "Share of the energy that the nearby charge layers take up in an early hop: 1 = as calculated, "
+                       "0 = switched off."),
+    }
+    out = []
+    for name, (value, tag, source) in defaults.items():
+        if name == "gate":
+            out.append(ParamSpec(
+                name, "", value, lo=None, hi=None, scale="lin", tag=tag, source=source, tex=r"\mathrm{gate}",
+                choices=("ideal", "real"), sweepable=False,
+                help="Ideal: the injector dot always holds its carriers and none hops early. Real: the gate voltage "
+                     "moves the levels in a finite time; carriers hop early and the injector is sometimes loaded wrong."))
+            continue
+        unit, tex, lo, hi, help_ = text[name]
+        out.append(ParamSpec(name, unit, value, lo=lo, hi=hi, scale="lin", tag=tag, source=source, help=help_, tex=tex,
+                             choices=None, sweepable=True, visible_if={"gate": ["real"]}))
+    return out
+
+
+def layer(spec, eps_r):
+    """HoleLayer (also used for electron layers) from one of the tuples above."""
+    density, mass, width, collision = spec
+    return hl.HoleLayer(density_cm2=density, mass=mass, width_nm=width, collision_meV=collision, eps_r=eps_r,
+                        distance_nm=8.5)
+
+
+@lru_cache(maxsize=8)
+def sink_density(width_nm, height_nm, layers, T_K, layer_sink):
+    """layer_sink x layer_noise, for hop_rates(extra_density=...); None when the layers are switched off."""
+    if not layer_sink > 0.0:
+        return None
+    E, J = hl.layer_noise(width_nm, height_nm, layers, T_K)
+    J = layer_sink * J
+    E.setflags(write=False)
+    J.setflags(write=False)
+    return E, J
+
+
+def hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm, extra=None, length_nm=5.0):
+    """onehole_source.hole_line with a further spectral density extra = (E_meV, J_per_ps) of charge layers added
+    [DR]."""
+    if extra is None:
+        return oh.hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm=distance_nm, length_nm=length_nm)
+    hbar, e, eps0 = 1.054571817e-34, 1.602176634e-19, 8.8541878128e-12
+    D, e14, eps, rho, cl, ct = 2.0 * e, 0.045, 14.0, 5300.0, 4400.0, 2600.0           # [E] as hole_line
+    d, l, sz = distance_nm * 1e-9, length_nm * 1e-9, 0.5e-9
+    u, wu = np.polynomial.legendre.leggauss(80)
+    mu, wu = 0.5 * (u + 1.0), 0.5 * wu
+    w = np.linspace(0.02, 60.0, 3000)                                                 # rad / ps
+    ws = w * 1e12
+
+    def form(c):
+        q = ws[:, None] / c
+        return (2.0 * (1.0 - np.cos(q * d * mu)) * np.exp(-q**2 * (1.0 - mu**2) * l**2 / 2.0
+                                                          - q**2 * mu**2 * sz**2)) @ wu
+
+    fl, ft = form(cl), form(ct)
+    J_dp = D**2 / (4.0 * np.pi**2 * rho * hbar * cl**5) * ws**3 * fl
+    J_pz = ((e * e14 / (eps0 * eps)) ** 2 / (4.0 * np.pi**2 * rho * hbar) * ws
+            * (12.0 / 35.0 / cl**3 * fl + 16.0 / 35.0 / ct**3 * ft))
+    E_ac, J_ac = osm.HBAR_MEV * w, (J_dp + J_pz) * 1e-12
+    E_x, J_x = extra
+    J_x = J_x * np.minimum(E_x / _LAYER_CUT_MEV, 1.0)         # [E] the slowest fluctuations of the layers are left out
+    E = np.union1d(E_ac, E_x)
+    J = np.interp(E, E_ac, J_ac, right=0.0) + np.interp(E, np.r_[0.0, E_x], np.r_[0.0, J_x], right=0.0)
+    return osm.hop_rates(None, T_K, linewidth_ueV, extra_width_meV, 5.0, extra_density=(E, J),
+                         lo_modes=(osm.LOMode(43.0, 0.077), osm.LOMode(30.0, 0.028)))
+
+
+def electron_store(T_K, lever):
+    """stored(level) of the InAs stack: (shifts, weights) over 5, 6, 7, 8 electrons in B [DR, E]. lever = distance of
+    the supplying layer from B over the distance from A to B: the electron level of B moves by -lever x level."""
+    kT = KB * T_K
+    shifts = VEH_MEV * np.arange(-1.0, 3.0)
+
+    def stored(level):
+        E = np.array([-_B_ABOVE, _B_NEXT, _B_NEXT + _B_U8]) - lever * level
+        fo = 1.0 / (1.0 + np.exp(np.clip(E / kT, -60.0, 60.0)))
+        r = fo / np.maximum(1.0 - fo, 1e-300)
+        w = np.concatenate([[1.0], np.cumprod(r)])
+        return shifts, w / w.sum()
+
+    return stored
+
+
+def hole_store(pair, T_K, tau_ps, lever):
+    """stored(level) of the InGaAsP stack: thermal hole numbers of B with the contact's Fermi level moved by
+    lever x level from the middle of the six-hole plateau (lever = layer - B over A - B) [DR]."""
+    mid = osm.middle_meV(pair)
+
+    def stored(level):
+        p = osm.contact_holes(pair, osm.HoleContact(tau_ps=tau_ps, fermi_meV=mid + lever * level), T_K, 2)
+        N = np.arange(p.size)
+        return pair.per_hole_meV * (N - 6.0), p
+
+    return stored
+
+
+@dataclass(frozen=True)
+class Contact:
+    """The reservoir of A. fill / rest = the Fermi level above the well's band edge during the fill and otherwise. In the
+    fill A's level is put where it loads best. Outside the fill its first level lies rest_first above that edge, or,
+    with rest_first = None, it follows the gate: first level of the fill + offset + lever x (fill gain - gain of the
+    phase). offset = lowest level of the supplying layer in the fill above its band edge, which it loses afterwards."""
+    fill_fermi_meV: float
+    rest_fermi_meV: float
+    rest_first_meV: float = None
+    lever: float = 0.0
+    offset_meV: float = 0.0
+    mass_ratio: float = 1.0
+
+
+@dataclass(frozen=True)
+class Dots:
+    """The two dots and their surroundings as the gate cycle needs them."""
+    carriers: int                    # carriers A holds with an ideal gate
+    U_A_meV: float                   # charging energy of A
+    gap_A_meV: float                 # s-p gap of A
+    gap_B_meV: float                 # s-p gap of B for the hopping carrier
+    dgap_meV: float                  # p carrier of A into the p shell of B: gain above that of an s carrier
+    U_BB_meV: float                  # two hopped carriers in B
+    V_AB_meV: float                  # carrier in A with one in B
+    tunnel_meV: float
+    tunnel_p_meV: float              # tunnel coupling of the p level of A
+    line: object                     # oneway_source.HopRates of the hop
+    optical: object                  # HopRates of the dot-cavity exchange
+    g_ueV: float
+    line_weight: float
+    loss_ueV: float                  # internal loss of the closed cavity
+    distance_nm: float               # centre of A to centre of B
+    stored: Callable = field(compare=False)        # stored(level) -> (shifts meV, weights)
+    contact: Contact = None
+    lifetime_ns: float = 1.0         # radiative lifetime of the dot
+
+
+@dataclass(frozen=True)
+class Gate:
+    fill_ps: float
+    wait_ps: float
+    rc_ps: float
+    fill_gain_meV: float
+    wait_gain_meV: float
+    fill_contact_ps: float
+    escape_per_ns: float = 0.0
+    off_line_life_ns: float = 0.0    # 0 = the dot's radiative lifetime
+
+
+@dataclass(frozen=True)
+class GateResult:
+    ratio: float                     # stored photons of the real cycle over those of the ideal gate
+    g2: float
+    loading: float                   # chance that A holds its carriers when the step starts
+    stored: float
+    stored_ideal: float
+    at_step: tuple                   # state probabilities at the start of the step (a, b, m), periodic cycle
+    at_open: tuple                   # the same at the opening
+
+
+def _idx(a, b, m):
+    return (a * _NB + b) * _NM + m
+
+
+def _move(G, i, j, rate):
+    """rate from state i to state j."""
+    np.add.at(G, (j, i), rate)
+    np.add.at(G, (i, i), -rate)
+
+
+@lru_cache(maxsize=16)
+def _contact_rates(T_K, fermi, first, U, gap, fill_ps, mass_ratio):
+    """(rin[a], rout[a]) per ps of the carrier number a of A. In: injector_reservoir (all shells and phonon
+    satellites); out: detailed balance with the ground-state energies of A [DR]."""
+    res = ir.Reservoir(fermi, fill_ps=fill_ps, fill_level_meV=3.0 + U, mass_ratio=mass_ratio)
+    third = ((first + gap + 2 * 0.81 * U, 4, 1), (first + 2 * gap + 2 * 0.69 * U, 6, 2),
+             (first + 3 * gap + 2 * 0.69 * U, 8, 3))                                    # [A] as ir.places
+    rin = [math.fsum(ir.refill_rates(res, ir.places(first, U, gap, electrons_left=0), gap, T_K)),
+           math.fsum(ir.refill_rates(res, ir.places(first, U, gap, electrons_left=1), gap, T_K)),
+           math.fsum(ir.refill_rates(res, third, gap, T_K)), 0.0]
+    Eadd = (first, first + U, first + gap + 2 * 0.81 * U)
+    rout = [0.0] + [rin[n] * _G_DEG[n] / _G_DEG[n + 1] * math.exp(min((Eadd[n] - fermi) / (KB * T_K), 600.0))
+                    for n in range(3)]
+    return tuple(rin), tuple(rout)
+
+
+@lru_cache(maxsize=16)
+def fill_first_meV(T_K, fermi, U, gap, fill_ps, mass_ratio, carriers):
+    """First level of A in the fill that holds `carriers` best after 600 ps, starting with one or none [DR]."""
+    best, first_best = -1.0, 3.0 - gap
+    for e_p in range(-40, 41, 2):                   # p level above the well's edge
+        first = float(e_p) - gap
+        rin, rout = _contact_rates(T_K, fermi, first, U, gap, fill_ps, mass_ratio)
+        M = np.zeros((4, 4))
+        for n in range(3):
+            _move(M, n, n + 1, rin[n])
+            _move(M, n + 1, n, rout[n + 1])
+        P = expm(M * 600.0) @ np.array([0.5, 0.5, 0.0, 0.0])
+        if P[carriers] > best:
+            best, first_best = float(P[carriers]), first
+    return first_best
+
+
+class _Cycle:
+    def __init__(self, dots, gate, T_K, early_hops):
+        self.d, self.g, self.T, self.early = dots, gate, T_K, early_hops
+        d, c = dots, dots.contact
+        first = fill_first_meV(T_K, c.fill_fermi_meV, d.U_A_meV, d.gap_A_meV, gate.fill_contact_ps, c.mass_ratio,
+                               d.carriers)
+        args = (d.U_A_meV, d.gap_A_meV, gate.fill_contact_ps, c.mass_ratio)
+        self.fill_con = _contact_rates(T_K, c.fill_fermi_meV, first, *args)
+
+        def rest(level):
+            at = c.rest_first_meV
+            if at is None:
+                at = first + c.offset_meV + c.lever * (gate.fill_gain_meV - level)
+            return _contact_rates(T_K, c.rest_fermi_meV, at, *args)
+
+        self.wait_con, self.step_con, self.open_con = (rest(E) for E in (gate.wait_gain_meV, 0.0, OPEN_GAIN))
+        life = gate.off_line_life_ns or d.lifetime_ns
+        self.lost_per_ps = 1e-3 / life
+        self.kc = d.loss_ueV * 1e-3 / HBAR
+        self._channels()
+
+    def _channels(self):
+        """Forward hops (from, to, shift of the gain, weight) and back hops [DR]."""
+        d = self.d
+        L = d.U_A_meV - d.V_AB_meV
+        lock = d.U_BB_meV - d.V_AB_meV
+        t2, t2p = d.tunnel_meV**2, d.tunnel_p_meV**2
+        w_sp = SP_CHANNEL * d.tunnel_meV * d.tunnel_p_meV
+        F, K = [], []
+        for a in range(1, _NA):
+            for b in range(_NB - 1):
+                for m in range(_NM):
+                    i, j = _idx(a, b, m), _idx(a - 1, b + 1, m)
+                    if a <= 2:
+                        shift = (-L if a == 1 else 0.0) - lock * b
+                        mult = min(a, 2) if b == 0 else 1
+                        F.append((i, j, shift, mult * t2))
+                        F.append((i, j, shift - d.gap_B_meV, mult * w_sp))
+                    else:
+                        base = -d.V_AB_meV * (1 - b) - d.U_BB_meV * b
+                        F.append((i, j, 0.81 * d.U_A_meV + base, 2 * t2))
+                        F.append((i, j, d.dgap_meV + 0.62 * d.U_A_meV + base, t2p))
+        for a in range(2):
+            for b in range(1, _NB):
+                for m in range(_NM):
+                    shift = (-L if a + 1 == 1 else 0.0) - lock * (b - 1)
+                    K.append((_idx(a, b, m), _idx(a + 1, b - 1, m), shift, (b if a == 0 else 1) * t2))
+        self.F, self.K = (tuple(np.array(v) for v in zip(*ch)) for ch in (F, K))
+
+    def _hops(self, G, levels):
+        stored = [self.d.stored(E) for E in levels]
+        for (i, j, shift, w), sign in ((self.F, 1.0), (self.K, -1.0)):
+            rate = 0.0
+            for E, (shifts, p) in zip(levels, stored):
+                rate = rate + self.d.line.rate(sign * (E + shift[:, None] + shifts[None, :])) @ p
+            _move(G, i, j, w * rate / len(levels))
+
+    def generator(self, levels, contact, *, hops=True, stray=0.0, escape=True):
+        """Generator (per ps) with the rates averaged over the levels."""
+        d, G = self.d, np.zeros((_SIZE, _SIZE))
+        levels = np.atleast_1d(levels)
+        if hops:
+            self._hops(G, levels)
+        det = FIELD_SHIFT_NM * np.abs(levels) / d.distance_nm
+        feed = float(np.mean(0.25 * (d.g_ueV * 1e-3) ** 2 * d.line_weight
+                             * (d.optical.rate(det) + d.optical.rate(-det))))
+        i = np.flatnonzero(_B > 0)
+        _move(G, i, _idx(_A[i], _B[i] - 1, np.minimum(_M[i] + 1, _NM - 1)), _B[i] * feed)
+        _move(G, i, _idx(_A[i], _B[i] - 1, _M[i]), _B[i] * self.lost_per_ps)
+        i = np.flatnonzero(_M > 0)
+        _move(G, i, _idx(_A[i], _B[i], _M[i] - 1), _M[i] * self.kc)
+        if contact is not None:
+            rin, rout = (np.array(v) for v in contact)
+            i = np.flatnonzero(_A < _NA - 1)
+            _move(G, i, _idx(_A[i] + 1, _B[i], _M[i]), rin[_A[i]])
+            i = np.flatnonzero(_A > 0)
+            _move(G, i, _idx(_A[i] - 1, _B[i], _M[i]), rout[_A[i]])
+        if escape and self.g.escape_per_ns > 0.0:
+            i = np.flatnonzero(_A > 0)
+            _move(G, i, _idx(_A[i] - 1, _B[i], _M[i]), _A[i] * self.g.escape_per_ns * 1e-3)
+        if stray > 0.0:
+            i = np.flatnonzero(_B < _NB - 1)
+            _move(G, i, _idx(_A[i], _B[i] + 1, _M[i]), stray)
+        return G
+
+    def edge(self, E_from, E_to, start_ps, length_ps, n):
+        """n levels sampled evenly in time on a voltage edge that started start_ps ago."""
+        t = start_ps + (np.arange(n) + 0.5) * length_ps / n
+        return E_to + (E_from - E_to) * np.exp(-t / self.g.rc_ps)
+
+    def sliced(self, E_from, E_to, length_ps, contact, *, hops=True, stray=0.0):
+        """Propagator of a voltage edge, followed in time: the rates are averaged over short slices only."""
+        U, t = np.eye(_SIZE), 0.0
+        while t < length_ps - 1e-9:
+            h = min(_SLICE_PS, length_ps - t)
+            levels = self.edge(E_from, E_to, t, h, _SAMPLES)
+            U = expm(self.generator(levels, contact, hops=hops, stray=stray) * h) @ U
+            t += h
+        return U
+
+    def phase(self, E_from, E_to, length_ps, contact, stray=0.0):
+        """Propagator of a fill, wait or opening: the voltage edge, then the rest at the phase's level."""
+        t_e = min(EDGE_RC * self.g.rc_ps, length_ps)
+        U = self.sliced(E_from, E_to, t_e, contact, hops=self.early, stray=stray)
+        if length_ps > t_e:
+            U = expm(self.generator(E_to, contact, hops=self.early, stray=stray) * (length_ps - t_e)) @ U
+        return U
+
+
+def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfect_loading=False) -> GateResult:
+    """The periodic cycle: fill, wait, step (step_ps long, its voltage edge included) and the open output (open_ps).
+    The ideal cycle it is compared with has a step of step_ps - EDGE_RC x rc_ps at resonance, the drive's own step.
+
+    early_hops False: no hop outside the step. perfect_loading True: A starts each step with its carriers, without any
+    exchange with its reservoir (both for checks of the limits).
+    """
+    for name, value in (("fill_ps", gate.fill_ps), ("rc_ps", gate.rc_ps), ("step_ps", step_ps),
+                        ("fill_contact_ps", gate.fill_contact_ps)):
+        if not value > 0.0:
+            raise ValueError(f"{name} must be > 0, got {value}")
+    cyc = _Cycle(dots, gate, float(T_K), early_hops)
+    n = dots.carriers
+    E_fill, E_wait = gate.fill_gain_meV, gate.wait_gain_meV
+    if perfect_loading:
+        cyc.fill_con = cyc.wait_con = cyc.step_con = cyc.open_con = None
+    stray = STRAY_PER_ESCAPE * gate.escape_per_ns * 1e-3
+
+    U_fill = cyc.phase(OPEN_GAIN, E_fill, gate.fill_ps, cyc.fill_con, stray)
+    U_wait = cyc.phase(E_fill, E_wait, gate.wait_ps, cyc.wait_con) if gate.wait_ps > 0.0 else np.eye(_SIZE)
+    U_step = cyc.sliced(E_wait if gate.wait_ps > 0.0 else E_fill, 0.0, step_ps, cyc.step_con)
+    U_open = cyc.phase(0.0, OPEN_GAIN, open_ps, cyc.open_con) if open_ps > 0.0 else np.eye(_SIZE)
+
+    reset = np.zeros((_SIZE, _SIZE))        # the light has left and B is emptied; A keeps its carriers
+    reset[_idx(np.full(_SIZE, n) if perfect_loading else _A, 0, 0), np.arange(_SIZE)] = 1.0
+    T_map = reset @ U_open @ U_step @ U_wait @ U_fill
+    if perfect_loading:
+        start = np.zeros(_SIZE)
+        start[_idx(n, 0, 0)] = 1.0
+        at_step = start
+    else:
+        values, vectors = np.linalg.eig(T_map)
+        start = np.real(vectors[:, int(np.argmin(np.abs(values - 1.0)))])
+        start = np.clip(start / start.sum(), 0.0, None)
+        start /= start.sum()
+        at_step = U_wait @ U_fill @ start
+    at_open = U_step @ at_step
+
+    ideal = np.zeros(_SIZE)
+    ideal[_idx(n, 0, 0)] = 1.0
+    # the ideal gate has no edge, so its step is the drive's own: the real one is longer by the edge
+    ideal = expm(cyc.generator(0.0, None, escape=False) * max(step_ps - EDGE_RC * gate.rc_ps, 0.0)) @ ideal
+    stored, stored_ideal = float(at_open @ _M), float(ideal @ _M)
+
+    K = np.minimum(_M + _B, 2)
+    p1, p2 = float(at_open[K == 1].sum()), float(at_open[K == 2].sum())
+    mean = p1 + 2.0 * p2
+    return GateResult(
+        ratio=stored / stored_ideal if stored_ideal > 0.0 else float("nan"),
+        g2=2.0 * p2 / mean**2 if mean > 0.0 else float("nan"),
+        loading=float(at_step[_A == n].sum()), stored=stored, stored_ideal=stored_ideal,
+        at_step=tuple(float(v) for v in at_step), at_open=tuple(float(v) for v in at_open))

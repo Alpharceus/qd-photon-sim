@@ -784,6 +784,34 @@ def hop_noise(pair, layer, T_K, height_nm, barrier_nm=7.0):
     return _noise(pair, response(layer, T_K), height_nm, barrier_nm)
 
 
+def layer_noise(width_nm, height_nm, layers, T_K):
+    """(E_meV, J_per_ps) seen by a carrier that moves from dot A to dot B next to one or more charge layers.
+
+    layers = ((layer, centre distance from A, centre distance from B), ...), each layer a HoleLayer (for a layer of
+    electrons: its density, mass, thickness, collision width and eps). width_nm is the lateral width of the carriers,
+    height_nm the dot height. The formula is that of hop_noise with the two potentials taken at the two distances,
+    summed over the layers, on an energy grid that goes on to 170 meV [DR].
+    """
+    sc._positive("width_nm", width_nm)
+    sc._positive("height_nm", height_nm)
+    sc._positive("T_K", T_K)
+    E = np.concatenate([_E_HOP, np.arange(100.0, 171.0, 1.0)])
+    x, w = np.polynomial.legendre.leggauss(64)
+    q, w = (x + 1.0) * 0.65, w * 0.65
+    g = np.exp(-q * q * width_nm**2 / 4.0)
+    J = np.zeros_like(E)
+    for layer, from_A, from_B in layers:
+        _check_layer(layer)
+        sc._nonneg("distance from A", from_A)
+        sc._nonneg("distance from B", from_B)
+        resp = response(layer, T_K)
+        B = g * _fzz(q, height_nm, layer.width_nm, -float(from_B))
+        A = g * _fzz(q, height_nm, layer.width_nm, -float(from_A))
+        coeff = q * w / (2.0 * np.pi) * (2.0 * np.pi * _COULOMB / layer.eps_r / q * (B - A)) ** 2 / (np.pi * HBAR)
+        J = J + np.array([coeff @ resp.loss(q, e) for e in E])
+    return E, J
+
+
 # ------------------------------------------------------------------ the whole source
 
 @dataclass(frozen=True)

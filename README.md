@@ -30,6 +30,18 @@ Streamlit dashboard. None of the front ends contains physics.
     surface models).
   - A resonantly driven Fock-state source tier (`fsim_core/resonant_source.py`)
     built on the Lindblad core.
+  - A dot on a chip: GaAs and InP dots coupled to SiN, thin-film LiNbO3 and
+    LiNbO3-on-SiN waveguides (`fsim_core/hybrid_wg.py`).
+- **Electrical sources that release one carrier per clock cycle.** Three
+  drives of the Composer: an electron-hole turnstile, an InGaAsP/InP dot that
+  receives one electron per cycle, and an InAs/InAlAs dot that receives one
+  hole per cycle. The photon is stored in a closed cavity and let out by an
+  electrical output. The gate can be perfect or real (voltage edges, early
+  hops, loading; `fsim_core/gate_clock.py`). These are calculations for
+  devices nobody has made.
+- **Source test for boson sampling.** The Composer compares photons per cycle,
+  overlap and g2(0) with what 2 to 5 photons at once need on an 8-channel chip.
+  The repository models the source only, not the chip.
 - **Thermal and cavity layers.** A spreading-resistance thermal stack with
   junction temperature and runaway detection, and cavity tracking, Purcell
   enhancement and collection gain.
@@ -37,8 +49,7 @@ Streamlit dashboard. None of the front ends contains physics.
   required linewidth, gain, mode volume and background budget. It produces
   necessary conditions, not a cavity geometry.
 
-Scope limits: no growth modelling, and no indistinguishability metrics outside
-the resonant Fock-state tier.
+Scope limit: no growth modelling.
 
 ## Provenance discipline
 
@@ -94,7 +105,7 @@ its main class is listed here and the exception is stated in its docstring.
 
 - **(N) numerical verification** — one method checked against another, or
   against closed forms and bit-for-bit against the module it wraps, with no
-  external data: `gate_d1.py`, `gate_d2.py`, `gate_d3.py`, `gate_spec.py`, `gate_v11_gui.py`, `run_all.py`, `verify4.py`, `verify_compose_drives.py`, `verify_compose_electrical.py`, `verify_compose_engine.py`, `verify_compose_equivalence.py`, `verify_compose_hom_pumped.py`, `verify_compose_ladder.py`, `verify_compose_materials.py`, `verify_compose_matrix.py`, `verify_compose_onehole.py`, `verify_compose_oneway.py`, `verify_compose_polaron.py`, `verify_compose_spec.py`, `verify_compose_structures.py`, `verify_compose_turnstile.py`, `verify_cw_g2.py`, `verify_dbr.py`, `verify_designer_rt.py`, `verify_deterministic_cycle_counting.py`, `verify_device_rt.py`, `verify_dot_levels.py`, `verify_drive.py`, `verify_fsim.py`, `verify_gf.py`, `verify_hole_layer.py`, `verify_hybrid_waveguide.py`, `verify_inas_barriers.py`, `verify_ingaasp_inp.py`, `verify_injector_reservoir.py`, `verify_injector_vectorized.py`, `verify_island_strain.py`, `verify_lindblad.py`, `verify_loading.py`, `verify_nitride_cavity.py`, `verify_nitride_device.py`, `verify_nitride_geometry.py`, `verify_nitride_geometry_device.py`, `verify_nitride_geometry_sweep.py`, `verify_nitride_levels.py`, `verify_nitride_nanowire_device.py`, `verify_nitride_nanowire_injector.py`, `verify_nitride_nanowire_levels.py`, `verify_nitride_nanowire_photonics.py`, `verify_nitride_nanowire_surface.py`, `verify_nitride_nanowire_sweep.py`, `verify_nitride_nanowire_transport.py`, `verify_nitride_orientation.py`, `verify_nitride_stark.py`, `verify_nitride_sweep.py`, `verify_nitride_transport.py`, `verify_nitride_turnstile.py`, `verify_nitride_z_profile.py`, `verify_onehole_source.py`, `verify_oneway_cavity.py`, `verify_oneway_source.py`, `verify_param_tex.py`, `verify_phc_fdir.py`, `verify_presentation.py`, `verify_presentation2.py`, `verify_pulse_counting.py`, `verify_resonant_source.py`, `verify_rt_edge_sweep.py`, `verify_scene_compose.py`, `verify_scene_support.py`, `verify_sde.py`, `verify_source_criteria.py`, `verify_spec_rt.py`, `verify_studio_api.py`, `verify_studio_compose.py`, `verify_studio_explain.py`, `verify_studio_explore_a.py`, `verify_studio_explore_b.py`, `verify_studio_library.py`, `verify_studio_support.py`, `verify_swept_cavity.py`, `verify_theme.py`, `verify_turnstile.py`, `verify_waveguide.py`, `verify_zhao_spectrum.py`.
+  external data: `gate_d1.py`, `gate_d2.py`, `gate_d3.py`, `gate_spec.py`, `gate_v11_gui.py`, `run_all.py`, `verify4.py`, `verify_compose_drives.py`, `verify_compose_electrical.py`, `verify_compose_engine.py`, `verify_compose_equivalence.py`, `verify_compose_hom_pumped.py`, `verify_compose_ladder.py`, `verify_compose_materials.py`, `verify_compose_matrix.py`, `verify_compose_onehole.py`, `verify_compose_oneway.py`, `verify_compose_polaron.py`, `verify_compose_spec.py`, `verify_compose_structures.py`, `verify_compose_turnstile.py`, `verify_cw_g2.py`, `verify_dbr.py`, `verify_designer_rt.py`, `verify_deterministic_cycle_counting.py`, `verify_device_rt.py`, `verify_dot_levels.py`, `verify_drive.py`, `verify_fsim.py`, `verify_gate_clock.py`, `verify_gf.py`, `verify_hole_layer.py`, `verify_hybrid_waveguide.py`, `verify_inas_barriers.py`, `verify_ingaasp_inp.py`, `verify_injector_reservoir.py`, `verify_injector_vectorized.py`, `verify_island_strain.py`, `verify_lindblad.py`, `verify_loading.py`, `verify_nitride_cavity.py`, `verify_nitride_device.py`, `verify_nitride_geometry.py`, `verify_nitride_geometry_device.py`, `verify_nitride_geometry_sweep.py`, `verify_nitride_levels.py`, `verify_nitride_nanowire_device.py`, `verify_nitride_nanowire_injector.py`, `verify_nitride_nanowire_levels.py`, `verify_nitride_nanowire_photonics.py`, `verify_nitride_nanowire_surface.py`, `verify_nitride_nanowire_sweep.py`, `verify_nitride_nanowire_transport.py`, `verify_nitride_orientation.py`, `verify_nitride_stark.py`, `verify_nitride_sweep.py`, `verify_nitride_transport.py`, `verify_nitride_turnstile.py`, `verify_nitride_z_profile.py`, `verify_onehole_source.py`, `verify_oneway_cavity.py`, `verify_oneway_source.py`, `verify_param_tex.py`, `verify_phc_fdir.py`, `verify_presentation.py`, `verify_presentation2.py`, `verify_pulse_counting.py`, `verify_resonant_source.py`, `verify_rt_edge_sweep.py`, `verify_scene_compose.py`, `verify_scene_support.py`, `verify_sde.py`, `verify_source_criteria.py`, `verify_spec_rt.py`, `verify_studio_api.py`, `verify_studio_compose.py`, `verify_studio_explain.py`, `verify_studio_explore_a.py`, `verify_studio_explore_b.py`, `verify_studio_library.py`, `verify_studio_support.py`, `verify_swept_cavity.py`, `verify_theme.py`, `verify_turnstile.py`, `verify_waveguide.py`, `verify_zhao_spectrum.py`.
 - **(T) source transcription** — numbers, formulas or ledger structure checked
   against the paper or the contract that states them:
   `audit_physics.py` (transcription of the physics constants and formulas against the papers);

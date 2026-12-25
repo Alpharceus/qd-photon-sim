@@ -1277,7 +1277,8 @@ function renderSampler(chk) {
         SAMPLER_COLS.map((c) => h("td", { class: row[c.key].ok ? "sb-pass" : "sb-fail" }, `${c.op} ${fmt(row[c.key].limit)} `,
           h("span.sb-word", row[c.key].ok ? "pass" : "fail"))))))),
     ),
-    h("p.sb-cap", "Calculated limits for an 8-channel chip fed by one dot. Detector false counts are not included."));
+    h("p.sb-cap", "Calculated limits for an 8-channel chip fed by one dot. Detector false counts are not included."),
+    ...(chk.gate === "ideal" ? [h("p.sb-cap", "This result assumes a perfect gate. A real gate gives fewer photons and a higher g2.")] : []));
 }
 
 function renderResults() {

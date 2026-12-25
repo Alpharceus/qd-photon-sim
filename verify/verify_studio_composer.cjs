@@ -1353,6 +1353,7 @@ async function waitRun(page, timeout = 120000) {
       const good = await runNow();
       const b = await box();
       check("sampler test: shown for example-electrical-q200k-inas with the goal passed", good.state === "done" && b.shown && b.goal === "true" && b.rows === 4 && /Boson sampler test: good enough for 4 photons, and for 5 with detectors that give few false clicks/.test(b.text) && /pass/.test(b.text), `${good.state}: ${b.text.slice(0, 80)}`);
+      check("sampler test: the InAs example says that a perfect gate is assumed", good.result?.sampler_check?.gate === "ideal" && /This result assumes a perfect gate/.test(b.text), `${good.result?.sampler_check?.gate}`);
       await page.$eval(".ws-compose .sampler-box", (e) => e.scrollIntoView({ block: "center" }));
       await settle(page);
       await page.screenshot({ path: path.join(SHOTS, "composer-sampler-dark-1440.png") });
@@ -1369,6 +1370,13 @@ async function waitRun(page, timeout = 120000) {
       await page.$eval(".ws-compose .sampler-box", (e) => e.scrollIntoView({ block: "center" }));
       await settle(page);
       await page.screenshot({ path: path.join(SHOTS, "composer-sampler-short-dark-1440.png") });
+      await pickExample(page, "example-electrical-q200k-ingaasp");
+      const real = await runNow();
+      const r = await box();
+      check("sampler test: the InGaAsP example with the real gate passes the goal and does not mention a perfect gate", real.state === "done" && r.shown && r.goal === "true" && real.result?.sampler_check?.gate === "real" && !/perfect gate|false$|null$|undefined/.test(r.text.trim()), `${real.state}: ${real.result?.sampler_check?.gate} ${r.text.slice(0, 80)}`);
+      await page.$eval(".ws-compose .sampler-box", (e) => e.scrollIntoView({ block: "center" }));
+      await settle(page);
+      await page.screenshot({ path: path.join(SHOTS, "composer-sampler-real-gate-dark-1440.png") });
       await pickExample(page, "example-pillar-resonant");
       await page.waitForFunction(() => document.querySelector(".ws-compose .plaque")?.dataset.status === "pass", null, { timeout: 60000 });
       await swapDrive("cw_resonant");

@@ -58,9 +58,20 @@ def check(photons, overlap, g2) -> dict:
 
 
 def evaluate(scalars: dict):
-    """check() on an engine run's scalars (photons = B_first_lens, overlap = hom_I, g2 = g2_0); None when the run has no
-    photons per cycle (cw drives) or no overlap."""
+    """check() on an engine run's scalars (photons = B_first_lens, overlap = hom_I, g2 = g2_0), plus "gate"; None when
+    the run has no photons per cycle (cw drives) or no overlap."""
     photons, overlap = _finite(scalars.get("B_first_lens")), _finite(scalars.get("hom_I"))
     if photons is None or overlap is None:
         return None
-    return check(photons, overlap, scalars.get("g2_0"))
+    out = check(photons, overlap, scalars.get("g2_0"))
+    out["gate"] = _gate(scalars)
+    return out
+
+
+def _gate(scalars):
+    """"ideal" or "real" for the two electrical drives (their solver's block in the scalars), None for any other."""
+    for name in ("onehole", "oneway"):
+        info = scalars.get(name)
+        if isinstance(info, dict):
+            return "real" if info.get("gate") else "ideal"
+    return None

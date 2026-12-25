@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from scipy.optimize import brentq
 
 from .. import dot_levels
+from .. import gate_clock as gc
 from .. import injector_reservoir as ir
 from .. import onehole_source as oh
 from .. import oneway_source as osm
@@ -55,9 +56,26 @@ _FILL_LEVEL_MEV = 3.0                          # [A] level above the band edge d
 _SURPLUS = 0.01                                # surplus of the loading (onehole_source.loading)
 _MAX_STEP_PS = 300                             # ps, longest step the automatic choice looks at (onehole_source.run)
 _MAX_DETUNING_UEV = 2000.0                     # [A] checked against a second program up to here
+# [E] how far the second hole of the injector lies below the edge of the supplying well between fills. An estimate from the
+# gate stack: it stands for the fixed rest voltage, which sets how rarely that hole leaves the injector through the contact.
+_WAIT_DEPTH_MEV = 44.0
 _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm", "hop_ps", "contact_ps", "relax_ps",
                 "extra_width_meV", "lens_share", "hole_gap_factor", "fermi_offset_meV", "step_ps", "hold_ps",
-                "removal_ps", "depletion_meV", "auger_ps", "Q_closed", "leak_ueV", "open_rise_ps", "f_rep_MHz")
+                "removal_ps", "depletion_meV", "auger_ps", "Q_closed", "leak_ueV", "open_rise_ps", "f_rep_MHz",
+                "gate", "fill_ps", "wait_ps", "gate_rc_ps", "fill_gain_meV", "wait_gain_meV", "fill_contact_ps",
+                "escape_per_ns", "off_line_life_ns", "layer_sink")
+_GATE_DEFAULTS = {          # used only with gate = "real"
+    "gate": ("ideal", "A", "the gate assumed by the one-hole source model [A]"),
+    "fill_ps": (1300.0, "A", "clock found with the cycle calculation at 77 K [A]"),
+    "wait_ps": (250.0, "A", "clock found with the cycle calculation at 77 K [A]"),
+    "gate_rc_ps": (7.5, "E", "gate time constant of a small patch, 6 to 9 ps [E]"),
+    "fill_gain_meV": (34.0, "DR", "gate stack solved at a fill voltage of +0.34 V [DR]"),
+    "wait_gain_meV": (-8.0, "DR", "gate stack solved at the wait voltage [DR]"),
+    "fill_contact_ps": (19.7, "DR", "tunnelling through 2.5 nm of InAlAs [DR]"),
+    "escape_per_ns": (0.01, "E", "escape of a hole over the fill barrier near 100 K, class value [E]"),
+    "off_line_life_ns": (0.0, "A", "0 takes the dot's radiative lifetime [A]"),
+    "layer_sink": (1.0, "DR", "charge layers of the stack as calculated [DR]"),
+}
 
 
 # ------------------------------------------------------------------ parameters
@@ -127,7 +145,7 @@ def params() -> list:
            "Clock rate. The cycle (fill, loading, step, pause, opening, counting window, removal) must fit into the "
            "period; a negative pause shortens it, but never below the step.", lo=1.0,
            hi=5000.0, scale="log"),
-    ]
+    ] + gc.params(_GATE_DEFAULTS)
 
 
 def plan_inputs(g) -> dict:
@@ -166,6 +184,7 @@ class Geometry:
     hole_gaps_injector: tuple           # (s-p, p-d), scaled
     injector_B_h: float                 # hole depth of the injector
     last_electron_room_meV: float
+    tunnel_p_ueV: float                 # p level of the injector (lower barrier)
     U_eh_injector: float
     injector_margin0_meV: float         # electron margin of the injector before the Fermi offset is taken off
     line: osm.HopRates
@@ -239,6 +258,8 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
                 _refuse(f"no barrier between {_B_RANGE_NM[0]:g} and {_B_RANGE_NM[1]:g} nm gives a hop of "
                         f"{hop_ps:g} ps")
         deep = _barrier(t, height, depth + _DEEPER_MEV, *masses)
+        t_p = (t * osm.tunnel_coupling_meV(height, b, max(depth - f * ga["D_h"], 1.0), *masses)
+               / osm.tunnel_coupling_meV(height, b, depth, *masses))
         monolayer = (osm.tunnel_coupling_meV(height, b, depth, *masses)
                      / osm.tunnel_coupling_meV(height, b + _MONOLAYER_NM, depth, *masses)) ** 2
         width = _half_width(line, 1.0) + _half_width(line, -1.0)
@@ -266,6 +287,7 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
         host=host, height_nm=h_B, diameter_nm=float(solved.diameter_nm), injector_height_nm=h_A,
         injector_diameter_nm=d_A, barrier_nm=b, barrier_deep_nm=float("nan") if deep is None else deep,
         monolayer_factor=float(monolayer), tunnel_ueV=1000.0 * t, hop_width_meV=width, distance_nm=distance, holes=n,
+        tunnel_p_ueV=1000.0 * t_p,
         U_hh_injector=U_hh_A, V_hh=V_hh, L1=L1, L2=L1 + U["U_hh"] - V_hh, attraction=attraction, dot=dot,
         hole_gaps_injector=(f * ga["D_h"], f * D_h2_A), injector_B_h=float(pa.B_h), last_electron_room_meV=float(room),
         U_eh_injector=U_eh_A, injector_margin0_meV=float(margin0), line=line)
@@ -294,6 +316,39 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str) -> DrivePla
     resolved = {"geometry": geometry, "g_ueV": _HBAR_UEV_NS * float(rt.g_ns), "kappa_out_ueV": out, "loss_ueV": loss,
                 "material_kind": material_kind, "linewidth_ueV": _HBAR_UEV_NS * float(rt.gamma_star_ns)}
     return replace(plan, inputs={**plan.inputs, "onehole_resolved": resolved})
+
+
+# ------------------------------------------------------------------ the real gate
+def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps):
+    """gate_clock.run for this device: hole line with the two charge layers of the stack, thermal electrons of B."""
+    g = r["geometry"]
+    dot, eps = g.dot, 14.0
+    width_ueV = r["linewidth_ueV"]
+    height = 0.5 * (g.injector_height_nm + g.height_nm)
+    d = g.distance_nm
+    cloud = osm.lateral_width_nm(g.U_hh_injector, height, eps)
+    layers = ((gc.layer(gc.N_LAYER, eps), d + gc.N_LAYER_NM, gc.N_LAYER_NM),
+              (gc.layer(gc.WELL_HOLES, eps), gc.WELL_HOLES_NM, gc.WELL_HOLES_NM + d))
+    sink = gc.sink_density(cloud, height, layers, T, float(p["layer_sink"]))
+    density, mass = gc.WELL_HOLES[:2]
+    dots = gc.Dots(
+        carriers=g.holes, U_A_meV=g.U_hh_injector, gap_A_meV=g.hole_gaps_injector[0], gap_B_meV=dot.D_h_meV,
+        dgap_meV=g.hole_gaps_injector[0] - dot.D_h_meV, U_BB_meV=dot.U_hh_meV, V_AB_meV=g.V_hh,
+        tunnel_meV=g.tunnel_ueV * 1e-3, tunnel_p_meV=g.tunnel_p_ueV * 1e-3,
+        line=gc.hole_line(T, width_ueV, float(p["extra_width_meV"]), d, sink),
+        optical=osm.hop_rates(em.phonon, T, width_ueV, 0.1, 5.0, phonon_factor=1.0),
+        g_ueV=r["g_ueV"], line_weight=z, loss_ueV=r["loss_ueV"], distance_nm=d,
+        stored=gc.electron_store(T, gc.N_LAYER_NM / d),
+        contact=gc.Contact(fill_fermi_meV=ir.fermi_level_meV(density, mass, T),
+                           rest_fermi_meV=-float(p["depletion_meV"]),
+                           rest_first_meV=min(_WELL_EDGE_MEV, -_WAIT_DEPTH_MEV - g.U_hh_injector),
+                           mass_ratio=_WELL_MASS_RATIO),
+        lifetime_ns=1.0 / (em.gamma0_ns + em.k_nr_ns))
+    gate = gc.Gate(fill_ps=float(p["fill_ps"]), wait_ps=float(p["wait_ps"]), rc_ps=float(p["gate_rc_ps"]),
+                   fill_gain_meV=float(p["fill_gain_meV"]), wait_gain_meV=float(p["wait_gain_meV"]),
+                   fill_contact_ps=float(p["fill_contact_ps"]), escape_per_ns=float(p["escape_per_ns"]),
+                   off_line_life_ns=float(p["off_line_life_ns"]))
+    return gc.run(dots, gate, T, step_ps, open_ps)
 
 
 # ------------------------------------------------------------------ solver
@@ -376,6 +431,18 @@ class OneHoleSolver(Solver):
         tail = _WINDOW * sc.HBAR / (out + loss)
         # the removal cannot start before the step has ended, even if a negative hold has the light out earlier
         cycle_ps = _FILL_PS + load_ps + res.step_ps + max(hold, -(rise + tail)) + rise + tail + removal
+        real = None
+        if p["gate"] == "real":
+            step_real = res.step_ps + gc.EDGE_RC * float(p["gate_rc_ps"])
+            open_ps = max(hold, -(rise + tail)) + rise + tail + removal
+            cycle_ps = float(p["fill_ps"]) + float(p["wait_ps"]) + step_real + open_ps
+            try:
+                real = _gate_cycle(r, p, em, rt, T, z, step_real, open_ps)
+            except ValueError as exc:
+                _refuse(f"the real gate cannot be computed: {exc}")
+            n_ph *= real.ratio
+            g2_sig = max(g2_sig, real.g2)
+            g2 = 1.0 - (1.0 - bg) ** 2 * (1.0 - g2_sig) if bg > 0.0 else g2_sig
         pause = (f"pause {hold:g} ps" if hold >= 0.0 else
                  f"opening started {-hold:g} ps before the end of the step")
         period_ps = 1e6 / float(plan.f_rep_MHz)
@@ -443,14 +510,21 @@ class OneHoleSolver(Solver):
             notes.append("one-hole: bg_frac: g2 = 1 - rho^2 (1 - g2_signal), rho = 1 - bg_frac; overlap and n_ph are "
                          "the signal-only values [A]")
 
+        if real is not None:
+            notes.append(f"one-hole: real gate: {real.ratio:.3f} of the photons of a perfect gate; the injector holds "
+                         f"{count_word} at the step in {real.loading:.3f} of the cycles; g2 {real.g2:.3g} counts "
+                         "carriers that hopped early. The loading time of the notes above belongs to the perfect gate")
+
         reasons = []
         if not loaded:
             reasons.append(f"one-hole: the injector cannot be loaded with exactly {count_word} within 800 ps")
         if cycle_ps > period_ps:
-            reasons.append(f"one-hole: the clock cycle ({cycle_ps:.4g} ps: fill {_FILL_PS:g} ps, loading "
-                           f"{load_ps:.4g} ps, step {res.step_ps:g} ps, {pause}, opening {rise:g} ps, counting "
-                           f"window {tail:.3g} ps and removal {removal:g} ps) is longer than the period "
-                           f"({period_ps:.4g} ps) at f_rep_MHz = {plan.f_rep_MHz:g}")
+            reasons.append(f"one-hole: the clock cycle ({cycle_ps:.4g} ps: " +
+                           (f"fill {_FILL_PS:g} ps, loading {load_ps:.4g} ps, step {res.step_ps:g} ps" if real is None
+                            else f"fill {float(p['fill_ps']):g} ps, wait {float(p['wait_ps']):g} ps, step "
+                                 f"{step_real:g} ps") +
+                           f", {pause}, opening {rise:g} ps, counting window {tail:.3g} ps and removal {removal:g} ps) "
+                           f"is longer than the period ({period_ps:.4g} ps) at f_rep_MHz = {plan.f_rep_MHz:g}")
         if g.last_electron_room_meV - x_F < 3.0 * kT:
             reasons.append(f"one-hole: the last stored electron has {g.last_electron_room_meV - x_F:.3g} meV of room "
                            f"below the barrier edge after the Fermi offset, less than 3 kT ({3.0 * kT:.3g} meV at "
@@ -493,6 +567,9 @@ class OneHoleSolver(Solver):
             loading_edge_meV=load.edge_meV, lock_chance=lock, refill_chance=refill, p1=p1, p2=p2, g2=g2_sig,
             overlap=overlap, n_ph=n_ph, light_all=light, cycle_ps=cycle_ps, period_ns=period_ps * 1e-3,
             depletion_meV=depletion, removal_ps=removal, hold_ps=hold, open_rise_ps=rise, automatic=automatic)
+        if real is not None:
+            info["gate"] = dict(ratio=real.ratio, loading=real.loading, g2=real.g2, stored=real.stored,
+                                stored_ideal=real.stored_ideal, step_ps=step_real)
         extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,
                  "phonon_note": f"phonons: inside the solver they weaken the dot-cavity coupling (factor {z:.2f} on its "
                                 "square) and shape the resonance of the hop; no separate HOM or efficiency factor is "

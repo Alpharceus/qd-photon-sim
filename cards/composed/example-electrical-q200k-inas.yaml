@@ -6,7 +6,8 @@ meta:
   label: Electrical source, InAs dot, calculated cavity
   summary: 'The electrical InAs source with a cavity that has been calculated: one missing hole in a photonic crystal, closed Q about 180 000 with its
     electrical output, light volume 0.63 cubic wavelengths. About 0.5 photons per cycle behind the output. 77 K, no laser. A class example: a
-    calculation for a device nobody has made.'
+    calculation for a device nobody has made. The result assumes a perfect gate, and with the present clock a real gate raises g2 far above
+    the limit.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-q200k-inas
