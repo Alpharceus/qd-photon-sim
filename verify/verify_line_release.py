@@ -124,7 +124,9 @@ check("5. InGaAsP example with inp_wide: overlap 0.931 within 0.01", abs(wide["h
       f"{wide['hom_I']:.4f}")
 inas = scalars("example-electrical-inas-gate", material={"gamma_T_model": "inp_wide"},
                drive={"fill_ps": 1000.0, "wait_ps": 450.0})
-for label, got, want, tol in (("photons", inas["B_first_lens"], 0.328, 0.03 * 0.328), ("overlap", inas["hom_I"], 0.879, 0.005),
+# photons and overlap: the engine's own since the release with the gate counts the light made after the step (before:
+# 0.328 and 0.879)
+for label, got, want, tol in (("photons", inas["B_first_lens"], 0.370, 0.03 * 0.370), ("overlap", inas["hom_I"], 0.724, 0.005),
                               ("g2", inas["g2_0"], 0.123, 0.03 * 0.123)):
     check(f"5. InAs gate example, inp_wide, fill 1000, wait 450: {label} {want}", abs(got - want) <= tol, f"{got:.4f}")
 

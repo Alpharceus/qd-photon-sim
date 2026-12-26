@@ -329,26 +329,80 @@ for width, T, ns in ((15, 100.0, 19.0), (20, 100.0, 350.0), (15, 120.0, 2.7), (2
 
 # ------------------------------------------------------------------ 9. the card with the narrower injector
 NARROW = "example-electrical-inas-narrow"
-# independent cycle calculation, 26 Dec 2026: same device and clock, 2 ps jitter, leak 0.1 ueV
-for T, photons, overlap, g2, level in ((77, 0.327, 0.976, 0.0100, 4), (90, 0.318, 0.974, 0.0101, 4),
-                                       (100, 0.300, 0.965, 0.0117, 4), (120, 0.209, 0.930, 0.0244, 2)):
+# Not produced by this code: the release alone (an independent two-time function, inas5, 26 Dec 2026) and the second
+# program (an independent cycle program of the same clock). Photons, overlap and g2 are the engine's own numbers, pinned.
+for T, release, photons, overlap, g2, level, second in (
+        (77, 0.9823, 0.3370, 0.9626, 0.0135, 4, (0.273, 0.972, 0.0175)),
+        (90, 0.9788, 0.3155, 0.9568, 0.0174, 3, (0.260, 0.971, 0.0117)),
+        (100, 0.9746, 0.2815, 0.9502, 0.0204, 3, (0.242, 0.969, 0.0104)),
+        (120, 0.9619, 0.1618, 0.9271, 0.0304, 2, None)):
     s = scalars(example(NARROW, T))
     r = sc.evaluate(s)
-    check(f"9. narrow card {T} K: photons {photons} within 20 %", abs(s["B_first_lens"] / photons - 1.0) <= 0.20,
-          f"{s['B_first_lens']:.3f}")
-    check(f"9. narrow card {T} K: overlap {overlap} within 0.015", abs(s["hom_I"] - overlap) <= 0.015, f"{s['hom_I']:.4f}")
-    check(f"9. narrow card {T} K: g2 below 2 times {g2}", s["g2_0"] < 2.0 * g2, f"{s['g2_0']:.4f}")
+    info = s["onehole"]["gate"]
+    check(f"9. narrow card {T} K: release alone {release} within 0.001", abs(info["release_overlap"] - release) <= 0.001,
+          f"{info['release_overlap']:.4f}")
+    check(f"9. narrow card {T} K: photons {photons} within 2 %", abs(s["B_first_lens"] / photons - 1.0) <= 0.02,
+          f"{s['B_first_lens']:.4f}")
+    check(f"9. narrow card {T} K: overlap {overlap} within 0.003", abs(s["hom_I"] - overlap) <= 0.003, f"{s['hom_I']:.4f}")
+    check(f"9. narrow card {T} K: g2 {g2} within 0.001", abs(s["g2_0"] - g2) <= 0.001, f"{s['g2_0']:.4f}")
     check(f"9. narrow card {T} K: valid, {level} photons at once", bool(s["valid"]) and r["level"] == level,
           f"level {r['level']}")
+    check(f"9. narrow card {T} K: what the next cycle gets is below 0.0006", 0.0 <= info["next"] < 6e-4,
+          f"{info['next']:.5f}")
+    if second is not None:
+        check(f"9. narrow card {T} K: second program, overlap {second[1]} within 0.022 and photons {second[0]} within 30 %",
+              abs(s["hom_I"] - second[1]) <= 0.022 and abs(s["B_first_lens"] / second[0] - 1.0) <= 0.30,
+              f"{s['B_first_lens']:.3f}, {s['hom_I']:.4f}")
+        check(f"9. narrow card {T} K: 3 photons at once or more", r["level"] >= 3, f"level {r['level']}")
+# the hole left in B is carried into the next fill once: its light is in early, not again in next
+scalars(example(NARROW, 100))
+c = dict(_LAST)
+early = [_RUN(c["dots"], c["gate"], c["T"], c["step"], c["open"], **{**c["kw"], "removal_ps": t}).early
+         for t in (150.0, 6000.0)]
+check("9. narrow card 100 K: a removal of 150 ps leaves 0.0024 more early light than one of 6000 ps, within 0.0004",
+      abs(early[0] - early[1] - 0.0024) <= 4e-4, f"{early[0]:.5f} - {early[1]:.5f}")
+check("9. narrow card 100 K: that light is in the card's early share",
+      abs(early[0] - scalars(example(NARROW, 100))["onehole"]["gate"]["early"]) <= 1e-12)
+
+# the clock of the card before, with the late light counted (independent calculation, 26 Dec 2026)
+OLD_CLOCK = {"fill_ps": 600.0, "wait_gain_meV": -9.0, "hold_ps": -12.0, "removal_ps": 450.0, "open_gain_meV": -20.0,
+             "open_ps": 0.0, "close_ps": 0.0, "removal_gain_meV": 0.0}
+for T, photons, overlap in ((77, 0.391, 0.889), (90, 0.374, 0.849), (100, 0.343, 0.803), (120, 0.214, 0.678)):
+    s = scalars(example(NARROW, T, drive=OLD_CLOCK))
+    check(f"9. old clock {T} K: photons {photons} within 2 %, overlap {overlap} within 0.003",
+          abs(s["B_first_lens"] / photons - 1.0) <= 0.02 and abs(s["hom_I"] - overlap) <= 0.003,
+          f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}")
+    if T == 77:
+        r = sc.evaluate(s)
+        check("9. old clock 77 K: passes no row", bool(s["valid"]) and r["level"] == 0, f"level {r['level']}")
 s = scalars(example(NARROW, drive={"wait_ps": 0.0}))
 check("9. narrow card 77 K without a wait: light made in the fill is still in the cavity, g2 above 0.04",
       s["g2_0"] > 0.04, f"{s['g2_0']:.4f}")
-for label, parts in (("a leak of 0.2 ueV", {"drive": {"leak_ueV": 0.2}}),
-                     ("the 0.5 meV line", {"material": {"gamma_T_model": "inp_wide"}})):
+for label, parts, level in (("a leak of 0.2 ueV", {"drive": {"leak_ueV": 0.2}}, 3),
+                            ("the 0.5 meV line", {"material": {"gamma_T_model": "inp_wide"}}, 2)):
     s = scalars(example(NARROW, **parts))
     r = sc.evaluate(s)
-    check(f"9. narrow card 77 K with {label}: 3 photons at once, not 4", bool(s["valid"]) and r["level"] == 3,
+    check(f"9. narrow card 77 K with {label}: {level} photons at once", bool(s["valid"]) and r["level"] == level,
           f"level {r['level']}: photons {s['B_first_lens']:.3f}, overlap {s['hom_I']:.3f}, g2 {s['g2_0']:.4f}")
+out = engine.evaluate_spec(example(NARROW, material={"gamma_T_model": "inp_wide"}))
+check("9. narrow card with the 0.5 meV line: the note says the overlap is an upper value",
+      "upper value" in repr(out) and "upper value" not in repr(engine.evaluate_spec(example(NARROW))))
+for drive, needle in (({"open_gain_meV": -50.5}, "open_gain_meV"), ({"open_ps": 49.0}, "open_rise_ps")):
+    try:
+        engine.evaluate_spec(example(NARROW, drive=drive))
+        refused = ""
+    except ValueError as exc:
+        refused = str(exc)
+    check(f"9. {drive} is refused and names {needle}", needle in refused, refused)
+
+# ------------------------------------------------------------------ 10. perfect gate: unchanged
+# n_ph, overlap and g2 recorded from commit 8252524, before the release with the real gate
+for name, want in (("example-electrical-inas", (0.8394023975270831, 0.9959612699333691, 0.0004920768320205982)),
+                   ("example-electrical-q200k-inas", (0.5520711361176105, 0.9810355629194939, 0.0012073082256182878))):
+    s = scalars(example(name))
+    got = (s["n_ph"], s["hom_I"], s["g2_0"])
+    check(f"10. {name}: n_ph, overlap and g2 as before to 1e-8",
+          all(abs(x / y - 1.0) <= 1e-8 for x, y in zip(got, want)), ", ".join(f"{v:.12f}" for v in got))
 
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

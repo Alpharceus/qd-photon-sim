@@ -652,6 +652,266 @@ def overlap(dot, contact, step, storage, T_K, step_ps, dt_ps=1.0, shift_meV=20.0
     return float((2.0 * pairs + np.sum((w * P_g) ** 2)) / light**2), light
 
 
+# ------------------------------------------------------------------ release with the real gate
+# overlap() above puts the line of B far from the cavity after the step, switches the hop and the other lines off and
+# never closes the output. A real gate moves the line by 0.5 to 2 meV only, so a hole left in B still makes its photon,
+# late, while the output is open. real_release follows the gate through step, opening, closing and removal. overlap()
+# stays in use for a perfect gate.
+
+_CONTACT_STEP_MEV = 0.25                     # meV [A: numerical], grid of the gate levels of the electron contact
+
+
+@lru_cache(maxsize=16)
+def phonon_wings(ph, T_K) -> tuple:
+    """(eps [meV], A(eps) [1/meV], B2) of a phonon card: its side band and its zero-phonon weight [DR].
+
+    Independent-boson lineshape of swept_cavity on 0 to 40 ps [A: numerical]; B2 = exp(-S) is taken out and the rest is
+    Fourier transformed. eps = photon energy minus zero-phonon line, so the emission side band lies at eps < 0; the area
+    of A is 1 - B2. ph = None: no side band, B2 = 1.
+    """
+    _positive("T_K", T_K)
+    eps = np.linspace(-25.0, 25.0, 2001)                             # meV [A: numerical]
+    if ph is None:
+        return eps, np.zeros(eps.size), 1.0
+    w, J = sc._card_spectral_density(ph)
+    t = np.arange(0.0, 40.0, 0.01)                                   # ps [A: numerical]
+    G, shift_ueV, S = sc.lineshape(w, J, T_K, t)
+    B2 = math.exp(-float(np.real(S)))
+    f = np.exp(-G) * np.exp(-1j * float(shift_ueV) * 1e-3 / HBAR * t) - B2
+    f[0] *= 0.5
+    A = np.clip(np.array([(np.exp(1j * e * t / HBAR) * f).sum().real for e in eps]) * 0.01 / (math.pi * HBAR), 0.0, None)
+    if np.interp(-1.5, eps, A) < np.interp(1.5, eps, A):             # the sign of the transform: emission below the line
+        A = A[::-1]
+    return eps, A, B2
+
+
+def _step_matrices(W, decay, photon, s0, g0, lines, G2_meV2, side, linewidth_ueV, kappa_int_ueV, kappa_ueV, D_meV):
+    """(generator L of the populations and rho_sg, generator O of the operator a rho) of one instant [DR].
+
+    W[to, from] = classical rates [1/ps] and decay = loss rates of the m states; photon = the states with the photon in
+    the cavity, among them g0. s0 -> g0 is the target line, kept coherent with the coupling G2_meV2 (0: no light is
+    made). lines = [(s, g, detunings [meV], weights)] are golden-rule lines. side(d) = rate at which the side band of a
+    line d meV above the cavity fills it (None: no side band); side(-d) is the reverse. D_meV = line minus cavity.
+    Layout: L has the m states, then Re and Im of rho_sg; O has the photon states, then O_x.
+    """
+    m = len(decay)
+    kap = (kappa_ueV + kappa_int_ueV) * 1e-3 / HBAR
+    lw = linewidth_ueV * 1e-3
+    exits = W.sum(axis=0) + decay
+    L = np.zeros((m + 2, m + 2))
+    L[:m, :m] = W
+    diag = exits.copy()
+    diag[photon] += kap
+    L[np.arange(m), np.arange(m)] -= diag
+
+    def half_width(s, g):
+        return 0.5 * lw + 0.5 * HBAR * (exits[s] + exits[g] + kap)
+
+    back = np.zeros(m)
+
+    def exchange(s, g, emit, absorb):
+        L[g, s] += emit
+        L[s, s] -= emit
+        L[s, g] += absorb
+        L[g, g] -= absorb
+        back[g] += absorb
+
+    for s, g, delta, prob in lines:
+        gam = half_width(s, g)
+        d = delta + D_meV
+        r = float(prob @ (2.0 * G2_meV2 * gam / ((d**2 + gam**2) * HBAR)))
+        emit, absorb = r, r
+        if side is not None:
+            emit, absorb = r + float(prob @ side(d)), r + float(prob @ side(-d))
+        exchange(s, g, emit, absorb)
+    emit, absorb = (0.0, 0.0) if side is None else (float(side(D_meV)), float(side(-D_meV)))
+    exchange(s0, g0, emit, absorb)
+    re, im = m, m + 1
+    G, D = math.sqrt(G2_meV2) / HBAR, D_meV / HBAR
+    gam = half_width(s0, g0) / HBAR + 0.5 * (emit + absorb)
+    L[s0, im] -= 2.0 * G
+    L[g0, im] += 2.0 * G
+    L[im, s0] += G
+    L[im, g0] -= G
+    L[re, re] = L[im, im] = -gam
+    L[re, im] = D
+    L[im, re] = -D
+
+    n = len(photon)
+    x = list(photon).index(g0)
+    O = np.zeros((n + 1, n + 1), complex)
+    O[:n, :n] = L[np.ix_(photon, photon)]
+    O[np.arange(n), np.arange(n)] += 0.5 * kap + 0.5 * back[photon]     # an amplitude loses kappa / 2, not kappa
+    O[n, n] = -(0.5 * lw / HBAR + 0.5 * (exits[s0] + exits[g0]) + 0.5 * emit) + 1j * D
+    O[n, x] = O[x, n] = 1j * G
+    return L, O
+
+
+def _two_time(half, p0, w, photon, pairs_wanted=True) -> tuple:
+    """(overlap, light, path of the state at the middle of every step, state at the end).
+
+    half(j) = (exp(L dt/2), exp(O dt/2)) of step j; w = output rate x dt at the middle of every step; p0 = state at the
+    start, populations then Re and Im of rho_sg. pairs_wanted False: the light alone, the overlap is NaN.
+    """
+    N, m, n = len(w), len(p0) - 2, len(photon)
+    p, prev, prev_V = p0, None, None
+    O = np.zeros((n + 1, N), complex)
+    path = np.zeros((N, len(p0)))
+    pairs = 0.0
+    for j in range(N):
+        U, V = half(j)
+        p = U @ (p if j == 0 else prev @ p)
+        if pairs_wanted:
+            if j:
+                O[:, :j] = V @ (prev_V @ O[:, :j])
+                pairs += w[j] * float(w[:j] @ np.abs(O[:n, :j].sum(axis=0)) ** 2)
+            O[:n, j] = p[photon]
+            O[n, j] = p[m] - 1j * p[m + 1]
+        path[j] = p
+        prev, prev_V = U, V
+    P_g = path[:, photon].sum(axis=1)
+    light = float(w @ P_g)
+    overlap = float((2.0 * pairs + np.sum((w * P_g) ** 2)) / light**2) if pairs_wanted and light > 0 else float("nan")
+    return overlap, light, path, prev @ p
+
+
+@dataclass(frozen=True)
+class Release:
+    """Everything that leaves through the output in one cycle with the real gate."""
+    overlap: float              # of two such photons
+    light: float                # photons per cycle of an ideal preparation
+    regular_light: float        # nothing made after the step, output left open for the counting window
+    late: float                 # share of the light made after the step, same clock
+    hole_left: float            # chance of a hole in B at the end of the cycle
+    photon_left: float          # chance of a photon in the cavity at the end of the cycle
+    photon_shut: float          # photon still in the cavity when the output has closed, less its decay in the removal
+    six_open: float             # share of the open phase with six electrons in B (hole not yet used); two stored: two
+
+
+def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm, lever, dipole_nm, wings,
+                 wait_gain_meV, rc_ps, open_gain_meV, tail_ps, open_ps=0.0, close_ps=0.0, removal_gain_meV=0.0,
+                 dt_ps=1.0) -> Release:
+    """Release of the photon with the gate followed in time (6 terms of the late-light calculation of 26 Dec 2026) [DR].
+
+    The gate level E(t), the gain of a hole that hops from A to B [meV], starts at wait_gain_meV, goes to 0 at the start
+    of the step (step_ps, voltage edge included), to open_gain_meV at its end and, once the output has closed, to
+    removal_gain_meV, each with exp(-t / rc_ps). At all times:
+      the hop A <-> B runs at the hop line `line` (HopRates) at +-E(t) relative to E = 0;
+      every line of B lies dipole_nm x E(t) / distance_nm (+ storage.detuning_meV) from the cavity [E: dipole length];
+      the zero-phonon line couples with weight B2 of wings = (eps, A, B2) of phonon_wings, the side band enters as rates;
+      the Fermi level of the electron contact moves by lever x E(t).
+    The output opens at step_ps + step.hold_ps in storage.open_rise_ps. open_ps = 0: it stays open, and the run ends
+    tail_ps after the ramp plus step.removal_ps. open_ps > 0 (time from the start of the opening until the output
+    starts to close, at least the rise): it closes in close_ps with the gate at the open level, then the removal of
+    step.removal_ps runs with the output closed, and the cycle ends.
+    """
+    for name, value in (("step_ps", step_ps), ("dt_ps", dt_ps), ("rc_ps", rc_ps), ("distance_nm", distance_nm),
+                        ("tail_ps", tail_ps)):
+        _positive(name, value)
+    for name, value in (("wait_gain_meV", wait_gain_meV), ("open_gain_meV", open_gain_meV),
+                        ("removal_gain_meV", removal_gain_meV), ("lever", lever), ("dipole_nm", dipole_nm)):
+        _finite(name, value)
+    _nonneg("open_ps", open_ps)
+    _nonneg("close_ps", close_ps)
+    rise, hold, removal = storage.open_rise_ps, step.hold_ps, step.removal_ps
+    if open_ps > 0.0 and open_ps < rise:
+        raise ValueError(f"open_ps must be at least open_rise_ps = {rise:g} ps, got {open_ps}")
+    _step_fits(step_ps, step)
+
+    model = _Model(dot, contact, step, storage, T_K)
+    nc, m = model.nc, 4 * model.nc
+    photon = np.arange(_G * nc, m)
+    eps, A, B2 = wings
+    G2 = (storage.g_ueV * 1e-3) ** 2 / 2.0
+    hop_forward = np.zeros_like(model.H)
+    hop_forward[_S * nc:_X * nc, _A * nc:_S * nc] = model.H[_S * nc:_X * nc, _A * nc:_S * nc]
+    hop_back = model.H - hop_forward
+    at_resonance = line.rate(0.0)
+    six = np.array([sum(c) == dot.stored for c in model.configs])
+
+    def side(d):
+        return 2.0 * math.pi * G2 * np.interp(-np.asarray(d, float), eps, A) / HBAR
+
+    contacts = {}
+
+    def classical(level):
+        q = round(level / _CONTACT_STEP_MEV) * _CONTACT_STEP_MEV
+        if q not in contacts:
+            moved = replace(contact, fermi_offset_meV=contact.fermi_offset_meV + lever * q)
+            contacts[q] = _Model(dot, moved, step, storage, T_K).W
+        return contacts[q]
+
+    def matrices(level, kappa_ueV, hop=True, emit=True):
+        W = classical(level)
+        if hop:
+            W = W + (line.rate(level) / at_resonance) * hop_forward + (line.rate(-level) / at_resonance) * hop_back
+        return _step_matrices(W, model.decay, photon, model.s0, model.g0, model.lines if emit else [],
+                              G2 * B2 if emit else 0.0, side if emit else None, storage.linewidth_ueV,
+                              storage.kappa_int_ueV, kappa_ueV,
+                              dipole_nm * level / distance_nm + storage.detuning_meV)
+
+    start = np.zeros(m + 2)                     # the hole in the injector, gate at the wait level, output closed
+    start[_A * nc + model.index[model.c0]] = 1.0
+    start = expm(matrices(wait_gain_meV, storage.leak_ueV, hop=False)[0] * _PREP_PS) @ start
+
+    opening = step_ps + hold
+    cache = {}
+
+    def run(close, regular, pairs_wanted):
+        """close: the output closes (open_ps > 0); regular: nothing hops or is emitted after the step."""
+        if close:
+            t_shut = opening + open_ps
+            t_removal = t_shut + close_ps
+            t_end = t_removal + removal
+        else:
+            t_shut = t_removal = t_end = opening + rise + tail_ps + (0.0 if regular else removal)
+        N = int(round(t_end / dt_ps))
+        if N < 1:
+            raise ValueError(f"dt_ps must not exceed twice the length of the cycle, got {dt_ps}")
+        t = (np.arange(N) + 0.5) * dt_ps
+        frac = np.clip((t - opening) / rise, 0.0, 1.0) if rise > 0 else (t > opening).astype(float)
+        if close:
+            shut = np.clip(1.0 - (t - t_shut) / close_ps, 0.0, 1.0) if close_ps > 0 else 0.0
+            frac = np.where(t > t_shut, shut, frac)
+        kappa = storage.leak_ueV + (storage.kappa_out_ueV - storage.leak_ueV) * frac
+        E = np.zeros(N)
+        e, previous = wait_gain_meV, 0.0
+        for j in range(N):
+            target = 0.0 if t[j] < step_ps else (open_gain_meV if t[j] < t_removal else removal_gain_meV)
+            e = target + (e - target) * math.exp(-(t[j] - previous) / rc_ps)
+            previous, E[j] = t[j], e
+
+        def half(j):
+            on = t[j] < step_ps or not regular
+            key = (round(float(E[j]), 5), round(float(kappa[j]), 5), bool(on))
+            if key not in cache:
+                L, O = matrices(float(E[j]), float(kappa[j]), hop=on, emit=on)
+                cache[key] = expm(L * dt_ps / 2.0), expm(O * dt_ps / 2.0)
+            return cache[key]
+
+        overlap, light, path, end = _two_time(half, start, kappa * 1e-3 * dt_ps / HBAR, photon, pairs_wanted)
+        return overlap, light, path, end, t, min(t_removal, t_end)
+
+    closing = open_ps > 0.0
+    overlap, light, path, _, t, t_removal = run(closing, False, True)
+    regular_same = run(closing, True, False)[1]
+    regular = run(False, True, False)[1]
+    states = path[:, :m].reshape(len(t), 4, nc)
+    before_photon = states[:, :_G].sum(axis=1)             # hole not yet used, per configuration
+    window = (t >= opening) & (t < t_removal)
+    if not window.any():
+        window[-1] = True
+    share = before_photon[window][:, six].sum(axis=1) / np.maximum(before_photon[window].sum(axis=1), 1e-30)
+    last = states[-1]
+    shut = int(np.searchsorted(t, t_removal)) - 1           # the last step before the removal
+    decay = math.exp(-(storage.leak_ueV + storage.kappa_int_ueV) * 1e-3 / HBAR * max(t[-1] - t[shut], 0.0))
+    return Release(
+        overlap=overlap, light=light, regular_light=regular,
+        late=1.0 - regular_same / light if light > 0 else float("nan"),
+        hole_left=float(last[_S:_G].sum()), photon_left=float(last[_G].sum()),
+        photon_shut=float(states[max(shut, 0), _G].sum()) * decay, six_open=float(share.mean()))
+
+
 # ------------------------------------------------------------------ second photon
 
 def _length(U_meV):

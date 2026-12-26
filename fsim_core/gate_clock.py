@@ -518,7 +518,7 @@ def calibrate_feed(dots: Dots, gate: Gate, T_K, hold_ps, stored_target, line=Non
 
 
 def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfect_loading=False, open_gain=OPEN_GAIN,
-        dipole_nm=FIELD_SHIFT_NM, line=None, removal_ps=0.0, photons_only=False) -> GateResult:
+        dipole_nm=FIELD_SHIFT_NM, line=None, removal_ps=0.0, photons_only=False, removal_gain=0.0) -> GateResult:
     """The periodic cycle: fill, wait, step (step_ps long, its voltage edge included) and the open output (open_ps).
     The ideal cycle it is compared with has a step of step_ps - EDGE_RC x rc_ps at resonance, the drive's own step.
 
@@ -527,8 +527,8 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
 
     open_gain: level while the output is open. dipole_nm: dipole length of the line of B. line(levels) -> (detunings,
     weights), each of shape (levels, lines), replaces the single line of the dipole and dots.line_weight. removal_ps:
-    after the opening the level returns to the step with the output closed; of its light only what leaks through the closed
-    output is counted. photons_only: g2 counts the photons that left early and those in the cavity at the opening, without
+    after the opening the level goes to removal_gain (0: back to the step) with the output closed, and the next fill
+    starts from there; of its light only what leaks through the closed output is counted. photons_only: g2 counts the photons that left early and those in the cavity at the opening, without
     the carriers left in B (their line is off and they do not emit).
     """
     for name, value in (("fill_ps", gate.fill_ps), ("rc_ps", gate.rc_ps), ("step_ps", step_ps),
@@ -542,7 +542,7 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
         cyc.fill_con = cyc.wait_con = cyc.step_con = cyc.open_con = None
     stray = STRAY_PER_ESCAPE * gate.escape_per_ns * 1e-3
 
-    U_fill = cyc.phase(0.0 if removal_ps > 0.0 else open_gain, E_fill, gate.fill_ps, cyc.fill_con, stray)
+    U_fill = cyc.phase(removal_gain if removal_ps > 0.0 else open_gain, E_fill, gate.fill_ps, cyc.fill_con, stray)
     U_wait = cyc.phase(E_fill, E_wait, gate.wait_ps, cyc.wait_con) if gate.wait_ps > 0.0 else np.eye(_SIZE)
     U_step = cyc.sliced(E_wait if gate.wait_ps > 0.0 else E_fill, 0.0, step_ps, cyc.step_con)
     U_open = (cyc.phase(0.0, open_gain, open_ps, cyc.open_con, closed=False) if open_ps > 0.0
@@ -553,7 +553,7 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
     reset[_idx(*keep, 0), np.arange(_SIZE)] = 1.0
     T_map = reset @ U_open @ U_step @ U_wait @ U_fill
     if removal_ps > 0.0:
-        T_map = cyc.phase(open_gain, 0.0, removal_ps, cyc.step_con) @ T_map
+        T_map = cyc.phase(open_gain, removal_gain, removal_ps, cyc.step_con) @ T_map
     if perfect_loading:
         start = np.zeros(_SIZE)
         start[_idx(n, 0, 0)] = 1.0

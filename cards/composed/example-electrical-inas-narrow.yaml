@@ -4,13 +4,19 @@ meta:
   id: example-electrical-inas-narrow
   role: composed-example
   label: Electrical source, InAs dot, narrower injector and real gate
-  summary: 'The electrical InAs source with a calculated cavity, a thicker barrier between the two dots, a narrower injector dot and a real
-    gate voltage. At 77 K about 0.37 photons per cycle behind the output, an overlap of 0.967 and a g2 of about 0.014, without a laser:
-    4 photons at once on the sampler test. At 90 K about 0.34, 0.964 and 0.017, also 4 photons at once. At 100 K about 0.30, 0.960 and
-    0.020, still 4 photons at once, with no margin. At 120 K about 0.17, 0.944 and 0.031, 2 photons at once. With a 0.5 meV line at 77 K
-    about 0.32, 0.955 and 0.018, 3 photons at once. With a leak of 0.2 ueV through the closed output at 77 K about 0.37, 0.948 and 0.020,
-    3 photons at once. A timing error of 2 ps rms on the opening is included. The leak, the timing error and the line width have not been
-    measured for such a device. A class example: the numbers are calculated, for a device nobody has made.'
+  summary: 'The electrical InAs source with a calculated cavity, a thicker barrier between the two dots, a narrower injector dot and a
+    real gate voltage. Behind the output, without a laser: at 77 K about 0.34 photons per cycle, an overlap of 0.963 and a g2 of 0.014,
+    which is 4 photons at once on the sampler test, but only just. At 90 K about 0.32, 0.957 and 0.017, 3 photons at once. At 100 K
+    about 0.28, 0.950 and 0.020, 3 photons at once. At 120 K about 0.16, 0.927 and 0.030, 2 photons at once. The result to rely on is 3
+    photons at once from 77 to 100 K, which two cycle programs give. The second program has fewer photons (0.27, 0.26 and 0.24 at 77,
+    90 and 100 K), so 4 photons at 77 K is at the edge and holds in one program only. With a 0.5 meV line at 77 K about 0.30, 0.939 and
+    0.019, 2 photons at once, and that overlap is an upper value. A hole left in the dot after the step still makes its photon, late.
+    The gate moves the line by only a few meV, so this late light reaches the output while it is open and lowers the overlap. The gate
+    therefore goes deeper while the output is open, which moves the line further from the cavity. That level needs about 1e12 donors
+    per cm2 in the doped layer behind the dots, twice the number of the layer design so far; with the present number the layer runs out
+    of electrons before the level is reached. An earlier version of this example claimed 4 photons at once up to 100 K; it left the late light out. A timing error of
+    2 ps rms on the opening is included. The leak, the timing error, the line width, the shift of the line with the field and the gate
+    swing have not been measured for such a device. A class example: the numbers are calculated, for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-inas-narrow
@@ -63,15 +69,15 @@ design:
           tag: A
           source: a slower electron contact takes fewer electrons out of the dot; best near 10 to 20 ps
         removal_ps:
-          value: 450
+          value: 150
           unit: ps
-          tag: A
-          source: same clock
+          tag: DR
+          source: clock chosen with two cycle programs, 26 Dec 2026
         hold_ps:
-          value: -12
+          value: 0
           unit: ps
-          tag: A
-          source: the output starts to open 12 ps before the step ends, because the photon is lost quickly
+          tag: DR
+          source: the output starts to open at the end of the step; clock chosen with two cycle programs, 26 Dec 2026
         open_rise_ps:
           value: 50
           unit: ps
@@ -93,15 +99,15 @@ design:
           tag: A
           source: the gate voltage is followed in time
         fill_ps:
-          value: 600
+          value: 300
           unit: ps
           tag: DR
-          source: clock that passes in two independent cycle programs
+          source: clock chosen with two cycle programs, 26 Dec 2026
         wait_ps:
           value: 500
           unit: ps
           tag: DR
-          source: clock that passes in two independent cycle programs; the wait clears light made during the fill
+          source: clock chosen with two cycle programs, 26 Dec 2026; the wait clears light made during the fill
         gate_rc_ps:
           value: 11
           unit: ps
@@ -113,10 +119,10 @@ design:
           tag: DR
           source: gate stack at a fill voltage of about +0.32 V
         wait_gain_meV:
-          value: -9
+          value: -12
           unit: meV
           tag: DR
-          source: gate stack at a wait voltage of about -0.30 V
+          source: gate stack at a wait voltage of about -0.36 V; clock chosen with two cycle programs, 26 Dec 2026
         injector_diameter_nm:
           value: 15
           unit: nm
@@ -137,6 +143,26 @@ design:
           unit: ps
           tag: A
           source: design value of the timing error of the opening
+        open_gain_meV:
+          value: -44
+          unit: meV
+          tag: DR
+          source: level while the output is open, about -0.87 V in a solved stack with 1e12 donors per cm2 behind the dots; not reached with 5e11; the extra loss of 0.046 ueV is not included
+        open_ps:
+          value: 65
+          unit: ps
+          tag: DR
+          source: from the start of the opening until the output starts to close; clock chosen with two cycle programs, 26 Dec 2026
+        close_ps:
+          value: 50
+          unit: ps
+          tag: A
+          source: closing time asked of the output
+        removal_gain_meV:
+          value: -4
+          unit: meV
+          tag: DR
+          source: level of the removal, about -0.22 V; clock chosen with two cycle programs, 26 Dec 2026
         step_ps:
           value: 116
           unit: ps

@@ -419,5 +419,115 @@ light = oh.overlap(d, c, hs, ss, T, n, dt_ps=0.25)[1]
 check("12. hold -10, rise 20, 0.5 meV: photons of run equal the light of overlap within 2e-3",
       abs(x.photons - light) <= 2e-3, f"{x.photons:.5f} vs {light:.5f}")
 
+# ------------------------------------------------------------------ 13. the release with the real gate
+# 13a. One line and one electron configuration, built from the release's own inner step and two-time function, against
+# the exact phonon calculation oneway_cavity.run (one line, refill 4 ps). The line is moved after the step. The exact
+# overlaps are those of the late-light calculation of 26 Dec 2026 (part 1), written in here: that run takes long.
+from fsim_core.compose import ensure_loaded                    # noqa: E402
+
+ensure_loaded()
+
+
+def reduced(T, shift_meV, dt=0.2):
+    """Overlap for one line. States: before the loading, carrier in the dot, photon (no carrier), photon (refilled)."""
+    em = registry.get("material", "inas_inalas_inp").build({"diameter_nm": 25.0}, T)
+    loss = 1000.0 * em.E_X_meV / 180000.0                                # ueV, closed cavity of the card
+    g_ueV, kappa_out, leak = 96.6, 32.0 - loss, 0.1
+    width = 1000.0 * oh.HBAR * 1e-3 * em.gamma_star_ns                   # ueV
+    eps, A, B2 = oh.phonon_wings(em.phonon, T)
+    G2 = (g_ueV * 1e-3) ** 2 / 2.0
+
+    def side(d):
+        return 2.0 * math.pi * G2 * np.interp(-np.asarray(d, float), eps, A) / oh.HBAR
+
+    W = np.zeros((4, 4))
+    W[1, 0] = 1.0 / 33.0                                                 # loading in the hop time
+    W[3, 2] = 1.0 / 4.0                                                  # refill after the photon
+    decay = np.array([0.0, (em.gamma0_ns + em.k_nr_ns) * 1e-3, 0.0, 0.0])
+    step_ps, ramp, opening, rise, tail = 116.0, 11.0, 104.0, 50.0, 200.0
+    N = int(round((max(step_ps + ramp, opening + rise) + tail) / dt))
+    t = (np.arange(N) + 0.5) * dt
+    D = shift_meV * np.clip((t - step_ps) / ramp, 0.0, 1.0)
+    kappa = leak + (kappa_out - leak) * np.clip((t - opening) / rise, 0.0, 1.0)
+    cache = {}
+
+    def half(j):
+        key = (round(float(D[j]), 5), round(float(kappa[j]), 5))
+        if key not in cache:
+            L, O = oh._step_matrices(W, decay, np.array([2, 3]), 1, 2, [], G2 * B2, side, width, loss, float(kappa[j]),
+                                     float(D[j]))
+            cache[key] = expm(L * dt / 2.0), expm(O * dt / 2.0)
+        return cache[key]
+
+    p0 = np.zeros(6)
+    p0[0] = 1.0
+    return oh._two_time(half, p0, kappa * 1e-3 * dt / oh.HBAR, np.array([2, 3]))[0]
+
+
+for T, shift, exact in ((77.0, 1.0, 0.9224), (77.0, 2.0, 0.9685), (100.0, 1.0, 0.8915), (100.0, 2.0, 0.9525)):
+    got = reduced(T, shift)
+    check(f"13. one line {shift:g} meV from the cavity at {T:g} K: overlap equals the exact phonon run {exact} within 0.01",
+          abs(got - exact) <= 0.01, f"{got:.4f}")
+
+# 13b. the limit of overlap(): line 20 meV away, no side band, ideal step, output left open
+d, c, s, st = photon_case(row6)
+model = oh._Model(d, c, s, st, T)
+nc = model.nc
+photon = np.arange(3 * nc, 4 * nc)
+opening = n + s.hold_ps
+N = int(round(opening + st.open_rise_ps + 200.0))
+t = np.arange(N) + 0.5
+kappa = st.leak_ueV + (st.kappa_out_ueV - st.leak_ueV) * (np.clip((t - opening) / st.open_rise_ps, 0.0, 1.0)
+                                                          if st.open_rise_ps > 0 else (t > opening))
+cache = {}
+
+
+def half(j):
+    during = bool(t[j] < n)
+    key = (float(kappa[j]), during)
+    if key not in cache:
+        L, O = oh._step_matrices(model.W + model.H if during else model.W, model.decay, photon, model.s0, model.g0,
+                                 model.lines if during else [], model.G**2, None, st.linewidth_ueV, st.kappa_int_ueV,
+                                 float(kappa[j]), st.detuning_meV + (0.0 if during else 20.0))
+        cache[key] = expm(L / 2.0), expm(O / 2.0)
+    return cache[key]
+
+
+new = oh._two_time(half, model.start(), kappa * 1e-3 / oh.HBAR, photon)[:2]
+old = oh.overlap(d, c, s, st, T, n)
+check("13. line 20 meV away, no side band, ideal step, output open: the inner step equals overlap() within 1e-6",
+      max(abs(a - b) for a, b in zip(new, old)) <= 1e-6, f"overlap {new[0]:.8f} vs {old[0]:.8f}")
+
+# 13c. time step, on the card with the narrower injector
+import yaml                                                    # noqa: E402
+
+from fsim_core.compose import engine                            # noqa: E402
+
+
+def plain(v):
+    """A card's spec without the provenance wrappers."""
+    if isinstance(v, dict):
+        return v["value"] if "value" in v and "tag" in v else {k: plain(x) for k, x in v.items()}
+    return v
+
+
+card = plain(yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-inas-narrow.yaml")
+                            .read_text(encoding="utf-8"))["design"]["composed"])
+seen, release = {}, oh.real_release
+
+
+def keep(*args, **kw):
+    seen.update(args=args, kw=kw, result=release(*args, **kw))
+    return seen["result"]
+
+
+for T in (77.0, 100.0):
+    oh.real_release = keep
+    engine.evaluate_spec(dict(card, T_K=T))
+    oh.real_release = release
+    a, b = seen["result"], release(*seen["args"], **seen["kw"], dt_ps=0.5)
+    check(f"13. real release at {T:g} K: half the time step moves the overlap by less than 0.002",
+          abs(a.overlap - b.overlap) < 0.002, f"{a.overlap:.5f} vs {b.overlap:.5f}")
+
 print(f"\n{_N[1]}/{_N[0]} onehole_source checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)
