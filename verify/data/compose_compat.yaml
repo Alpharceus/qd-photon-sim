@@ -198,6 +198,9 @@ dead_control:
     # hole excitation in the dot, refill of the injector and the hop of its second hole are frozen out at the matrix's 4.2 K
     drive.electrical_one_hole.hole_gap_factor: {T_K: 77.0}
     drive.electrical_one_hole.lens_share: {T_K: 77.0}
+    # both act only once the output has closed again, and by default it stays open until the end of the cycle (open_ps = 0)
+    drive.electrical_one_hole.close_ps: {drive.gate: real, drive.open_ps: 100.0}
+    drive.electrical_one_hole.removal_gain_meV: {drive.gate: real, drive.open_ps: 100.0}
   # extra values to try for a parameter BEFORE the generic grid (the grid is lo..hi of the ParamSpec). A parameter that acts only in a narrow
   # regime of its own range names that regime here; the generic candidates are still tried afterwards.
   candidates:

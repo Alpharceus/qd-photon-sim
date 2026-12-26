@@ -545,7 +545,7 @@ function renderSheet() {
     body.append(h("div.sheet-note",
       h("p", `Collection path: ${em.type && em.type !== "none" ? em.type.replace(/_/g, " ") : "free space (no edge or wire collection model)"}.`),
       h("p", "Detection and collection fields carry no META entry yet, so their numbers stay in the card YAML; the run reports their provenance below."),
-      prov ? h("p.sheet-prov", tagChip(prov.tag), h("span", prov.note || "")) : h("p.sheet-prov", "Run the design to see the collection provenance.")));
+      prov ? h("p.sheet-prov", tagChip(prov.tag), h("span", plainNote(prov.note) || "")) : h("p.sheet-prov", "Run the design to see the collection provenance.")));
   } else if (!paths.length) {
     body.append(h("p.sheet-note", "This block has no editable META fields on this card."));
   } else {
@@ -1226,8 +1226,8 @@ function renderDetails() {
         let text;
         if (v === null) text = h("span.nan", s[`${k}__nan_reason`] || "not computed on this path");
         else if (Array.isArray(v)) text = v.length ? v.join("; ") : h("span.nan", "none");
-        else if (typeof v === "object") text = Object.entries(v).map(([a, b]) => `${fieldLabel(a)} ${typeof b === "number" ? fmt(b) : humanValue(b)}`).join("; ");
-        else text = typeof v === "number" ? `${fmt(v)}${unitOf(k) ? ` ${unitOf(k)}` : ""}` : humanValue(String(v), k);
+        else if (typeof v === "object") text = Object.entries(v).map(([a, b]) => `${fieldLabel(a)} ${typeof b === "number" ? fmt(b) : plainNote(humanValue(b))}`).join("; ");
+        else text = typeof v === "number" ? `${fmt(v)}${unitOf(k) ? ` ${unitOf(k)}` : ""}` : plainNote(humanValue(String(v), k));
         const band = r.scalar_bands?.[k];
         return h("div.drow", h("dt", { title: k.includes(".") ? undefined : k }, fieldLabel(k)), h("dd", band ? `${fmtInterval(band[0], band[1])}${unitOf(k) ? ` ${unitOf(k)}` : ""}` : text));
       }))));
