@@ -312,5 +312,28 @@ for width, T, ns in ((15, 100.0, 19.0), (20, 100.0, 350.0), (15, 120.0, 2.7), (2
     check(f"8. {width} nm injector at {T:g} K: the second hole goes over the barrier in {ns:g} ns within 10 %",
           abs(got / ns - 1.0) <= 0.10, f"{got:.3g} ns")
 
+# ------------------------------------------------------------------ 9. the card with the narrower injector
+NARROW = "example-electrical-inas-narrow"
+# independent cycle calculation, 26 Dec 2026: same device and clock, 2 ps jitter, leak 0.1 ueV
+for T, photons, overlap, g2, level in ((77, 0.327, 0.976, 0.0100, 4), (90, 0.318, 0.974, 0.0101, 4),
+                                       (100, 0.300, 0.965, 0.0117, 4), (120, 0.209, 0.930, 0.0244, 2)):
+    s = scalars(example(NARROW, T))
+    r = sc.evaluate(s)
+    check(f"9. narrow card {T} K: photons {photons} within 20 %", abs(s["B_first_lens"] / photons - 1.0) <= 0.20,
+          f"{s['B_first_lens']:.3f}")
+    check(f"9. narrow card {T} K: overlap {overlap} within 0.015", abs(s["hom_I"] - overlap) <= 0.015, f"{s['hom_I']:.4f}")
+    check(f"9. narrow card {T} K: g2 below 2 times {g2}", s["g2_0"] < 2.0 * g2, f"{s['g2_0']:.4f}")
+    check(f"9. narrow card {T} K: valid, {level} photons at once", bool(s["valid"]) and r["level"] == level,
+          f"level {r['level']}")
+s = scalars(example(NARROW, drive={"wait_ps": 0.0}))
+check("9. narrow card 77 K without a wait: light made in the fill is still in the cavity, g2 above 0.04",
+      s["g2_0"] > 0.04, f"{s['g2_0']:.4f}")
+for label, parts in (("a leak of 0.2 ueV", {"drive": {"leak_ueV": 0.2}}),
+                     ("the 0.5 meV line", {"material": {"gamma_T_model": "inp_wide"}})):
+    s = scalars(example(NARROW, **parts))
+    r = sc.evaluate(s)
+    check(f"9. narrow card 77 K with {label}: 3 photons at once, not 4", bool(s["valid"]) and r["level"] == 3,
+          f"level {r['level']}: photons {s['B_first_lens']:.3f}, overlap {s['hom_I']:.3f}, g2 {s['g2_0']:.4f}")
+
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)
