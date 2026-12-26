@@ -59,6 +59,14 @@ def scalars(name, T=77.0, **parts):
 
 CARD = "example-electrical-q200k-ingaasp"
 card = scalars(CARD)
+# the clock and cavity the card had before 26 December 2026, for the reference numbers made with them
+OLD = {"structure": {"kappa_ueV": 90.0},
+       "drive": {"hold_ps": 70.0, "open_rise_ps": 20.0, "f_rep_MHz": 600.0, "leak_ueV": 0.2, "jitter_ps": 0.0,
+                 "open_ps": 0.0, "close_ps": 0.0}}
+
+
+def old_card(T=77.0, **drive):
+    return scalars(CARD, T, structure=OLD["structure"], drive={**OLD["drive"], **drive})
 
 # ------------------------------------------------------------------ 1. lines of B, 11 nm dot
 # independent many-hole diagonalisation: (meV against the six-hole line, weight) of the strongest lines
@@ -85,22 +93,34 @@ check("3. 0.14 nm with 0.19 ueV/(kV/cm)^2, both downward, -105 meV: 2.6 meV with
       f"{quad:.2f}")
 
 # ------------------------------------------------------------------ 4. the old card setting (hold 50 ps)
-old = scalars(CARD, drive={"hold_ps": 50.0})["oneway"]
-check("4. stored photon at the opening 0.556 within 0.012", abs(old["stored_at_open"] - 0.556) <= 0.012,
-      f"{old['stored_at_open']:.4f}")
-lr.EXACT_SHIFT_MEV, shift = 3.0, lr.EXACT_SHIFT_MEV
-three = scalars(CARD, drive={"hold_ps": 50.0})["oneway"]["release"]
-lr.EXACT_SHIFT_MEV = shift
+_SHIFT = lr.field_shift_meV
+
+
+def old_at_shift(shift):
+    """The old card at hold 50 ps with the exact run at this line shift (meV). Only the exact run: the gate cycle asks
+    for the shifts of whole arrays of levels and keeps the true ones."""
+    lr.field_shift_meV = lambda level, *a, **k: shift if isinstance(level, float) else _SHIFT(level, *a, **k)
+    try:
+        return old_card(hold_ps=50.0)["oneway"]
+    finally:
+        lr.field_shift_meV = _SHIFT
+
+
+# the line goes on exchanging with the electron while it is shifted, so this reference holds at the 8.5 meV shift of the
+# exact run it was made for
+stored = old_at_shift(8.5)["stored_at_open"]
+check("4. stored photon at the opening 0.556 within 0.012", abs(stored - 0.556) <= 0.012, f"{stored:.4f}")
+three = old_at_shift(3.0)["release"]
 check("4. exact run at a 3 meV shift: overlap 0.976 within 0.01", abs(three["overlap_exact"] - 0.976) <= 0.01,
       f"{three['overlap_exact']:.4f}")
 
 # ------------------------------------------------------------------ 5. the example and the wide line
-check("5. InGaAsP example: 0.445 photons behind the output within 3 %", abs(card["B_first_lens"] / 0.445 - 1.0) <= 0.03,
+check("5. InGaAsP example: 0.303 photons behind the output within 3 %", abs(card["B_first_lens"] / 0.303 - 1.0) <= 0.03,
       f"{card['B_first_lens']:.4f}")
 # overlaps and g2 of this section: the engine's own, with the light that leaves early through the closed output
 check("5. InGaAsP example: overlap 0.966 within 0.005", abs(card["hom_I"] - 0.966) <= 0.005, f"{card['hom_I']:.4f}")
 wide = scalars(CARD, material={"gamma_T_model": "inp_wide"})
-check("5. InGaAsP example with inp_wide: overlap 0.88 within 0.01", abs(wide["hom_I"] - 0.88) <= 0.01,
+check("5. InGaAsP example with inp_wide: overlap 0.931 within 0.01", abs(wide["hom_I"] - 0.931) <= 0.01,
       f"{wide['hom_I']:.4f}")
 inas = scalars("example-electrical-inas-gate", material={"gamma_T_model": "inp_wide"},
                drive={"fill_ps": 1000.0, "wait_ps": 450.0})
@@ -119,6 +139,57 @@ for name in (CARD, "example-electrical-inas-gate"):
         out = engine.evaluate_spec(example(name, material={"gamma_T_model": model}))
         check(f"6. {name}, {model}: the width note is {'there' if has else 'absent'} and the run valid",
               (NOTE in repr(out)) == has and bool(out["scalars"]["valid"]))
+
+# ------------------------------------------------------------------ 7. late light: exact run at the true shift, one cavity line
+# The reference numbers of this section were not produced by this code: independent cycle program, igap4, 26 Dec 2026.
+LEAK = {"leak_ueV": 0.1, "open_rise_ps": 50.0, "jitter_ps": 2.0, "f_rep_MHz": 300.0, "close_ps": 0.0, "open_ps": 0.0}
+
+
+def at(T, **drive):
+    return scalars(CARD, T, drive={**LEAK, **drive})
+
+
+# hold 70 ps, the clock of the old card, an output that closes at once
+for T, want in ((77.0, 0.931), (100.0, 0.875), (120.0, 0.801)):
+    got = at(T, hold_ps=70.0)["hom_I"]
+    check(f"7. hold 70 ps at {T:g} K: overlap {want} within 0.012", abs(got - want) <= 0.012, f"{got:.4f}")
+# the card: hold 90 ps, output open for 90 ps. The reference is the same program with an output that closes at once,
+# because this code does not count the light of the closing. With a closing of 50 ps counted, that program gives an
+# overlap of 0.958 / 0.947 / 0.934 / 0.902 at 77 / 90 / 100 / 120 K.
+for T, m, p, g in ((77.0, 0.960, 0.315, 0.0079), (90.0, 0.952, 0.303, 0.0112), (100.0, 0.942, 0.288, 0.0143),
+                   (120.0, 0.921, 0.247, 0.0186)):
+    s = scalars(CARD, T)
+    check(f"7. hold 90, open 90 at {T:g} K: overlap {m} within 0.012", abs(s["hom_I"] - m) <= 0.012, f"{s['hom_I']:.4f}")
+    check(f"7. hold 90, open 90 at {T:g} K: photons {p} within 15 %", abs(s["B_first_lens"] / p - 1.0) <= 0.15,
+          f"{s['B_first_lens']:.4f}")
+    check(f"7. hold 90, open 90 at {T:g} K: g2 {g} within a factor 2", 0.5 * g <= s["g2_0"] <= 2.0 * g,
+          f"{s['g2_0']:.4f}")
+# no jump of the cavity line with the hold time
+runs = [at(77.0, hold_ps=h) for h in (70.0, 85.0, 100.0, 115.0)]
+m, p = [s["hom_I"] for s in runs], [s["B_first_lens"] for s in runs]
+check("7. holds 70, 85, 100, 115 ps at 77 K: the overlap moves by less than 0.03 per step",
+      all(abs(b - a) < 0.03 for a, b in zip(m, m[1:])), ", ".join(f"{v:.4f}" for v in m))
+check("7. holds 70, 85, 100, 115 ps at 77 K: the photons fall at each step, by less than 0.04",
+      all(0.0 < a - b < 0.04 for a, b in zip(p, p[1:])), ", ".join(f"{v:.4f}" for v in p))
+try:
+    engine.evaluate_spec(example(CARD, drive={"open_ps": 50.5}))
+    refused = ""
+except ValueError as exc:
+    refused = str(exc)
+check("7. open_ps below open_rise_ps + 1 is refused with a plain message", "open_rise_ps + 1" in refused, refused)
+
+# ------------------------------------------------------------------ 8. perfect gate and fixed refill: unchanged
+# recorded from commit 3599399, before the repairs of section 7 (old card settings)
+for label, T, drive, want in (("perfect gate, 77 K", 77.0, {"gate": "ideal"},
+                               (0.5005016173906541, 0.9908595680271539, 0.0005705235042577227)),
+                              ("perfect gate, 120 K", 120.0, {"gate": "ideal"},
+                               (0.3654016933183197, 0.9885180506321705, 0.002873272382498553)),
+                              ("fixed refill time, real gate, 77 K", 77.0, {"refill_model": "fixed"},
+                               (0.4153173716355263, 0.9744275737561854, 0.006335740903488745))):
+    s = old_card(T, **drive)
+    got = (s["n_ph"], s["hom_I"], s["g2_0"])
+    check(f"8. {label}: n_ph, overlap and g2 as before", all(abs(a - b) <= 1e-12 for a, b in zip(got, want)),
+          ", ".join(f"{v:.12f}" for v in got))
 
 print(f"{_N[1]}/{_N[0]} checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

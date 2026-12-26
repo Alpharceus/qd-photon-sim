@@ -2,12 +2,13 @@
 shift of those lines, and the random change of the hole number while the output opens. Calculated, nothing measured.
 
 The exact cavity run (oneway_source.run_source) carries one line and a fixed hole number. It is therefore run once at
-a fixed shift (EXACT_SHIFT_MEV) and corrected by a Markov model of the same cycle: photons x ratio and overlap +
-difference of the model with every line of every hole number, the field shift of the opening and the hole jumps, over
-the model with one line at the fixed shift [DR, A]. The model holds the electron in A, the electron in B with 4 to 8
+the field shift of the opening, so the phonon wings of that line at the true shift are in the exact run, and corrected
+by a Markov model of the same cycle: photons x ratio and overlap + difference of the model with every line of every hole
+number, the field shift of the opening and the hole jumps, over the model with one line at the same shift [DR, A]. What
+the model still leaves out is the phonon-wing light of the other lines and hole numbers. The model holds the electron in A, the electron in B with 4 to 8
 holes, one photon state per line and the refilled state; the holes jump with the rates of the hole contact at one
 electron in A and one in B. A jump ends the phase of the light being made [A, the careful choice]. The two-time
-function is carried through the same equations. The phonon wings are left out of the model (they are in the exact run).
+function is carried through the same equations. The phonon wings are left out of the model.
 
 Field shift of a line at a level (the gain of the electron hop; negative at the opening): sign x dipole x (F - F0) -
 quadratic x (F^2 - F0^2), F = F0 - level / distance [DR]. The dipole length is an estimate: 0.4 nm for InAs dots in
@@ -30,12 +31,11 @@ from . import swept_cavity as sc
 
 HBAR = osm.HBAR_MEV                  # meV ps
 HOLES = (4, 5, 6, 7, 8)
-EXACT_SHIFT_MEV = 8.5                # [A: numerical] fixed shift of the exact run that the model corrects
 _REFERENCE_LEVEL_MEV = -105.0        # [A: numerical] level of the electron hop in the model's one-line comparison run
 STEP_FIELD_KVCM = 18.0               # [DR] field at the two dots in the step, gate stack of the InGaAsP source
 _WEIGHT_MIN, _LINES = 0.04, 4        # [A: numerical] lines kept for one hole number
 _DT_PS = 0.25                        # [A: numerical] time step of the model
-_TAIL_PS = 110.0                     # [A: numerical] time followed after the opening
+_TAIL_PS = 110.0                     # [A: numerical] time followed after the opening when no window is given
 
 
 def field_shift_meV(level_meV, distance_nm, dipole_nm=0.4, sign=-1.0, quadratic_ueV=0.0, step_field=STEP_FIELD_KVCM):
@@ -106,9 +106,11 @@ def phonon_factor(ph, T_K) -> float:
     return math.sqrt(math.exp(-float(np.real(S))))
 
 
-def _model(line_table, *, rates, pair, cavity, B, refill_ps, width_ueV, t_on, clock, level, shift, jumps):
+def _model(line_table, *, rates, pair, cavity, B, refill_ps, width_ueV, t_on, clock, level, shift, jumps,
+           open_ps=0.0):
     """(photons, overlap) of one cycle of the model. line_table = {N: lines}; shift = shift of every line at the end of
-    the opening; jumps(level) -> hole jumps, or None."""
+    the opening; jumps(level) -> hole jumps, or None; open_ps > 0: the light is counted until open_ps after the start of
+    the opening, else until _TAIL_PS after it."""
     g0 = cavity.g_ueV * 1e-3 * cavity.polarisation_factor / HBAR                  # 1/ps
     r = 1.0 / refill_ps
     gam = cavity.gamma_loss_ueV * 1e-3 / HBAR
@@ -127,7 +129,8 @@ def _model(line_table, *, rates, pair, cavity, B, refill_ps, width_ueV, t_on, cl
     nO = 2 * len(L) + 1                                             # O1, O2 per line, O3
     ramp, delay, rise = max(clock.shift_ps, 1e-9), clock.open_delay_ps, max(clock.open_rise_ps, 1e-9)
     dt = _DT_PS
-    steps = int(round((t_on + max(ramp, delay + rise) + _TAIL_PS) / dt))
+    tail = open_ps - clock.open_rise_ps if open_ps > 0.0 else _TAIL_PS
+    steps = int(round((t_on + max(ramp, delay + rise) + tail) / dt))
     tm = (np.arange(steps) + 0.5) * dt
     frac = np.clip((tm - t_on) / ramp, 0.0, 1.0)
     kap_o = leak + (kout - leak) * np.clip((tm - t_on - delay) / rise, 0.0, 1.0)
@@ -213,18 +216,21 @@ def _model(line_table, *, rates, pair, cavity, B, refill_ps, width_ueV, t_on, cl
 
 
 def release(exact_photons, exact_overlap, *, states, rates, pair, cavity, B, refill_ps, width_ueV, clock, t_on_ps,
-            line_weight, level_meV, shift_meV, contact_tau_ps=None, lever=0.0):
-    """(photons, overlap) of the release: the exact run at the fixed shift EXACT_SHIFT_MEV, corrected by the model.
+            line_weight, level_meV, shift_meV, contact_tau_ps=None, lever=0.0, open_ps=0.0):
+    """(photons, overlap) of the release: the exact run at the field shift of the opening, shift_meV, corrected by the
+    model. The exact run has the phonon wings of its line at that shift; what the model still leaves out is the wing
+    light of the other lines and hole numbers.
 
     states: hole_layer.HoleStates of B. rates: the hop rates of the exact run. B = phonon_factor(ph, T). clock: the
     Clock of the exact run (shift_ps, open_delay_ps, open_rise_ps); t_on_ps: the end of the steps. line_weight: the
     weight of the single line of the comparison run. level_meV: level of the opening; shift_meV: field shift of every
-    line there. contact_tau_ps None: no hole contact, the hole number stays."""
+    line there, also that of the exact run and of the comparison run. contact_tau_ps None: no hole contact, the hole
+    number stays. open_ps: the counting window of the exact run (0: the model's own tail)."""
     common = dict(rates=rates, pair=pair, cavity=cavity, B=B, refill_ps=refill_ps, width_ueV=width_ueV, t_on=t_on_ps,
-                  clock=clock)
+                  clock=clock, open_ps=open_ps)
     jumps = None
     if contact_tau_ps is not None:
         jumps = lambda lv: hole_jumps(pair, contact_tau_ps, lever, float(lv), rates.T_K)
-    n0, m0 = _model({6: ((0.0, line_weight),)}, level=_REFERENCE_LEVEL_MEV, shift=EXACT_SHIFT_MEV, jumps=None, **common)
+    n0, m0 = _model({6: ((0.0, line_weight),)}, level=_REFERENCE_LEVEL_MEV, shift=shift_meV, jumps=None, **common)
     n1, m1 = _model(lines(states), level=level_meV, shift=shift_meV, jumps=jumps, **common)
     return exact_photons * n1 / n0, exact_overlap + m1 - m0

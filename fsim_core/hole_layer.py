@@ -840,7 +840,8 @@ class LayerSource:
 def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level_order="intermediate",
                  hole_gap_factor=0.5, barrier_nm=7.0, tunnel_meV=0.2, g_ueV=289.0, kappa_int_ueV=1.0, leak_ueV=0.2,
                  deplete=True, diameter_nm=None, lo=True, extra_width_meV=0.6, cutoff_meV=5.0,
-                 p_electrons=None, hole_contact=None, injector_U_factor=1.0) -> LayerSource:
+                 p_electrons=None, hole_contact=None, injector_U_factor=1.0,
+                 strongest_only=False) -> LayerSource:
     """One clock cycle of the one-way source with a hole layer next to the optical dot.
 
     ph, width_ueV and energies are those of the dot (SolvedDot.energies, meV). clock.levels_meV are used as given, so
@@ -859,6 +860,8 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
     given there [DR]. The two s holes stay [A]; the contact's level shift with the injector's voltage is left out, and
     so is the contact during the photon transfer [A].
     injector_U_factor is that of oneway_source.dot_pair (the injector's charging energy against the optical dot's).
+    strongest_only True keeps only the strongest line of six holes, so the cavity is tuned to it at every hold time (the
+    release model, line_release, places it there).
     """
     sc._positive("T_K", T_K)
     _check_layer(layer, height_nm)
@@ -919,7 +922,7 @@ def layer_source(ph, T_K, width_ueV, energies, height_nm, clock, layer, *, level
     lines = states.lines(6)
     if not lines:
         raise ValueError("energies give no emission line with weight above 0.05")
-    lines = ([x for x in lines if x[1] > 0.1] or lines)[:2]
+    lines = ([x for x in lines if x[1] > 0.1] or lines)[:1 if strongest_only else 2]
     wait = np.clip(len(clock.levels_meV) * clock.hold_ps + clock.open_delay_ps - t_arrive, 0.0, None)
     trials = [(line, line[0] + det) for line in lines for det in _CAVITY_DETUNINGS]
     stored = np.zeros(len(trials))

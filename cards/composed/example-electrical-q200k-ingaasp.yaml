@@ -4,13 +4,7 @@ meta:
   id: example-electrical-q200k-ingaasp
   role: composed-example
   label: Electrical source, InGaAsP dot, calculated cavity
-  summary: 'The electrical InGaAsP source with a calculated cavity and a real gate voltage. At 77 K, with the present line width of the
-    model, about 0.44 photons per cycle behind the output, an overlap of 0.97 and a g2 of about 0.021 (0.031 if the line moves up when the
-    output opens), without a laser, which passes 3 photons at once. With a line of 0.5 meV the overlap falls to about 0.88 at this opening
-    voltage, which passes no row of the sampler test; a higher overlap needs a dot whose line moves up when the output opens, and that is
-    not known for this dot. The closed output is taken to leak 0.2 ueV; at 0.1 ueV, with the present line, the source passes 4 photons at
-    once (overlap 0.98, g2 0.013). Nobody has measured that leak. A class example: the
-    numbers are calculated, for a device nobody has made, and nobody has reported a 1550 nm dot as narrow as the 11 nm of the model.'
+  summary: 'The electrical InGaAsP source with a calculated cavity and a real gate voltage. The output stays closed for a hold of 90 ps, is open for 90 ps and closes in 70 ps while the gate stays at the open level. Calculated photons per cycle behind the output, overlap and g2: 0.303, 0.966 and 0.006 at 77 K (4 photons at once), 0.296, 0.959 and 0.015 at 90 K (3), 0.277, 0.951 and 0.019 at 100 K (3), 0.226, 0.926 and 0.024 at 120 K (2), all without a laser. These numbers leave out the light that comes while the output closes. A second, independent calculation that counts it for a closing time of 50 ps gives overlaps of 0.958, 0.947, 0.934 and 0.902 at the same temperatures. That is 3 photons at once at 77 and 90 K and 2 at 100 and 120 K, so 4 photons at 77 K are at the edge and 3 at 100 K are not safe. With a line of 0.5 meV at 77 K the numbers are 0.289, 0.931 and 0.015, which passes 2 photons. Electrons still in the dot when the output opens emit late, and that sets the hold time. The leak of the closed output, the timing error, the closing time of the output and the line width have not been measured. A class example: the numbers are calculated, for a device nobody has made, and nobody has reported a 1550 nm dot as narrow as the 11 nm of the model.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-q200k-ingaasp
@@ -45,10 +39,10 @@ design:
           tag: DR
           source: 289 ueV x sqrt(0.10 / 0.63), light volume at the dot in an H1 cavity from two field solvers, lifetime 1.2 ns
         kappa_ueV:
-          value: 90
+          value: 34
           unit: ueV
           tag: DR
-          source: open width of the storage cavity
+          source: output of 28 ueV plus the closed-cavity loss
         eta_out:
           value: 0.915
           unit: '1'
@@ -73,17 +67,17 @@ design:
           tag: A
           source: order of the hole d and 2s levels, unmeasured
         hold_ps:
-          value: 70
+          value: 90
           unit: ps
-          tag: A
-          source: clock of the release calculation; with a longer hold the electron left in the dot is fewer
+          tag: DR
+          source: chosen with a second program; electrons still in the dot when the output opens emit late
         open_rise_ps:
-          value: 20
+          value: 50
           unit: ps
           tag: A
-          source: opening time asked of the filter cavity; nobody has measured it
+          source: opening time asked of the output; nobody has measured it
         f_rep_MHz:
-          value: 600
+          value: 300
           unit: MHz
           tag: A
           source: the fill, the wait and the removal phase of the real gate set the clock
@@ -122,6 +116,26 @@ design:
           unit: ps
           tag: A
           source: an electron left in the dot emits into the closed cavity; closing the output this fast has not been shown
+        leak_ueV:
+          value: 0.1
+          unit: ueV
+          tag: A
+          source: requirement on the closed output, not measured
+        jitter_ps:
+          value: 2
+          unit: ps
+          tag: A
+          source: timing error of the opening, not measured
+        open_ps:
+          value: 90
+          unit: ps
+          tag: DR
+          source: time from the start of the opening until the output starts to close, chosen with a second program
+        close_ps:
+          value: 70
+          unit: ps
+          tag: A
+          source: closing time of the output with the gate at the open level, not measured; its light is not counted
     setup:
       kind: lens_fibre_det
       params: {}

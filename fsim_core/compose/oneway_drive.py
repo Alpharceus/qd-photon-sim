@@ -18,8 +18,9 @@ chance, which is counted as a second photon.
 
 With the hole layer and a real gate the release is modelled (fsim_core/line_release.py): the field of the open level
 moves the lines of the optical dot, holes leave and arrive while the output opens, the exact run takes the line weight
-into the coupling and runs at a fixed shift, and the gate cycle has a removal phase. The entered shift_meV is not used
-there. With the hole layer and a perfect gate only the photon number takes the line weight into the coupling.
+into the coupling and runs at the field shift of the opening, the cavity sits on the strongest line of six holes, and the
+gate cycle has a removal phase. open_ps and close_ps set the counting window and the closing of the output there. The
+entered shift_meV is not used there. With the hole layer and a perfect gate only the photon number takes the line weight into the coupling.
 
 Flow: the drive planner (drives.py) puts the raw parameters in plan.inputs["oneway"]; engine._prepare calls `resolve`,
 which builds the DotPair, the clock, the cavity and the carrier distributions (plan.inputs["oneway_resolved"]);
@@ -75,7 +76,7 @@ _PARAM_NAMES = ("drain", "edge_meV", "fill_ps", "layer_patch_nm", "set_ps", "ref
                 "reservoir", "depletion_meV", "well_density_cm2", "offset_meV", "gate", "wait_ps", "gate_rc_ps",
                 "fill_gain_meV", "wait_gain_meV", "fill_contact_ps", "escape_per_ns", "off_line_life_ns", "layer_sink",
                 "open_gain_meV", "dipole_nm", "dipole_sign", "stark_quadratic", "removal_ps", "injector_diameter_nm",
-                "jitter_ps")
+                "jitter_ps", "open_ps", "close_ps")
 _GATE_DEFAULTS = {          # used only with gate = "real"
     "gate": ("ideal", "A", "the gate assumed by the one-way source model [A]"),
     "wait_ps": (0.0, "A", "clock found with the cycle calculation at 77 K [A]"),
@@ -196,6 +197,15 @@ def params() -> list:
            "After the opening the level returns to the step with the output closed, so an electron left in the dot "
            "emits into the closed cavity; that light is not counted. Adds to the cycle.", lo=0.0, hi=2000.0,
            visible_if={"gate": ["real"]}),
+        _P("open_ps", "ps", 0.0, r"t_{\mathrm{win}}",
+           "Time from the start of the opening until the output starts to close; photons and overlap are counted in this "
+           "window. 0 = automatic (the model's own counting window); otherwise at least open_rise_ps + 1. Used with the "
+           "hole layer and a real gate.", lo=0.0, hi=2000.0, visible_if={"gate": ["real"]}),
+        _P("close_ps", "ps", 0.0, r"t_{\mathrm{close}}",
+           "Time after the counting window in which the output closes while the gate stays at the open level, before the "
+           "removal. It lengthens the open phase of the gate cycle and the clock period. The light of the closing itself "
+           "is not counted [A]. Used with the hole layer and a real gate.", lo=0.0, hi=2000.0,
+           visible_if={"gate": ["real"]}),
         _P("injector_diameter_nm", "nm", 0.0, r"D_{\mathrm A}",
            "Width of the injector dot in the gate cycle; 0 = as wide as the optical dot.", lo=0.0, hi=60.0,
            visible_if={"gate": ["real"]}),
@@ -314,6 +324,15 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, height_nm=N
     clock = osm.Clock(osm.staircase(pair, steps, electrons), hold_ps=float(p["hold_ps"]), shift_meV=float(p["shift_meV"]),
                       shift_ps=float(p["shift_ps"]), open_rise_ps=float(p["open_rise_ps"]))
     tail = min(_WINDOW * sc.HBAR / (out + loss), 1500.0)
+    window, closing = 0.0, 0.0
+    if p["gate"] == "real" and layer is not None:      # the release: a chosen counting window and the closing after it
+        window, closing = float(p["open_ps"]), float(p["close_ps"])
+        if window > 0.0:
+            if window < clock.open_rise_ps + 1.0:
+                _refuse(f"open_ps ({window:g} ps) is the time from the start of the opening until the output starts to "
+                        f"close, so it must be at least open_rise_ps + 1 ({clock.open_rise_ps + 1.0:g} ps); 0 is "
+                        "automatic")
+            tail = window - clock.open_rise_ps
     t_steps = steps * clock.hold_ps
     fill, settle = float(p["fill_ps"]), float(p["set_ps"])
     cycle_ps = fill + settle + max(t_steps + clock.shift_ps, t_steps + clock.open_delay_ps + clock.open_rise_ps) + tail
@@ -322,7 +341,7 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, height_nm=N
         pause_ps = float(p["wait_ps"])
         cycle_ps += pause_ps - settle + gc.EDGE_RC * float(p["gate_rc_ps"])
         if layer is not None:
-            cycle_ps += float(p["removal_ps"])
+            cycle_ps += float(p["removal_ps"]) + closing
     injector = None
     width_A = float(p["injector_diameter_nm"])
     if p["gate"] == "real" and layer is not None and width_A > 0.0:
@@ -342,7 +361,7 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, height_nm=N
     period_ps = 1e6 / float(plan.f_rep_MHz)
     if cycle_ps > period_ps:
         _refuse(f"the clock cycle ({cycle_ps:.4g} ps: fill {fill:g} ps, pause {pause_ps:g} ps, steps, delay, opening and "
-                f"counting window) is longer than the period ({period_ps:.4g} ps) at f_rep_MHz = {plan.f_rep_MHz:g}")
+                f"counting window{f', closing {closing:g} ps' if closing else ''}) is longer than the period ({period_ps:.4g} ps) at f_rep_MHz = {plan.f_rep_MHz:g}")
     cavity = ow.Cycle(g_ueV=g_ueV, kappa_out_ueV=out, kappa_int_ueV=loss, kappa_closed_ueV=float(p["leak_ueV"]),
                       tail_ps=tail)
     p_h = osm.shell_numbers(bare.U_hh_meV, bare.hole_gap_meV, T, 6)     # charge numbers from the unscreened pair
@@ -507,7 +526,7 @@ class OneWaySolver(Solver):
                     tunnel_meV=bare.tunnel_meV, g_ueV=cavity.g_ueV, kappa_int_ueV=cavity.kappa_int_ueV,
                     leak_ueV=cavity.kappa_closed_ueV, diameter_nm=r["diameter_nm"], lo=lo,
                     extra_width_meV=extra_width, cutoff_meV=cutoff, p_electrons=p_e, hole_contact=contact,
-                    injector_U_factor=float(p["injector_U_factor"]))
+                    injector_U_factor=float(p["injector_U_factor"]), strongest_only=released)
                 refill = float(src.refill_ps)
                 if not (math.isfinite(refill) and refill > 0.0):
                     _refuse(f"the hole layer gives no finite refill time ({refill!r} ps)")
@@ -520,8 +539,11 @@ class OneWaySolver(Solver):
                 weight = src.line_weight_eff
                 exact_cavity = replace(cavity, g_ueV=cavity.g_ueV * math.sqrt(weight))
                 p_six = [0.0] * 6 + [1.0]
-            if released:                                # fixed shift, corrected by the release model below
-                exact_clock = replace(clock, shift_meV=lr.EXACT_SHIFT_MEV, off_meV=open_gain)
+            if released:                                # the true shift of the opening; model corrections below
+                d = height + barrier
+                shift_open = lr.field_shift_meV(open_gain, d, float(p["dipole_nm"]), float(p["dipole_sign"]),
+                                                float(p["stark_quadratic"]))
+                exact_clock = replace(clock, shift_meV=shift_open, off_meV=open_gain)
             res = osm.run_source(bath, pair, rates, exact_clock, exact_cavity if released else cavity, refill,
                                  p_electrons=p_e, p_holes=p_six if released else p_start,
                                  exact_mixture=p["mixture"] == "exact")
@@ -531,17 +553,14 @@ class OneWaySolver(Solver):
                                                      p_holes=p_six, want_overlap=False).photons)
             photons_release, overlap = photons_exact, float(res.overlap)
             if released:
-                d = height + barrier
                 states = hl.hole_states(float(r["energies"]["U_hh"]), pair.hole_gap_meV, float(height),
                                         *hl.LEVEL_ORDERS[p["level_order"]], eps_r=r["layer"].eps_r)
-                shift_open = lr.field_shift_meV(open_gain, d, float(p["dipole_nm"]), float(p["dipole_sign"]),
-                                                float(p["stark_quadratic"]))
                 photons_release, overlap = lr.release(
                     photons_exact, overlap, states=states, rates=rates, pair=pair, cavity=cavity,
                     B=lr.phonon_factor(em.phonon, T), refill_ps=refill, width_ueV=width_ueV, clock=exact_clock,
                     t_on_ps=r["steps"] * clock.hold_ps, line_weight=weight, level_meV=open_gain,
                     shift_meV=shift_open, contact_tau_ps=None if contact is None else contact.tau_ps,
-                    lever=r["layer"].distance_nm / d)
+                    lever=r["layer"].distance_nm / d, open_ps=float(p["open_ps"]))
             if contact is not None:                             # the electron count of layer_source
                 cnt = osm.Counting(p0=1.0 - src.p1 - src.p2, p1=src.p1, p2=src.p2, g2=src.g2,
                                    mean_photon_time_ps=float("nan"))
@@ -656,6 +675,12 @@ class OneWaySolver(Solver):
                       if contact is not None else "in the exact run")
             notes.append(f"one-way: more than one tenth of the photons are lost inside the cavity ({res.lost_inside:.3f} "
                          f"per cycle against {res.photons:.3f} out, {run_of}); raise drive.Q_closed")
+        if released and (float(p["open_ps"]) > 0.0 or float(p["close_ps"]) > 0.0):
+            window = (f"until {float(p['open_ps']):g} ps after the start of the opening"
+                      if float(p["open_ps"]) > 0.0 else "in the automatic window")
+            notes.append(f"one-way: photons and overlap are counted {window}; the output then closes in "
+                         f"{float(p['close_ps']):g} ps with the gate at the open level, and the light of the closing "
+                         "itself is not counted [A]")
         if bg > 0.0:
             notes.append("one-way: bg_frac: g2 = 1 - rho^2 (1 - g2_signal), rho = 1 - bg_frac; overlap and n_ph are the "
                          "signal-only values [A]")
@@ -750,7 +775,8 @@ class OneWaySolver(Solver):
         if released:
             info["release"] = dict(
                 open_gain_meV=open_gain, field_shift_meV=shift_open, line_weight=weight, six_holes=six,
-                exact_shift_meV=lr.EXACT_SHIFT_MEV, photons_exact=photons_exact, overlap_exact=float(res.overlap),
+                exact_shift_meV=shift_open, open_ps=float(p["open_ps"]), close_ps=float(p["close_ps"]),
+                photons_exact=photons_exact, overlap_exact=float(res.overlap),
                 photons=photons_release, overlap=overlap, stored_hold=release["stored_hold"],
                 last_electron_meV=release["last_electron_meV"], removal_ps=float(p["removal_ps"]))
         extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,

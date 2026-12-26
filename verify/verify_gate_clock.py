@@ -84,10 +84,17 @@ G_ONEWAY = "example-electrical-q200k-ingaasp"
 G_ONEHOLE = "example-electrical-q200k-inas"
 
 
+# the cavity and output the card had when the numbers of section 3 were pinned (before 26 December 2026)
+_OLD_CARD = {"open_rise_ps": 20.0, "leak_ueV": 0.2, "jitter_ps": 0.0, "open_ps": 0.0, "close_ps": 0.0}
+
+
 def ingaasp(T, hold, fill, wait, fill_gain, wait_gain=-25.0, **drive):
-    return example(G_ONEWAY, T, drive={"gate": "real", "hold_ps": hold, "fill_ps": fill, "wait_ps": wait,
-                                       "fill_gain_meV": fill_gain, "wait_gain_meV": wait_gain,
-                                       "f_rep_MHz": 400.0, **drive})      # these long clocks need more than the card's period
+    s = example(G_ONEWAY, T, drive={"gate": "real", "hold_ps": hold, "fill_ps": fill, "wait_ps": wait,
+                                    "fill_gain_meV": fill_gain, "wait_gain_meV": wait_gain,
+                                    "f_rep_MHz": 400.0,      # these long clocks need a period of their own
+                                    **_OLD_CARD, **drive})
+    s["structure"]["params"]["kappa_ueV"] = 90.0
+    return s
 
 
 def inas(T, fill, wait, **drive):
@@ -185,7 +192,7 @@ for name, gate in (("example-electrical-inas", "ideal"), ("example-electrical-in
         check(f"6. {name}: valid run at level 4 of the sampler test at 77 K", bool(s["valid"]) and r["level"] >= 4,
               seen_level)
     elif name in (G_ONEWAY, "example-electrical-inas-gate"):
-        level = 3 if name == G_ONEWAY else 0         # early light through the closed output is counted
+        level = 4 if name == G_ONEWAY else 0         # early light through the closed output is counted
         check(f"6. {name}: valid run at level {level} of the sampler test at 77 K",
               bool(s["valid"]) and r["level"] == level, seen_level)
 check("6. a run without either electrical drive has no gate",
@@ -210,7 +217,7 @@ check("7. InAs 4.2 K with the real gate runs, photons and g2 finite",
       bool(np.isfinite(s["B_first_lens"]) and np.isfinite(s["g2_0"])), f"{s['B_first_lens']:.3f}, g2 {s['g2_0']:.4f}")
 
 CARD = {T: scalars(example(G_ONEWAY, T)) for T in (77, 100, 120, 150, 200, 230)}
-for T, g2, photons in ((77, 0.02064, 0.443), (120, 0.03259, 0.295)):      # the engine's own numbers for the card
+for T, g2, photons in ((77, 0.00600, 0.3027), (120, 0.02448, 0.2264)):      # the engine's own numbers for the card
     s = CARD[T]
     check(f"7. card {T} K, carriers kept in B: g2 {g2} within 0.0003", abs(s["g2_0"] - g2) <= 3e-4, f"{s['g2_0']:.5f}")
     check(f"7. card {T} K, carriers kept in B: photons {photons} within 1 %", abs(s["B_first_lens"] / photons - 1.0) <= 0.01,
@@ -236,10 +243,17 @@ check("7. InAs 130 K, injector loaded in less than a tenth of the cycles: invali
       f"loading {s['onehole']['gate']['loading']:.3f}")
 
 # ------------------------------------------------------------------ 8. electron energies, early light, the barrier, jitter
-def gate_run(name):
-    """Arguments of the gate cycle of a card at 77 K."""
-    scalars(example(name))
+def gate_run(name, spec=None):
+    """Arguments of the gate cycle of a card (or of spec) at 77 K."""
+    scalars(spec or example(name))
     return dict(_LAST)
+
+
+def old_card():
+    """The InGaAsP card as it was before 26 December 2026."""
+    s = example(G_ONEWAY, 77, drive={"hold_ps": 70.0, "f_rep_MHz": 600.0, **_OLD_CARD})
+    s["structure"]["params"]["kappa_ueV"] = 90.0
+    return s
 
 
 def cycle(c, **parts):
@@ -259,7 +273,7 @@ for name, c, old, parts in (
         ("InAs card", INAS, (0.6973926505583395, 0.008935978893558051, 0.700068096752849, 0.343869567236095),
          dict(stored=gc.electron_store(INAS["T"], gc.N_LAYER_NM / dots.distance_nm, 16.0, 16.0, 46.0, 15.0),
               six_index=None, over_barrier=())),
-        ("InGaAsP card", gate_run(G_ONEWAY), (0.9485614452808923, 0.004974263216438906, 0.9371154221728036,
+        ("InGaAsP card of before", gate_run(G_ONEWAY, old_card()), (0.9485614452808923, 0.004974263216438906, 0.9371154221728036,
                                               0.5594418707105302), {})):
     r = cycle(c, leak_ueV=0.0, **parts)
     got = (r.ratio, r.g2, r.loading, r.stored)
@@ -296,7 +310,8 @@ for sigma, value in ((2.0, 0.990), (5.0, 0.952)):
     check(f"8. jitter {sigma:g} ps, rise 50 ps, open output 28 ueV: overlap factor {value} within 0.002",
           abs(got - value) <= 0.002, f"{got:.4f}")
 for name in ("example-electrical-inas-gate", G_ONEWAY):
-    a, b = scalars(example(name)), scalars(example(name, drive={"jitter_ps": 2.0}))
+    a = scalars(example(name, drive={"jitter_ps": 0.0}))
+    b = scalars(example(name, drive={"jitter_ps": 2.0}))
     info = (b.get("onehole") or b.get("oneway"))["gate"]
     check(f"8. {name}: 2 ps of jitter changes the overlap alone, by the packet factor",
           abs(b["hom_I"] / a["hom_I"] - info["jitter_factor"]) <= 1e-12 and 0.9 < info["jitter_factor"] < 0.99
