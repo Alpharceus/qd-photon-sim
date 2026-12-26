@@ -88,8 +88,10 @@ for name in ("example-electrical-inas", "example-electrical-ingaasp", "example-e
     check(f"{name}: evaluated through the engine", r is not None and r["rows"][0]["photons"]["value"] == s["B_first_lens"],
           "no result" if r is None else f"level {r['level']}: photons {s['B_first_lens']:.3f}, overlap {s['hom_I']:.4f}, "
           f"g2 {s['g2_0']:.5f}")
-    if name in ("example-electrical-q200k-inas", "example-electrical-inas-gate"):
+    if name == "example-electrical-q200k-inas":
         check(f"{name}: passes the goal of 4 photons", r is not None and r["passes_goal"])
+    if name == "example-electrical-inas-gate":          # the light that leaves early through the closed output
+        check(f"{name}: passes no row", r is not None and r["level"] == 0)
 
 cw = example("example-pillar-resonant")
 cw["drive"] = {"kind": "cw_resonant", "params": {}}

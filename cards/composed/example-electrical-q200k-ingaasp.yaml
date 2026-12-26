@@ -5,9 +5,11 @@ meta:
   role: composed-example
   label: Electrical source, InGaAsP dot, calculated cavity
   summary: 'The electrical InGaAsP source with a calculated cavity and a real gate voltage. At 77 K, with the present line width of the
-    model, about 0.44 photons per cycle behind the output, an overlap of 0.98 and a g2 of about 0.006 (0.019 if the line moves up when the
-    output opens), without a laser. With a line of 0.5 meV the overlap falls to about 0.91 at this opening voltage, which passes only 2
-    photons; a higher overlap needs a dot whose line moves up when the output opens, and that is not known for this dot. A class example: the
+    model, about 0.44 photons per cycle behind the output, an overlap of 0.97 and a g2 of about 0.021 (0.031 if the line moves up when the
+    output opens), without a laser, which passes 3 photons at once. With a line of 0.5 meV the overlap falls to about 0.88 at this opening
+    voltage, which passes no row of the sampler test; a higher overlap needs a dot whose line moves up when the output opens, and that is
+    not known for this dot. The closed output is taken to leak 0.2 ueV; at 0.1 ueV, with the present line, the source passes 4 photons at
+    once (overlap 0.98, g2 0.013). Nobody has measured that leak. A class example: the
     numbers are calculated, for a device nobody has made, and nobody has reported a 1550 nm dot as narrow as the 11 nm of the model.'
   note: class example built from registry kinds; not a paper reproduction
 design:

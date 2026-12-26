@@ -1373,7 +1373,7 @@ async function waitRun(page, timeout = 120000) {
       await pickExample(page, "example-electrical-q200k-ingaasp");
       const real = await runNow();
       const r = await box();
-      check("sampler test: the InGaAsP example with the real gate passes the goal and does not mention a perfect gate", real.state === "done" && r.shown && r.goal === "true" && real.result?.sampler_check?.gate === "real" && !/perfect gate|false$|null$|undefined/.test(r.text.trim()), `${real.state}: ${real.result?.sampler_check?.gate} ${r.text.slice(0, 80)}`);
+      check("sampler test: the InGaAsP example with the real gate misses the goal by its g2 only and does not mention a perfect gate", real.state === "done" && r.shown && r.goal === "false" && /Boson sampler test: not yet, g\(2\).*0\.02\d*, needs at most 0\.02/.test(r.text.split("Photons at once")[0]) && !/;/.test(r.text.split("Photons at once")[0]) && real.result?.sampler_check?.gate === "real" && !/perfect gate|false$|null$|undefined/.test(r.text.trim()), `${real.state}: ${real.result?.sampler_check?.gate} ${r.text.slice(0, 80)}`);
       await page.$eval(".ws-compose .sampler-box", (e) => e.scrollIntoView({ block: "center" }));
       await settle(page);
       await page.screenshot({ path: path.join(SHOTS, "composer-sampler-real-gate-dark-1440.png") });

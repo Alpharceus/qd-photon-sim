@@ -2,9 +2,14 @@
 
 The drives' own solvers assume a perfect gate: the injector dot A holds exactly its carriers and none hops early. This
 module follows the carriers through the voltage edges of a real gate. It is a master equation on (carriers in A 0..3,
-extra carriers in B 0..2, photons in the closed cavity 0..2) through fill, wait, step and opening, repeated until the
-cycle is periodic [DR]. A carrier is an electron or a hole, depending on the drive. The carriers that B keeps are not
-followed one by one: their number is thermal in each phase. Calculated, nothing measured.
+extra carriers in B 0..2, photons in the closed cavity 0..2, photons that have left the closed output 0..2) through fill,
+wait, step and opening, repeated until the cycle is periodic [DR]. A carrier is an electron or a hole, depending on the
+drive. The carriers that B keeps are not followed one by one: their number is thermal in each phase. Calculated, nothing
+measured.
+
+The closed output leaks: of the loss of the closed cavity the part Dots.leak_ueV goes out through the output. Such light
+is counted from one opening to the next, during fill, wait, step and removal. `early` is the share of it that left in the
+fill and the wait among all light.
 
 Levels are given as the gain of a carrier that hops from A to B (meV): 0 in the step (resonance), positive in the fill
 (A lies above B), negative in the wait. A voltage edge follows E(t) = E_to + (E_from - E_to) exp(-t / RC).
@@ -13,7 +18,8 @@ The open level, the dipole length, a removal phase, the lines of B and the count
 defaults are the module constants and the plain cycle.
 
 Photons per cycle = the drive's ideal photons x ratio, ratio = stored photons of this cycle / stored photons of the same
-cycle with an ideal gate. g2 = 2 P(2) / mean^2 on photons plus carriers in B at the opening.
+cycle with an ideal gate. g2 = 2 P(2) / mean^2 on the photons that left early plus the photons and carriers in B at the
+opening. packet_overlap is the loss of overlap from a timing error of the opening.
 
 Units: meV, ps, nm, K.
 """
@@ -35,9 +41,12 @@ from . import oneway_source as osm
 HBAR = osm.HBAR_MEV                  # meV ps
 KB = osm.KB_MEV                      # meV / K
 
-_NA, _NB, _NM = 4, 3, 3
-_SIZE = _NA * _NB * _NM
-_A, _B, _M = (np.array(v) for v in zip(*[(a, b, m) for a in range(_NA) for b in range(_NB) for m in range(_NM)]))
+_NA, _NB, _NM, _NE = 4, 3, 3, 3
+_BLOCK = _NA * _NB * _NM
+_SIZE = _BLOCK * _NE                  # one block per number of photons that have left the closed output
+_a, _b, _m = (np.array(v) for v in zip(*[(a, b, m) for a in range(_NA) for b in range(_NB) for m in range(_NM)]))
+_A, _B, _M = (np.tile(v, _NE) for v in (_a, _b, _m))
+_E = np.repeat(np.arange(_NE), _BLOCK)
 
 EDGE_RC = 4.0                        # a voltage edge is followed for 4 RC; the step is longer by this than the drive's
 OPEN_GAIN = -20.0                    # [E] meV, level of A against B while the output is open
@@ -59,8 +68,9 @@ N_LAYER = (6e11, 0.045, 5.0, 5.0)             # [E] electron layer that supplies
 N_LAYER_NM = 8.8                              # [E] its distance from B
 WELL_HOLES = (1e11, 0.1, 6.0, 5.0)            # [E] hole layer behind A of the InAs stack
 WELL_HOLES_NM = 4.5                           # [E] its distance from A
-VEH_MEV = 16.0                                # [E] shift of the hop per extra electron of B (InAs)
-_B_ABOVE, _B_NEXT, _B_U8 = 23.0, 23.0, 15.0   # [E] meV, Fermi level above the 6th / 7th electron, 8th - 7th (InAs)
+_B_ABOVE = 23.0                               # [E] meV, Fermi level above the 6th electron (InAs)
+_LATERAL_SHARE = 0.35                         # [E] share of the lateral confinement energy added to the hole depth of A
+_THIRD_U = 0.73                               # [E] charging of the third hole of A over U_A, per other hole
 
 
 def params(defaults):
@@ -92,6 +102,15 @@ def params(defaults):
         "layer_sink": ("1", r"s_{\mathrm{sink}}", 0.0, 10.0,
                        "Share of the energy that the nearby charge layers take up in an early hop: 1 = as calculated, "
                        "0 = switched off."),
+        "seventh_meV": ("meV", r"E_{76}", 40.0, 80.0,
+                        "Energy of the seventh electron of the dot above the sixth: the gap between the p and d shells."),
+        "wait_depth_meV": ("meV", r"E_{\mathrm{depth}}", 20.0, 90.0,
+                           "How far the second hole of the injector lies below the band edge of the emptied layer between "
+                           "fills. The first level is never put less than 60 meV below that edge, so small values give "
+                           "the same result."),
+        "jitter_ps": ("ps", r"\sigma_{t}", 0.0, 20.0,
+                      "Root-mean-square timing error of the opening, independent from cycle to cycle. It lowers the "
+                      "overlap of two photons."),
     }
     out = []
     for name, (value, tag, source) in defaults.items():
@@ -158,14 +177,19 @@ def hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm, extra=None, leng
                          lo_modes=(osm.LOMode(43.0, 0.077), osm.LOMode(30.0, 0.028)))
 
 
-def electron_store(T_K, lever):
+def electron_store(T_K, lever, pull_p_meV, pull_d_meV, seventh_meV, eighth_meV):
     """stored(level) of the InAs stack: (shifts, weights) over 5, 6, 7, 8 electrons in B [DR, E]. lever = distance of
-    the supplying layer from B over the distance from A to B: the electron level of B moves by -lever x level."""
+    the supplying layer from B over the distance from A to B: the electron level of B moves by -lever x level.
+
+    pull_p_meV, pull_d_meV = attraction of the hole in B to a p and to a d electron minus that of the same hole still in
+    A: the hop gains pull_p less with five electrons and pull_d more with each electron above six [DR]. seventh_meV =
+    seventh electron above the sixth, eighth_meV = eighth above the seventh."""
     kT = KB * T_K
-    shifts = VEH_MEV * np.arange(-1.0, 3.0)
+    shifts = np.array([-pull_p_meV, 0.0, pull_d_meV, 2.0 * pull_d_meV])
+    seventh = seventh_meV - _B_ABOVE
 
     def stored(level):
-        E = np.array([-_B_ABOVE, _B_NEXT, _B_NEXT + _B_U8]) - lever * level
+        E = np.array([-_B_ABOVE, seventh, seventh + eighth_meV]) - lever * level
         # log weights: the ratios of neighbouring numbers, exp(-E / kT), overflow at a few kelvin
         log_w = np.concatenate([[0.0], np.cumsum(-E / kT)])
         w = np.exp(log_w - log_w.max())
@@ -185,6 +209,51 @@ def hole_store(pair, T_K, tau_ps, lever):
         return pair.per_hole_meV * (N - 6.0), p
 
     return stored
+
+
+def over_barrier(T_K, energy_meV):
+    """Rate per ps of a thermal escape over a barrier: kT / h x exp(-E / kT) [E: prefactor of transition-state theory]."""
+    kT = KB * T_K
+    return kT / (2.0 * math.pi * HBAR) * math.exp(-max(energy_meV, 0.0) / kT)
+
+
+def over_barrier_rates(T_K, depth_meV, lateral_meV, U_meV, gap_meV):
+    """Rates per ps at which A with 1, 2, 3 holes loses one over the top of the barrier [E]. depth_meV = first hole level
+    of A below the barrier's band edge and lateral_meV its lateral confinement energy, both of the level solver; U_meV =
+    charging energy and gap_meV = s-p gap of A."""
+    first = depth_meV + _LATERAL_SHARE * lateral_meV
+    third = first - gap_meV - 2.0 * _THIRD_U * U_meV
+    return (over_barrier(T_K, first), over_barrier(T_K, first - U_meV), min(over_barrier(T_K, third), 1.0))
+
+
+def packet_overlap(sigma_ps, out_ueV, loss_ueV, rise_ps, dt_ps=0.05):
+    """Mean overlap of two photons whose openings are each moved by a Gaussian timing error of sigma_ps rms [DR]. Wave
+    packet of a stored photon: amplitude sqrt(k_out(t)) exp(-int (k_out + k_loss) dt / 2), the output rising linearly to
+    out_ueV in rise_ps. The overlap at a shift tau is the squared autocorrelation; tau is Gaussian with sigma sqrt(2)."""
+    if not sigma_ps > 0.0:
+        return 1.0
+    k_out, k_loss = out_ueV * 1e-3 / HBAR, loss_ueV * 1e-3 / HBAR
+    n = int(math.ceil((rise_ps + 25.0 / (k_out + k_loss) + 12.0 * sigma_ps) / dt_ps))
+    t = (np.arange(n) + 0.5) * dt_ps
+    ko = k_out * (np.minimum(t / rise_ps, 1.0) if rise_ps > 0.0 else np.ones(n))
+    a = np.sqrt(ko) * np.exp(-0.5 * np.cumsum(ko + k_loss) * dt_ps)
+    a /= math.sqrt(float(a @ a))
+    ac = np.fft.irfft(np.abs(np.fft.rfft(a, 2 * n)) ** 2)[:n]
+    tau = t - 0.5 * dt_ps
+    w = np.exp(-tau**2 / (4.0 * sigma_ps**2))
+    w[0] *= 0.5
+    return float(w @ ac**2 / w.sum())
+
+
+def jitter_note(sigma_ps, out_ueV, loss_ueV, rise_ps):
+    """The note of a result about the timing error of the opening."""
+    if sigma_ps > 0.0:
+        lost = 100.0 * (1.0 - packet_overlap(sigma_ps, out_ueV, loss_ueV, rise_ps))
+        return (f"A timing error of {sigma_ps:g} ps rms on the opening takes {lost:.2g} % of the overlap of two photons; "
+                "it is in the overlap given here.")
+    lost = 100.0 * (1.0 - packet_overlap(2.0, out_ueV, loss_ueV, rise_ps))
+    return (f"The clock is taken as perfect. Two photons lose about {lost:.2g} % of their overlap at 2 ps of timing error "
+            "with this opening.")
 
 
 @dataclass(frozen=True)
@@ -222,6 +291,10 @@ class Dots:
     stored: Callable = field(compare=False)        # stored(level) -> (shifts meV, weights)
     contact: Contact = None
     lifetime_ns: float = 1.0         # radiative lifetime of the dot
+    leak_ueV: float = 0.0            # part of loss_ueV that goes out through the closed output
+    out_ueV: float = None            # open output; None = every photon at the opening counts as leaving
+    over_barrier: tuple = ()         # per ps: A with 1, 2, 3 carriers loses one over the top of the barrier
+    six_index: int = None            # place in stored(level) of the only number of carriers of B that makes light
 
 
 @dataclass(frozen=True)
@@ -245,9 +318,11 @@ class GateResult:
     stored_ideal: float
     at_step: tuple                   # state probabilities at the start of the step (a, b, m), periodic cycle
     at_open: tuple                   # the same at the opening
+    early: float = 0.0               # share of all light that left through the closed output in fill and wait
 
 
 def _idx(a, b, m):
+    """Index in the first block, no photon has left."""
     return (a * _NB + b) * _NM + m
 
 
@@ -310,6 +385,7 @@ class _Cycle:
         life = gate.off_line_life_ns or d.lifetime_ns
         self.lost_per_ps = 1e-3 / life
         self.kc = d.loss_ueV * 1e-3 / HBAR
+        self.kl = min(d.leak_ueV, d.loss_ueV) * 1e-3 / HBAR
         self._channels()
 
     def _channels(self):
@@ -348,59 +424,74 @@ class _Cycle:
                 rate = rate + self.d.line.rate(sign * (E + shift[:, None] + shifts[None, :])) @ p
             _move(G, i, j, w * rate / len(levels))
 
-    def generator(self, levels, contact, *, hops=True, stray=0.0, escape=True):
-        """Generator (per ps) with the rates averaged over the levels."""
-        d, G = self.d, np.zeros((_SIZE, _SIZE))
+    def generator(self, levels, contact, *, hops=True, stray=0.0, escape=True, closed=True):
+        """Generator (per ps) with the rates averaged over the levels. closed: the output is closed, its leak is
+        counted. escape False: no carrier of A is lost over a barrier (the ideal cycle)."""
+        d, G = self.d, np.zeros((_BLOCK, _BLOCK))
         levels = np.atleast_1d(levels)
         if hops:
             self._hops(G, levels)
         if self.line is None:
             det = self.dipole_nm * np.abs(levels) / d.distance_nm
-            feed = float(np.mean(0.25 * (d.g_ueV * 1e-3) ** 2 * d.line_weight
-                                 * (d.optical.rate(det) + d.optical.rate(-det))))
+            per = 0.25 * (d.g_ueV * 1e-3) ** 2 * d.line_weight * (d.optical.rate(det) + d.optical.rate(-det))
         else:                           # every line with its own weight and side: line minus cavity is the gain
             det, weight = self.line(levels)
-            feed = float(np.mean(np.sum(0.5 * (d.g_ueV * 1e-3) ** 2 * weight * d.optical.rate(det), axis=1)))
-        i = np.flatnonzero(_B > 0)
-        _move(G, i, _idx(_A[i], _B[i] - 1, np.minimum(_M[i] + 1, _NM - 1)), _B[i] * feed)
-        _move(G, i, _idx(_A[i], _B[i] - 1, _M[i]), _B[i] * self.lost_per_ps)
-        i = np.flatnonzero(_M > 0)
-        _move(G, i, _idx(_A[i], _B[i], _M[i] - 1), _M[i] * self.kc)
+            per = np.sum(0.5 * (d.g_ueV * 1e-3) ** 2 * weight * d.optical.rate(det), axis=1)
+        if d.six_index is not None:     # [A] the line is in place only with that number; never more than at level 0
+            share = np.array([d.stored(E)[1][d.six_index] for E in levels])
+            per = per * np.minimum(share / d.stored(0.0)[1][d.six_index], 1.0)
+        feed = float(np.mean(per))
+        i = np.flatnonzero(_b > 0)
+        _move(G, i, _idx(_a[i], _b[i] - 1, np.minimum(_m[i] + 1, _NM - 1)), _b[i] * feed)
+        _move(G, i, _idx(_a[i], _b[i] - 1, _m[i]), _b[i] * self.lost_per_ps)
+        i = np.flatnonzero(_m > 0)
+        _move(G, i, _idx(_a[i], _b[i], _m[i] - 1), _m[i] * self.kc)
         if contact is not None:
             rin, rout = (np.array(v) for v in contact)
-            i = np.flatnonzero(_A < _NA - 1)
-            _move(G, i, _idx(_A[i] + 1, _B[i], _M[i]), rin[_A[i]])
-            i = np.flatnonzero(_A > 0)
-            _move(G, i, _idx(_A[i] - 1, _B[i], _M[i]), rout[_A[i]])
+            i = np.flatnonzero(_a < _NA - 1)
+            _move(G, i, _idx(_a[i] + 1, _b[i], _m[i]), rin[_a[i]])
+            i = np.flatnonzero(_a > 0)
+            _move(G, i, _idx(_a[i] - 1, _b[i], _m[i]), rout[_a[i]])
         if escape and self.g.escape_per_ns > 0.0:
-            i = np.flatnonzero(_A > 0)
-            _move(G, i, _idx(_A[i] - 1, _B[i], _M[i]), _A[i] * self.g.escape_per_ns * 1e-3)
+            i = np.flatnonzero(_a > 0)
+            _move(G, i, _idx(_a[i] - 1, _b[i], _m[i]), _a[i] * self.g.escape_per_ns * 1e-3)
+        if escape and d.over_barrier:
+            i = np.flatnonzero(_a > 0)
+            _move(G, i, _idx(_a[i] - 1, _b[i], _m[i]), np.array(d.over_barrier)[_a[i] - 1])
         if stray > 0.0:
-            i = np.flatnonzero(_B < _NB - 1)
-            _move(G, i, _idx(_A[i], _B[i] + 1, _M[i]), stray)
-        return G
+            i = np.flatnonzero(_b < _NB - 1)
+            _move(G, i, _idx(_a[i], _b[i] + 1, _m[i]), stray)
+        full = np.kron(np.eye(_NE), G)
+        if closed and self.kl > 0.0:    # the leaked part of a lost photon also moves to the next block
+            i = np.flatnonzero(_m > 0)
+            j, rate = _idx(_a[i], _b[i], _m[i] - 1), _m[i] * self.kl
+            for e in range(_NE - 1):
+                full[e * _BLOCK + j, e * _BLOCK + i] -= rate
+                full[(e + 1) * _BLOCK + j, e * _BLOCK + i] += rate
+        return full
 
     def edge(self, E_from, E_to, start_ps, length_ps, n):
         """n levels sampled evenly in time on a voltage edge that started start_ps ago."""
         t = start_ps + (np.arange(n) + 0.5) * length_ps / n
         return E_to + (E_from - E_to) * np.exp(-t / self.g.rc_ps)
 
-    def sliced(self, E_from, E_to, length_ps, contact, *, hops=True, stray=0.0):
+    def sliced(self, E_from, E_to, length_ps, contact, *, hops=True, stray=0.0, closed=True):
         """Propagator of a voltage edge, followed in time: the rates are averaged over short slices only."""
         U, t = np.eye(_SIZE), 0.0
         while t < length_ps - 1e-9:
             h = min(_SLICE_PS, length_ps - t)
             levels = self.edge(E_from, E_to, t, h, _SAMPLES)
-            U = expm(self.generator(levels, contact, hops=hops, stray=stray) * h) @ U
+            U = expm(self.generator(levels, contact, hops=hops, stray=stray, closed=closed) * h) @ U
             t += h
         return U
 
-    def phase(self, E_from, E_to, length_ps, contact, stray=0.0):
+    def phase(self, E_from, E_to, length_ps, contact, stray=0.0, closed=True):
         """Propagator of a fill, wait or opening: the voltage edge, then the rest at the phase's level."""
         t_e = min(EDGE_RC * self.g.rc_ps, length_ps)
-        U = self.sliced(E_from, E_to, t_e, contact, hops=self.early, stray=stray)
+        U = self.sliced(E_from, E_to, t_e, contact, hops=self.early, stray=stray, closed=closed)
         if length_ps > t_e:
-            U = expm(self.generator(E_to, contact, hops=self.early, stray=stray) * (length_ps - t_e)) @ U
+            G = self.generator(E_to, contact, hops=self.early, stray=stray, closed=closed)
+            U = expm(G * (length_ps - t_e)) @ U
         return U
 
 
@@ -436,9 +527,9 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
 
     open_gain: level while the output is open. dipole_nm: dipole length of the line of B. line(levels) -> (detunings,
     weights), each of shape (levels, lines), replaces the single line of the dipole and dots.line_weight. removal_ps:
-    after the opening the level returns to the step with the output closed; that light is not counted. photons_only: g2
-    counts the photons in the cavity at the opening, without the carriers left in B (their line is off and they do not
-    emit).
+    after the opening the level returns to the step with the output closed; of its light only what leaks through the closed
+    output is counted. photons_only: g2 counts the photons that left early and those in the cavity at the opening, without
+    the carriers left in B (their line is off and they do not emit).
     """
     for name, value in (("fill_ps", gate.fill_ps), ("rc_ps", gate.rc_ps), ("step_ps", step_ps),
                         ("fill_contact_ps", gate.fill_contact_ps)):
@@ -454,9 +545,10 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
     U_fill = cyc.phase(0.0 if removal_ps > 0.0 else open_gain, E_fill, gate.fill_ps, cyc.fill_con, stray)
     U_wait = cyc.phase(E_fill, E_wait, gate.wait_ps, cyc.wait_con) if gate.wait_ps > 0.0 else np.eye(_SIZE)
     U_step = cyc.sliced(E_wait if gate.wait_ps > 0.0 else E_fill, 0.0, step_ps, cyc.step_con)
-    U_open = cyc.phase(0.0, open_gain, open_ps, cyc.open_con) if open_ps > 0.0 else np.eye(_SIZE)
+    U_open = (cyc.phase(0.0, open_gain, open_ps, cyc.open_con, closed=False) if open_ps > 0.0
+              else np.eye(_SIZE))
 
-    reset = np.zeros((_SIZE, _SIZE))        # the light has left; A keeps its carriers, B those not yet used
+    reset = np.zeros((_SIZE, _SIZE))        # the light has left, its count starts again; A and B keep their carriers
     keep = (np.full(_SIZE, n), 0) if perfect_loading else (_A, _B)      # perfect loading: nothing is carried over
     reset[_idx(*keep, 0), np.arange(_SIZE)] = 1.0
     T_map = reset @ U_open @ U_step @ U_wait @ U_fill
@@ -473,16 +565,19 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
         start /= start.sum()
         at_step = U_wait @ U_fill @ start
     at_open = U_step @ at_step
+    eta = 1.0 if dots.out_ueV is None else dots.out_ueV / (dots.out_ueV + dots.loss_ueV)
+    light = float(at_open @ _E) + eta * float(at_open @ _M)        # leaked since the last opening, and the photon
+    early = float((at_step - start) @ _E) / light if light > 0.0 else 0.0
 
     # the ideal gate has no edge, so its step is the drive's own: the real one is longer by the edge
     ideal = _ideal(cyc, step_ps - EDGE_RC * gate.rc_ps)
     stored, stored_ideal = float(at_open @ _M), float(ideal @ _M)
 
-    K = _M if photons_only else np.minimum(_M + _B, 2)
+    K = np.minimum(_E + _M if photons_only else _E + _M + _B, 2)
     p1, p2 = float(at_open[K == 1].sum()), float(at_open[K == 2].sum())
     mean = p1 + 2.0 * p2
     return GateResult(
         ratio=stored / stored_ideal if stored_ideal > 0.0 else float("nan"),
         g2=2.0 * p2 / mean**2 if mean > 0.0 else float("nan"),
         loading=float(at_step[_A == n].sum()), stored=stored, stored_ideal=stored_ideal,
-        at_step=tuple(float(v) for v in at_step), at_open=tuple(float(v) for v in at_open))
+        at_step=tuple(float(v) for v in at_step), at_open=tuple(float(v) for v in at_open), early=max(early, 0.0))

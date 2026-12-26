@@ -74,7 +74,8 @@ _PARAM_NAMES = ("drain", "edge_meV", "fill_ps", "layer_patch_nm", "set_ps", "ref
                 "noise_cutoff_meV", "leak_ueV", "open_rise_ps", "shift_meV", "shift_ps", "hole_contact_ns", "mixture",
                 "reservoir", "depletion_meV", "well_density_cm2", "offset_meV", "gate", "wait_ps", "gate_rc_ps",
                 "fill_gain_meV", "wait_gain_meV", "fill_contact_ps", "escape_per_ns", "off_line_life_ns", "layer_sink",
-                "open_gain_meV", "dipole_nm", "dipole_sign", "stark_quadratic", "removal_ps", "injector_diameter_nm")
+                "open_gain_meV", "dipole_nm", "dipole_sign", "stark_quadratic", "removal_ps", "injector_diameter_nm",
+                "jitter_ps")
 _GATE_DEFAULTS = {          # used only with gate = "real"
     "gate": ("ideal", "A", "the gate assumed by the one-way source model [A]"),
     "wait_ps": (0.0, "A", "clock found with the cycle calculation at 77 K [A]"),
@@ -85,6 +86,7 @@ _GATE_DEFAULTS = {          # used only with gate = "real"
     "escape_per_ns": (0.0, "DR", "the reservoir's own rates already take the carrier back [DR]"),
     "off_line_life_ns": (0.0, "A", "0 takes the dot's radiative lifetime [A]"),
     "layer_sink": (1.0, "DR", "hole layer and gate electrons as calculated [DR]"),
+    "jitter_ps": (0.0, "A", "0 takes the clock as perfect [A]"),
 }
 _DGAP_MEV = 33.6                               # [E] injector electron p above the dot's p, relative to the s levels
 _STORE_CONTACT_PS = 10.0                       # [A] hole contact used for the thermal holes of B when the contact is off
@@ -403,6 +405,7 @@ def _gate_cycle(r, p, em, T, line_weight, rest_fermi, step_ps, open_ps, release=
         optical=osm.hop_rates(em.phonon, T, r["linewidth_ueV"], 0.1, cutoff, phonon_factor=1.0),
         g_ueV=cavity.g_ueV, line_weight=line_weight, loss_ueV=cavity.kappa_int_ueV, distance_nm=d,
         stored=gc.hole_store(pair, T, contact_ps, centre / d),
+        leak_ueV=cavity.kappa_closed_ueV, out_ueV=cavity.kappa_out_ueV,
         contact=gc.Contact(fill_fermi_meV=ir.fermi_level_meV(density, mass, T), rest_fermi_meV=rest_fermi,
                            lever=(gc.GATE_ELECTRONS_NM - 0.5 * gc.GATE_ELECTRONS[2]) / d,
                            offset_meV=gc.GATE_CONFINEMENT_MEV),
@@ -582,6 +585,10 @@ class OneWaySolver(Solver):
             photons *= real.ratio
             # released: the perfect gate's second photons come on top of those of the gate cycle
             g2_sig = min(g2_sig + real.g2, 1.0) if released else max(g2_sig, real.g2)
+            jitter = float(p["jitter_ps"])
+            wave = (cavity.kappa_out_ueV, cavity.kappa_int_ueV, clock.open_rise_ps)
+            packet = gc.packet_overlap(jitter, *wave)
+            overlap *= (1.0 - real.early) ** 2 * packet         # [A] early light is fully distinguishable
         bg = float(plan.inputs.get("bg_frac", 0.0) or 0.0)
         g2 = 1.0 - (1.0 - bg) ** 2 * (1.0 - g2_sig) if bg > 0.0 else g2_sig
 
@@ -657,6 +664,9 @@ class OneWaySolver(Solver):
             notes.append(f"one-way: real gate: {real.ratio:.3f} of the photons of a perfect gate; the injector holds "
                          f"its {r['electrons']} electrons at the step in {real.loading:.3f} of the cycles; g2 "
                          f"{real.g2:.3g} counts electrons that hopped early")
+            notes.append(f"one-way: real gate: {real.early:.3f} of the light leaves through the closed output during "
+                         "fill and wait; g2 counts it and the overlap is multiplied by (1 - that share)^2")
+            notes.append("one-way: " + gc.jitter_note(jitter, *wave))
 
         reasons = []
         if layered and cavity.kappa_int_ueV < r["absorption_ueV"]:
@@ -735,7 +745,8 @@ class OneWaySolver(Solver):
             loss_ueV=cavity.kappa_int_ueV, leak_ueV=cavity.kappa_closed_ueV, mixture=p["mixture"])
         if real is not None:
             info["gate"] = dict(ratio=real.ratio, loading=real.loading, g2=real.g2, stored=real.stored,
-                                stored_ideal=real.stored_ideal, step_ps=step_real)
+                                stored_ideal=real.stored_ideal, step_ps=step_real, early=real.early,
+                                jitter_factor=packet)
         if released:
             info["release"] = dict(
                 open_gain_meV=open_gain, field_shift_meV=shift_open, line_weight=weight, six_holes=six,
