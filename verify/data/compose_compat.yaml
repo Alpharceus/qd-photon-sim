@@ -209,6 +209,14 @@ dead_control:
     drive.electrical_one_hole.electron_leak_per_ns: {drive.gate: real}
     drive.electrical_one_hole.gate_donors_cm2: {drive.gate: real}
     drive.electrical_one_hole.electron_lever: {drive.gate: real}
+    # the calculated balance of the levels: computed with the real gate; its inputs move the cycle only when it is used
+    drive.electrical_one_way.pair_levels: {drive.gate: real}
+    drive.electrical_one_way.counter_field_kVcm: {drive.gate: real, drive.pair_levels: calculated}
+    drive.electrical_one_way.barrier_sheet_cm2: {drive.gate: real, drive.pair_levels: calculated}
+    drive.electrical_one_way.injector_depth_meV: {drive.gate: real, drive.pair_levels: calculated}
+    drive.electrical_one_hole.pair_levels: {drive.gate: real}
+    drive.electrical_one_hole.counter_field_kVcm: {drive.gate: real, drive.pair_levels: calculated}
+    drive.electrical_one_hole.barrier_sheet_cm2: {drive.gate: real, drive.pair_levels: calculated}
   # extra values to try for a parameter BEFORE the generic grid (the grid is lo..hi of the ParamSpec). A parameter that acts only in a narrow
   # regime of its own range names that regime here; the generic candidates are still tried afterwards.
   candidates:

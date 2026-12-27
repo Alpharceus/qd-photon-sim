@@ -829,7 +829,7 @@ class Release:
 
 def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm, lever, dipole_nm, wings,
                  wait_gain_meV, rc_ps, open_gain_meV, tail_ps, open_ps=0.0, close_ps=0.0, removal_gain_meV=0.0,
-                 dt_ps=1.0, all_states=True) -> Release:
+                 dt_ps=1.0, all_states=True, step_gain_meV=0.0) -> Release:
     """Release of the photon with the gate followed in time (6 terms of the late-light calculation of 26 Dec 2026) [DR].
 
     The gate level E(t), the gain of a hole that hops from A to B [meV], starts at wait_gain_meV, goes to 0 at the start
@@ -844,13 +844,15 @@ def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm
     tail_ps after the ramp plus step.removal_ps. open_ps > 0 (time from the start of the opening until the output
     starts to close, at least the rise): it closes in close_ps with the gate at the open level, then the removal of
     step.removal_ps runs with the output closed, and the cycle ends.
+    step_gain_meV: level of the step instead of 0 (the levels of the two dots do not line up).
     all_states False (for tests): the states of the step only, and the hop at +-E(t) with its Lorentzian share at E = 0.
     """
     for name, value in (("step_ps", step_ps), ("dt_ps", dt_ps), ("rc_ps", rc_ps), ("distance_nm", distance_nm),
                         ("tail_ps", tail_ps)):
         _positive(name, value)
     for name, value in (("wait_gain_meV", wait_gain_meV), ("open_gain_meV", open_gain_meV),
-                        ("removal_gain_meV", removal_gain_meV), ("lever", lever), ("dipole_nm", dipole_nm)):
+                        ("removal_gain_meV", removal_gain_meV), ("step_gain_meV", step_gain_meV), ("lever", lever),
+                        ("dipole_nm", dipole_nm)):
         _finite(name, value)
     _nonneg("open_ps", open_ps)
     _nonneg("close_ps", close_ps)
@@ -926,7 +928,7 @@ def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm
         E = np.zeros(N)
         e, previous = wait_gain_meV, 0.0
         for j in range(N):
-            target = 0.0 if t[j] < step_ps else (open_gain_meV if t[j] < t_removal else removal_gain_meV)
+            target = step_gain_meV if t[j] < step_ps else (open_gain_meV if t[j] < t_removal else removal_gain_meV)
             e = target + (e - target) * math.exp(-(t[j] - previous) / rc_ps)
             previous, E[j] = t[j], e
 

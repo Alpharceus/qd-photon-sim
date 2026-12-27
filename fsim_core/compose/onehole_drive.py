@@ -28,6 +28,7 @@ from .. import gate_clock as gc
 from .. import injector_reservoir as ir
 from .. import onehole_source as oh
 from .. import oneway_source as osm
+from .. import pair_alignment as pa
 from .. import swept_cavity as sc
 from .. import turnstile as ts
 from ..lindblad import HBAR_MEV_NS
@@ -60,13 +61,15 @@ _WIDE_LINE_UEV = 400.0                         # [DR] above it the overlap of th
 _MAX_DETUNING_UEV = 2000.0                     # [A] checked against a second program up to here
 _MAX_FEWER = 0.05                              # [A] two stored: share of dots without an s electron, which take light back
 _LATE_ROUNDING = 1e-4                          # [A: numerical] a late-light share above -this counts as zero
+_PAIR_NOTE_MEV = 5.0                           # [A] a calculated gap of the levels above this is named in a note
 _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm", "hop_ps", "contact_ps", "relax_ps",
                 "extra_width_meV", "lens_share", "hole_gap_factor", "fermi_offset_meV", "step_ps", "hold_ps",
                 "removal_ps", "depletion_meV", "auger_ps", "Q_closed", "leak_ueV", "open_rise_ps", "f_rep_MHz",
                 "gate", "fill_ps", "wait_ps", "gate_rc_ps", "fill_gain_meV", "wait_gain_meV", "fill_contact_ps",
                 "escape_per_ns", "off_line_life_ns", "layer_sink", "seventh_meV", "wait_depth_meV", "jitter_ps",
                 "open_gain_meV", "open_ps", "close_ps", "removal_gain_meV", "donors_cm2", "dipole_nm",
-                "electron_leak_per_ns", "gate_donors_cm2", "electron_lever")
+                "electron_leak_per_ns", "gate_donors_cm2", "electron_lever",
+                "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2")
 _GATE_DEFAULTS = {          # used only with gate = "real"
     "gate": ("ideal", "A", "the gate assumed by the one-hole source model [A]"),
     "fill_ps": (1300.0, "A", "clock found with the cycle calculation at 77 K [A]"),
@@ -191,6 +194,16 @@ def params() -> list:
            "How far the electron level of the dot moves per meV of the gate level. 0 = the distance of the supplying "
            "layer from the dot over the distance between the dots; the solved gate stack gives 1.14.", lo=0.0, hi=2.0,
            tag="DR", source="solved gate stack of the design notes [DR]", visible_if={"gate": ["real"]}),
+        _P("pair_levels", "", "assumed", r"\mathrm{align}",
+           "Whether the hole levels of the two dots line up at the step: taken for granted (assumed), or the gap that a "
+           "simple balance of the charges and the field gives is used in the gate cycle (calculated).",
+           choices=("assumed", "calculated"), visible_if={"gate": ["real"]}),
+        _P("counter_field_kVcm", "kV/cm", 7.1, r"F_{\mathrm{c}}",
+           "Field at the dots during the step that pulls the hole back to the injector.", lo=0.0, hi=250.0, tag="DR",
+           source="field of the solved gate stack at the step [DR]", visible_if={"gate": ["real"]}),
+        _P("barrier_sheet_cm2", "cm^-2", 0.0, r"N_{\mathrm s}",
+           "Ionised dopants in the thin barrier between the injector and the layer that fills it; their field adds to "
+           "the counter field.", lo=0.0, hi=2e12, visible_if={"gate": ["real"]}),
     ]
 
 
@@ -375,7 +388,7 @@ def _lever(p, g):
     return float(p["electron_lever"]) or gc.N_LAYER_NM / g.distance_nm
 
 
-def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0):
+def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=0.0):
     """(gate_clock.run, hop line) for this device: hole line with the two charge layers of the stack, thermal electrons
     of B. removal_ps: the gate_clock removal phase, at removal_gain_meV, after the open output (used when the output
     closes)."""
@@ -414,7 +427,7 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0):
                    off_line_life_ns=float(p["off_line_life_ns"]))
     return gc.run(dots, gate, T, step_ps, open_ps, open_gain=float(p["open_gain_meV"]),
                   dipole_nm=float(p["dipole_nm"]), removal_ps=removal_ps,
-                  removal_gain=float(p["removal_gain_meV"])), dots.line
+                  removal_gain=float(p["removal_gain_meV"]), step_gain=step_gain), dots.line
 
 
 # ------------------------------------------------------------------ solver
@@ -530,9 +543,14 @@ class OneHoleSolver(Solver):
         tail = _WINDOW * sc.HBAR / (out + loss)
         # the removal cannot start before the step has ended, even if a negative hold has the light out earlier
         cycle_ps = _FILL_PS + load_ps + res.step_ps + max(hold, -(rise + tail)) + rise + tail + removal
-        real = release = None
+        real = release = align = None
+        step_gain = 0.0
         fewer = 0.0
         if real_gate:
+            align = pa.hole_hop(g, em.solved.energies["B_h"], float(p["counter_field_kVcm"]),
+                                float(p["barrier_sheet_cm2"]))
+            if p["pair_levels"] == "calculated":
+                step_gain = align.mismatch_meV
             # the open level moves the contact's Fermi level and can take stored electrons out of the dot
             fewer = oh.fewer_electrons(dot, step, T, res.fermi_offset_meV + lever * open_gain)
             if dot.stored == 2 and fewer > _MAX_FEWER:
@@ -548,16 +566,18 @@ class OneHoleSolver(Solver):
                 gate_removal = 0.0
             cycle_ps = float(p["fill_ps"]) + float(p["wait_ps"]) + step_real + open_ps + gate_removal
             try:
-                real, hop_line = _gate_cycle(r, p, em, rt, T, z, step_real, open_ps, gate_removal)
+                real, hop_line = _gate_cycle(r, p, em, rt, T, z, step_real, open_ps, gate_removal, step_gain)
                 release = oh.real_release(
                     dot, replace(contact, fermi_offset_meV=res.fermi_offset_meV, leak_per_ns=electron_leak), step,
                     storage, T, step_real, line=hop_line, distance_nm=g.distance_nm, lever=lever,
                     dipole_nm=float(p["dipole_nm"]), wings=oh.phonon_wings(em.phonon, T),
                     # without a wait the step starts from the fill level, as in the gate cycle
                     wait_gain_meV=float(p["wait_gain_meV" if float(p["wait_ps"]) > 0.0 else "fill_gain_meV"]), rc_ps=float(p["gate_rc_ps"]), open_gain_meV=open_gain,
-                    tail_ps=tail, open_ps=window, close_ps=closing, removal_gain_meV=removal_gain)
+                    tail_ps=tail, open_ps=window, close_ps=closing, removal_gain_meV=removal_gain, step_gain_meV=step_gain)
             except ValueError as exc:
                 _refuse(f"the real gate cannot be computed: {exc}")
+            if not (math.isfinite(real.ratio) and math.isfinite(real.g2) and math.isfinite(release.light)):
+                _refuse(f"the gate cycle stores nothing with the step {step_gain:.3g} meV off resonance")
             if release.late < -_LATE_ROUNDING:
                 _refuse(f"the dot takes back more of the stored photon after the step ({-release.late:.2g} of the light, "
                         "net) than it makes late: at this open level the s electron that blocks reabsorption is often "
@@ -577,6 +597,8 @@ class OneHoleSolver(Solver):
                 nxt = release.photon_shut * leak / (leak + loss) / light
             # [A] early light and the light of the next cycle are fully distinguishable
             overlap = release.overlap * (1.0 - real.early - nxt) ** 2 * packet
+            if step_gain != 0.0 and g2_sig >= 1.0:       # no single photons: there is no overlap of two of them
+                overlap = 0.0
         pause = (f"pause {hold:g} ps" if hold >= 0.0 else
                  f"opening started {-hold:g} ps before the end of the step")
         period_ps = 1e6 / float(plan.f_rep_MHz)
@@ -687,6 +709,13 @@ class OneHoleSolver(Solver):
                              "(compared with the exact phonon calculation it is 0.02 too high at 0.5 meV and 0.09 at "
                              "1.2 meV)")
             notes.append("one-hole: " + gc.jitter_note(jitter, out, loss, rise))
+            if p["pair_levels"] == "calculated":
+                notes.append(f"one-hole: real gate: step level {step_gain:.3g} meV off resonance from the calculated "
+                             "balance")
+            elif abs(align.mismatch_meV) > _PAIR_NOTE_MEV:
+                notes.append("one-hole: the levels of the two dots are taken to line up at the step; for these dots and "
+                             f"this field a simple balance finds them {abs(align.mismatch_meV):.3g} meV apart (error "
+                             f"about {pa.ERROR_MEV:g} meV)")
             if donors > 0.0 and gate_donors == 0.0:
                 left_open = gc.layer_electrons(donors, open_gain, g.distance_nm)
                 notes.append(f"one-hole: doped layer behind the dots: {left_open:.2g} electrons per cm2 are left while the "
@@ -741,6 +770,9 @@ class OneHoleSolver(Solver):
         if n == 2 and g.L1 < 3.0 * g.hop_width_meV:
             reasons.append(f"one-hole: L1 = {g.L1:.3g} meV is below three hop widths "
                            f"({3.0 * g.hop_width_meV:.3g} meV): the second hole is not locked out")
+        if step_gain != 0.0 and g2_sig >= 1.0:
+            reasons.append(f"one-hole: with the step {step_gain:.3g} meV off resonance this is no single-photon source "
+                           f"(g2 {g2_sig:.3g}); the overlap is given as 0")
         wide = materials.width_note(r["material_kind"], r.get("gamma_T_model"), T)
         if wide:
             notes.append("one-hole: " + wide)
@@ -785,6 +817,8 @@ class OneHoleSolver(Solver):
                 info["gate"]["gate_layer_electrons_cm2"] = gc.gate_layer_electrons(gate_donors, open_gain, g.distance_nm)
             if donors > 0.0 or gate_donors > 0.0:
                 info["gate"]["layer_rc_ps"] = gc.gate_time_ps(open_gain, g.distance_nm, donors, gate_donors)
+            info.update(pair_mismatch_meV=align.mismatch_meV, pair_needed_field_kVcm=align.needed_field_kVcm,
+                        pair_needed_sheet_cm2=align.needed_sheet_cm2)
         extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,
                  "phonon_note": f"phonons: inside the solver they weaken the dot-cavity coupling (factor {z:.2f} on its "
                                 "square) and shape the resonance of the hop; no separate HOM or efficiency factor is "

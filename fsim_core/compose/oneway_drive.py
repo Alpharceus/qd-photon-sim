@@ -43,6 +43,7 @@ from .. import injector_reservoir as ir
 from .. import line_release as lr
 from .. import oneway_cavity as ow
 from .. import oneway_source as osm
+from .. import pair_alignment as pa
 from .. import swept_cavity as sc
 from .. import turnstile as ts
 from ..lindblad import HBAR_MEV_NS
@@ -77,7 +78,8 @@ _PARAM_NAMES = ("drain", "edge_meV", "fill_ps", "layer_patch_nm", "set_ps", "ref
                 "fill_gain_meV", "wait_gain_meV", "fill_contact_ps", "escape_per_ns", "off_line_life_ns", "layer_sink",
                 "tilt_loss",
                 "open_gain_meV", "dipole_nm", "dipole_sign", "stark_quadratic", "removal_ps", "injector_diameter_nm",
-                "jitter_ps", "open_ps", "close_ps")
+                "jitter_ps", "open_ps", "close_ps", "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2",
+                "injector_depth_meV")
 _GATE_DEFAULTS = {          # used only with gate = "real"
     "gate": ("ideal", "A", "the gate assumed by the one-way source model [A]"),
     "wait_ps": (0.0, "A", "clock found with the cycle calculation at 77 K [A]"),
@@ -96,6 +98,7 @@ _STORE_CONTACT_PS = 10.0                       # [A] hole contact used for the t
 _HOLE_GAP_KT = 5.0                             # [DR] below this hole s-p gap over k_B T the holes spread over many lines
 _LINE_OFF_MEV = 3.0                            # [DR] a line moved this far by the open level: carriers in B do not emit
 _EDGE_KT = 4.0                                 # [DR] the injector's last electron must lie this far below the layer edge
+_PAIR_NOTE_MEV = 5.0                           # [A] a calculated gap of the levels above this is named in a note
 
 
 # ------------------------------------------------------------------ parameters
@@ -227,6 +230,20 @@ def params() -> list:
         _P("mixture", "", "quick", r"\mathrm{mixture}",
            "Overlap from the most likely charge numbers (quick) or from the full mixture of starts (exact).",
            choices=("quick", "exact")),
+        _P("pair_levels", "", "assumed", r"\mathrm{align}",
+           "Whether the electron levels of the two dots line up at the step: taken for granted (assumed), or the gap that "
+           "a simple balance of the charges and the field gives is used in the gate cycle (calculated).",
+           choices=("assumed", "calculated"), visible_if={"gate": ["real"]}),
+        ParamSpec("counter_field_kVcm", "kV/cm", 18.0, lo=0.0, hi=250.0, scale="lin", tag="DR",
+                  source="field of the solved gate stack at the step [DR]",
+                  help="Field at the dots during the step that pulls the electron back to the injector.",
+                  tex=r"F_{\mathrm{c}}", sweepable=True, visible_if={"gate": ["real"]}),
+        _P("barrier_sheet_cm2", "cm^-2", 0.0, r"N_{\mathrm s}",
+           "Ionised dopants in the thin barrier between the injector and the layer that fills it; their field adds to "
+           "the counter field.", lo=0.0, hi=2e12, visible_if={"gate": ["real"]}),
+        _P("injector_depth_meV", "meV", 0.0, r"E_{\mathrm{dA}}",
+           "How much deeper the injector binds its electron than the dot; 0 for two equal dots.", lo=-50.0, hi=200.0,
+           visible_if={"gate": ["real"]}),
     ] + gc.params(_GATE_DEFAULTS)
 
 
@@ -394,7 +411,7 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, height_nm=N
 
 
 # ------------------------------------------------------------------ the real gate
-def _gate_cycle(r, p, em, T, line_weight, rest_fermi, step_ps, open_ps, release=None):
+def _gate_cycle(r, p, em, T, line_weight, rest_fermi, step_ps, open_ps, release=None, step_gain=0.0):
     """gate_clock.run for this device: hop line with the hole layer and the gate electrons, thermal holes of B.
     rest_fermi = Fermi level of the reservoir outside the fill; the injector level follows the gate.
     release (hole layer only) = dict(states, hold_ps, stored_hold): the open level, the lines of B, the removal phase
@@ -441,7 +458,7 @@ def _gate_cycle(r, p, em, T, line_weight, rest_fermi, step_ps, open_ps, release=
                    fill_contact_ps=float(p["fill_contact_ps"]), escape_per_ns=float(p["escape_per_ns"]),
                    off_line_life_ns=float(p["off_line_life_ns"]), tilt_loss=float(p["tilt_loss"]))
     if release is None:
-        return gc.run(dots, gate, T, step_ps, open_ps)
+        return gc.run(dots, gate, T, step_ps, open_ps, step_gain=step_gain)
     if r["injector"] is not None:                       # A of another width; the hop into B keeps B's gap
         pair_A, B_e_A = r["injector"]
         try:
@@ -457,7 +474,7 @@ def _gate_cycle(r, p, em, T, line_weight, rest_fermi, step_ps, open_ps, release=
     dots, _, release["feed_missed"] = gc.calibrate_feed(dots, gate, T, release["hold_ps"], release["stored_hold"],
                                                         line=line_of)
     real = gc.run(dots, gate, T, step_ps, open_ps, open_gain=float(p["open_gain_meV"]), line=line_of,
-                  removal_ps=float(p["removal_ps"]),
+                  removal_ps=float(p["removal_ps"]), step_gain=step_gain,
                   # carriers left in B count as second photons unless the open level has moved their line well off
                   photons_only=abs(lr.field_shift_meV(float(p["open_gain_meV"]), d, float(p["dipole_nm"]),
                                                       float(p["dipole_sign"]),
@@ -598,8 +615,15 @@ class OneWaySolver(Solver):
         if r_in > 0.0 and mean > 0.0:
             g2_sig = (cnt.g2 * (cnt.p1 + 2.0 * cnt.p2) ** 2 + 2.0 * r_in * cnt.p1) / mean**2
         F_counted = (p1 + 4.0 * p2 - mean**2) / mean if mean > 0.0 else float("nan")
-        real = release = None
+        real = release = align = None
+        step_gain = 0.0
         if p["gate"] == "real":
+            align = pa.electron_hop(
+                pair, height + barrier, float(p["counter_field_kVcm"]), float(p["barrier_sheet_cm2"]),
+                electrons=r["electrons"], injector_depth_meV=float(p["injector_depth_meV"]),
+                injector_pair=None if r["injector"] is None else r["injector"][0])
+            if p["pair_levels"] == "calculated":
+                step_gain = align.mismatch_meV
             step_real = r["steps"] * clock.hold_ps + gc.EDGE_RC * float(p["gate_rc_ps"])
             open_ps = max(r["cycle_ps"] - float(p["fill_ps"]) - float(p["wait_ps"]) - step_real
                           - (float(p["removal_ps"]) if released else 0.0), 0.0)
@@ -608,12 +632,17 @@ class OneWaySolver(Solver):
                 release = {"states": states, "hold_ps": hold,
                            "stored_hold": float(np.interp(hold, res.t_ps, res.p_photon))}
             try:
-                real = _gate_cycle(r, p, em, T, weight if layered else 1.0, fermi, step_real, open_ps, release)
+                real = _gate_cycle(r, p, em, T, weight if layered else 1.0, fermi, step_real, open_ps, release, step_gain)
             except ValueError as exc:
                 _refuse(f"the real gate cannot be computed: {exc}")
+            if not (math.isfinite(real.ratio) and math.isfinite(real.g2)):
+                _refuse(f"the gate cycle stores nothing with the step {step_gain:.3g} meV off resonance")
             photons *= real.ratio
             # released: the perfect gate's second photons come on top of those of the gate cycle
-            g2_sig = min(g2_sig + real.g2, 1.0) if released else max(g2_sig, real.g2)
+            summed = g2_sig + real.g2
+            g2_sig = min(summed, 1.0) if released else max(g2_sig, real.g2)
+            if step_gain != 0.0 and released and summed >= 1.0:      # not capped: at exactly 1 the corrected overlap
+                g2_sig = summed                                      # of the engine divides by zero
             jitter = float(p["jitter_ps"])
             wave = (cavity.kappa_out_ueV, cavity.kappa_int_ueV, clock.open_rise_ps)
             packet = gc.packet_overlap(jitter, *wave)
@@ -627,6 +656,8 @@ class OneWaySolver(Solver):
                     nxt = float(res.p_photon[-1]) * leak / (leak + loss) / photons_exact
             # [A] early light, light of the removal and of a next cycle are fully distinguishable
             overlap *= (1.0 - real.early - real.removal - nxt) ** 2 * packet
+            if step_gain != 0.0 and g2_sig >= 1.0:
+                overlap = 0.0
         bg = float(plan.inputs.get("bg_frac", 0.0) or 0.0)
         g2 = 1.0 - (1.0 - bg) ** 2 * (1.0 - g2_sig) if bg > 0.0 else g2_sig
 
@@ -725,6 +756,13 @@ class OneWaySolver(Solver):
                 notes.append(f"one-way: real gate: {real.removal:.2g} of the light leaves through the closed output in "
                              "the removal; g2 counts it and the overlap counts it with the early light")
             notes.append("one-way: " + gc.jitter_note(jitter, *wave))
+            if p["pair_levels"] == "calculated":
+                notes.append(f"one-way: real gate: step level {step_gain:.3g} meV off resonance from the calculated "
+                             "balance")
+            elif abs(align.mismatch_meV) > _PAIR_NOTE_MEV:
+                notes.append("one-way: the levels of the two dots are taken to line up at the step; for these dots and "
+                             f"this field a simple balance finds them {abs(align.mismatch_meV):.3g} meV apart (error "
+                             f"about {pa.ERROR_MEV:g} meV)")
             if r["electrons"] == 2 and real.tilt_share > 0.05:
                 notes.append(f"one-way: real gate: the injector loses its second electron through the tilted gate layer "
                              f"during the wait, in {real.tilt_wait_ps:.3g} ps at {float(p['wait_gain_meV']):g} meV; "
@@ -769,6 +807,9 @@ class OneWaySolver(Solver):
                 notes.append(f"one-way: the injector keeps its second electron badly: at the step it lies "
                              f"{release['last_electron_meV']:.3g} meV from the edge of the gate layer, less than "
                              f"{_EDGE_KT * kT:.3g} meV below it; a narrower injector dot holds it better")
+        if step_gain != 0.0 and g2_sig >= 1.0:
+            reasons.append(f"one-way: with the step {step_gain:.3g} meV off resonance this is no single-photon source "
+                           f"(g2 {g2_sig:.3g}); the overlap is given as 0")
         wide = materials.width_note(r["material_kind"], r["gamma_T_model"], T)
         if wide:
             notes.append("one-way: " + wide)
@@ -810,6 +851,8 @@ class OneWaySolver(Solver):
             info["gate"] = dict(ratio=real.ratio, loading=real.loading, g2=real.g2, stored=real.stored,
                                 stored_ideal=real.stored_ideal, step_ps=step_real, early=real.early,
                                 jitter_factor=packet, removal=real.removal)
+            info.update(pair_mismatch_meV=align.mismatch_meV, pair_needed_field_kVcm=align.needed_field_kVcm,
+                        pair_needed_sheet_cm2=align.needed_sheet_cm2)
         if released:
             info["release"] = dict(
                 open_gain_meV=open_gain, field_shift_meV=shift_open, line_weight=weight, six_holes=six,
