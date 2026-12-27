@@ -8,8 +8,9 @@ absorbed again; then the clock opens the output
 one electron per cycle). The contact, relaxation and hop times are assumptions.
 
 Not included: exchange fine structure of the open shells beyond the line list, a second hole's own light, spin
-memory, and charge states far from the full shells (no s electron; for six stored electrons fewer than two p or more
-than two d electrons; for two stored electrons more than two p electrons).
+memory, and more than two d electrons (for two stored electrons more than two p electrons). The step (run, best, overlap)
+also leaves out dots without an s electron and, with six stored, with fewer than two p electrons; real_release holds
+them all, because the open level of the gate takes electrons out of the dot.
 
 States [DR]: (place of the hole, n_s, n_p, n_d). Places: "A" (still in the injector), "s" (s shell of B), "x" (excited
 shell of B), "g" (gone, photon in the cavity). One coherence rho_sg between "s" with the target configuration c0 and
@@ -48,6 +49,8 @@ _A, _S, _X, _G = 0, 1, 2, 3                  # places of the hole
 _PAIR = {4: (19 / 32 - 3 / 64, 77 / 128 - 23 / 256, 0.5712890625 - 0.1025390625 / 3),    # sd, pd, dd
          6: (9 / 16, 33 / 64, 163 / 320)}
 _SS, _SP, _PP = 1.0, 5 / 8, 5 / 8
+_ONE_S = (0.5, 2.0)     # [DR] weights (emission, absorption) of a line whose dot has one s electron before the light: that
+#                         electron has the spin the hole needs half of the time; without s electrons either spin pair can form
 
 
 def _finite(name, value):
@@ -208,7 +211,8 @@ def _energy(dot, step, c, place):
 class _Model:
     """Configurations and the classical rates of one dot, contact and hop; `matrix` adds light and coherence."""
 
-    def __init__(self, dot, contact, step, storage, T_K):
+    def __init__(self, dot, contact, step, storage, T_K, all_states=False):
+        """all_states: every number of s electrons (0 to 2) and, with six stored, of p electrons (0 to 4)."""
         for name, value, cls in (("dot", dot, StoredDot), ("contact", contact, ElectronContact),
                                  ("step", step, HoleStep), ("storage", storage, Storage)):
             if not isinstance(value, cls):
@@ -218,7 +222,9 @@ class _Model:
         kT = KB * T_K
         six = dot.stored == 6
         self.places = (2, 4, dot.d_places)
-        self.configs = list(product((1, 2), (2, 3, 4) if six else (0, 1, 2), (0, 1, 2) if six else (0,)))
+        s_shell = (0, 1, 2) if all_states else (1, 2)
+        p_shell = (0, 1, 2) if not six else (0, 1, 2, 3, 4) if all_states else (2, 3, 4)
+        self.configs = list(product(s_shell, p_shell, (0, 1, 2) if six else (0,)))
         self.index = {c: i for i, c in enumerate(self.configs)}
         self.c0 = (2, 4, 0) if six else (2, 0, 0)
         last = (2, 3, 0) if six else (1, 0, 0)
@@ -269,8 +275,10 @@ class _Model:
 
         de0 = _energy(dot, step, self.c0, _S) - _energy(dot, step, self.c0, _A)
         H = np.zeros_like(W)
+        self.hop_cost = np.zeros(nc)                 # meV that the hop costs more than with the target configuration
         for i, c in enumerate(self.configs):
             de = _energy(dot, step, c, _S) - _energy(dot, step, c, _A) - de0
+            self.hop_cost[i] = de
             rate = 1.0 / (1.0 + (2.0 * de / step.width_meV) ** 2) / step.hop_ps
             H[_S * nc + i, _A * nc + i] = rate
             H[_A * nc + i, _S * nc + i] = rate * (0.5 if step.holes == 2 else 1.0)
@@ -280,23 +288,26 @@ class _Model:
         self.decay = np.zeros(4 * nc)
         self.decay[_S * nc:_G * nc] = decay
 
-        # optical lines: (s state, g state, detunings [meV], weights) of every c with n_s = 2 other than c0
-        a_p, a_d = _attraction_B(dot)[1], _attraction_B(dot)[3]
+        # optical lines: (s state, g state, detunings [meV], weights, factors of emission and absorption) of every c
+        # with an s electron other than c0; with n_s = 1 only among all_states
+        a_s, a_p, _, a_d = _attraction_B(dot)
         U, n0 = dot.U_ee_meV, self.c0[1]
         self.lines = []
         for i, c in enumerate(self.configs):
             ns, np_, nd = c
-            if ns != 2 or c == self.c0:
+            if c == self.c0 or ns == 0 or (ns == 1 and not all_states):
                 continue
+            alone = a_s - U if ns == 1 else 0.0      # [DR] one s electron less: its attraction and its repulsion are gone
             delta, prob = [], []
             for kp, kd in product(range(3), range(3)):
                 p = comb(2, kp) * comb(2, np_ - kp) / comb(4, np_) if kp <= np_ else 0.0
                 q = comb(2, kd) * comb(2, nd - kd) / comb(4, nd) if kd <= nd else 0.0
                 if p * q > 0:
                     delta.append((np_ - n0) * (0.75 * U - a_p) - 0.25 * U * (kp - n0 / 2)
-                                 + nd * (19 / 32 * U - a_d) - 3 / 32 * U * kd)
+                                 + nd * (19 / 32 * U - a_d) - 3 / 32 * U * kd + alone)
                     prob.append(p * q)
-            self.lines.append((_S * nc + i, _G * nc + self.index[(1, np_, nd)], np.array(delta), np.array(prob)))
+            self.lines.append((_S * nc + i, _G * nc + self.index[(ns - 1, np_, nd)], np.array(delta), np.array(prob),
+                               _ONE_S if ns == 1 else (1.0, 1.0)))
         self.s0 = _S * nc + self.index[self.c0]
         self.g0 = _G * nc + self.index[(1, n0, 0)]
         self.G = storage.g_ueV * 1e-3 / math.sqrt(2.0) * math.sqrt(storage.phonon_factor)
@@ -323,15 +334,15 @@ class _Model:
 
         back = {}
         if lines:
-            for s, g, delta, prob in self.lines:
+            for s, g, delta, prob, (up, down) in self.lines:
                 gam = gamma(s, g)
                 d = delta + st.detuning_meV
                 r = float(prob @ (2.0 * self.G**2 * gam / ((d**2 + gam**2) * HBAR)))
-                L[g, s] += r
-                L[s, s] -= r
-                L[s, g] += r
-                L[g, g] -= r
-                back[g] = r
+                L[g, s] += r * up
+                L[s, s] -= r * up
+                L[s, g] += r * down
+                L[g, g] -= r * down
+                back[g] = r * down
         s, g, re, im = self.s0, self.g0, m, m + 1
         G, gam, D = self.G / HBAR, gamma(s, g) / HBAR, (shift_meV + st.detuning_meV) / HBAR
         L[s, im] -= 2.0 * G
@@ -717,7 +728,8 @@ def _step_matrices(W, decay, photon, s0, g0, lines, G2_meV2, side, linewidth_ueV
 
     W[to, from] = classical rates [1/ps] and decay = loss rates of the m states; photon = the states with the photon in
     the cavity, among them g0. s0 -> g0 is the target line, kept coherent with the coupling G2_meV2 (0: no light is
-    made). lines = [(s, g, detunings [meV], weights)] are golden-rule lines. side(d) = rate at which the side band of a
+    made). lines = [(s, g, detunings [meV], weights, (emission factor, absorption factor))] are golden-rule lines; the
+    factors multiply line and side band. side(d) = rate at which the side band of a
     line d meV above the cavity fills it (None: no side band); side(-d) is the reverse. D_meV = line minus cavity.
     Layout: L has the m states, then Re and Im of rho_sg; O has the photon states, then O_x.
     """
@@ -743,14 +755,14 @@ def _step_matrices(W, decay, photon, s0, g0, lines, G2_meV2, side, linewidth_ueV
         L[g, g] -= absorb
         back[g] += absorb
 
-    for s, g, delta, prob in lines:
+    for s, g, delta, prob, (up, down) in lines:
         gam = half_width(s, g)
         d = delta + D_meV
         r = float(prob @ (2.0 * G2_meV2 * gam / ((d**2 + gam**2) * HBAR)))
         emit, absorb = r, r
         if side is not None:
             emit, absorb = r + float(prob @ side(d)), r + float(prob @ side(-d))
-        exchange(s, g, emit, absorb)
+        exchange(s, g, emit * up, absorb * down)
     emit, absorb = (0.0, 0.0) if side is None else (float(side(D_meV)), float(side(-D_meV)))
     exchange(s0, g0, emit, absorb)
     re, im = m, m + 1
@@ -817,13 +829,14 @@ class Release:
 
 def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm, lever, dipole_nm, wings,
                  wait_gain_meV, rc_ps, open_gain_meV, tail_ps, open_ps=0.0, close_ps=0.0, removal_gain_meV=0.0,
-                 dt_ps=1.0) -> Release:
+                 dt_ps=1.0, all_states=True) -> Release:
     """Release of the photon with the gate followed in time (6 terms of the late-light calculation of 26 Dec 2026) [DR].
 
     The gate level E(t), the gain of a hole that hops from A to B [meV], starts at wait_gain_meV, goes to 0 at the start
     of the step (step_ps, voltage edge included), to open_gain_meV at its end and, once the output has closed, to
     removal_gain_meV, each with exp(-t / rc_ps). At all times:
-      the hop A <-> B runs at the hop line `line` (HopRates) at +-E(t) relative to E = 0;
+      the hop A <-> B runs at the hop line `line` (HopRates) at +-(E(t) - c) relative to E = 0, c = what the hop costs
+      more with the electrons that are in B (_Model.hop_cost), as in gate_clock [DR];
       every line of B lies dipole_nm x E(t) / distance_nm (+ storage.detuning_meV) from the cavity [E: dipole length];
       the zero-phonon line couples with weight B2 of wings = (eps, A, B2) of phonon_wings, the side band enters as rates;
       the Fermi level of the electron contact moves by lever x E(t).
@@ -831,6 +844,7 @@ def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm
     tail_ps after the ramp plus step.removal_ps. open_ps > 0 (time from the start of the opening until the output
     starts to close, at least the rise): it closes in close_ps with the gate at the open level, then the removal of
     step.removal_ps runs with the output closed, and the cycle ends.
+    all_states False (for tests): the states of the step only, and the hop at +-E(t) with its Lorentzian share at E = 0.
     """
     for name, value in (("step_ps", step_ps), ("dt_ps", dt_ps), ("rc_ps", rc_ps), ("distance_nm", distance_nm),
                         ("tail_ps", tail_ps)):
@@ -845,7 +859,7 @@ def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm
         raise ValueError(f"open_ps must be at least open_rise_ps = {rise:g} ps, got {open_ps}")
     _step_fits(step_ps, step)
 
-    model = _Model(dot, contact, step, storage, T_K)
+    model = _Model(dot, contact, step, storage, T_K, all_states)
     nc, m = model.nc, 4 * model.nc
     photon = np.arange(_G * nc, m)
     eps, A, B2 = wings
@@ -854,6 +868,7 @@ def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm
     hop_forward[_S * nc:_X * nc, _A * nc:_S * nc] = model.H[_S * nc:_X * nc, _A * nc:_S * nc]
     hop_back = model.H - hop_forward
     at_resonance = line.rate(0.0)
+    in_A, in_B = _A * nc + np.arange(nc), _S * nc + np.arange(nc)
     six = np.array([sum(c) == dot.stored for c in model.configs])
 
     def side(d):
@@ -865,12 +880,17 @@ def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm
         q = round(level / _CONTACT_STEP_MEV) * _CONTACT_STEP_MEV
         if q not in contacts:
             moved = replace(contact, fermi_offset_meV=contact.fermi_offset_meV + lever * q)
-            contacts[q] = _Model(dot, moved, step, storage, T_K).W
+            contacts[q] = _Model(dot, moved, step, storage, T_K, all_states).W
         return contacts[q]
 
     def matrices(level, kappa_ueV, hop=True, emit=True):
         W = classical(level)
-        if hop:
+        if hop and all_states:
+            W = W.copy()
+            W[in_B, in_A] += np.asarray(line.rate(level - model.hop_cost), float) / at_resonance / step.hop_ps
+            W[in_A, in_B] += (np.asarray(line.rate(model.hop_cost - level), float) / at_resonance / step.hop_ps
+                              * (0.5 if step.holes == 2 else 1.0))
+        elif hop:
             W = W + (line.rate(level) / at_resonance) * hop_forward + (line.rate(-level) / at_resonance) * hop_back
         return _step_matrices(W, model.decay, photon, model.s0, model.g0, model.lines if emit else [],
                               G2 * B2 if emit else 0.0, side if emit else None, storage.linewidth_ueV,

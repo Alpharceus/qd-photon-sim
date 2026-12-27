@@ -251,11 +251,11 @@ def full_liouvillian(model, storage, kappa, during, shift_meV):
     jumps.append(math.sqrt(storage.linewidth_ueV * 1e-3 / oh.HBAR) * sum(ket(nc + i, nc + i) for i in range(nc)))
     if during:
         exits = W.sum(axis=0) + model.decay
-        for s, g, delta, prob in model.lines:
+        for s, g, delta, prob, (up, down) in model.lines:
             gam = 0.5e-3 * storage.linewidth_ueV + 0.5 * oh.HBAR * (exits[s] + exits[g] + kap)
             x = delta + storage.detuning_meV
             rate = float(prob @ (2.0 * model.G**2 * gam / ((x**2 + gam**2) * oh.HBAR)))
-            jumps += [math.sqrt(rate) * ket(g, s), math.sqrt(rate) * ket(s, g)]
+            jumps += [math.sqrt(rate * up) * ket(g, s), math.sqrt(rate * down) * ket(s, g)]
     H = model.G / oh.HBAR * (ket(model.s0, model.g0) + ket(model.g0, model.s0))
     H = H + (storage.detuning_meV + (0.0 if during else shift_meV)) / oh.HBAR * ket(model.s0, model.s0)
     L = -1j * (np.kron(H, one) - np.kron(one, H.T))
@@ -543,6 +543,42 @@ ratio = a.light / a.regular_light
 # cut short, the reference run gave 1.234
 check("13. opening 60 ps before the end of the step: light over the reference run between 1.0 and 1.1", 1.0 < ratio < 1.1,
       f"{ratio:.3f}")
+
+# 13e. all electron numbers of the dot (0 to 2 s, 0 to 4 p): real_release follows them, the step alone does not
+for T, new, old in ((77.0, (0.32860829, 0.97102021), (0.32851409, 0.97120100)), (90.0, (0.30122036, 0.96424569), None)):
+    s = engine.evaluate_spec(dict(card, T_K=T))["scalars"]
+    check(f"13. every electron number, {T:g} K: photons and overlap of the design notes to 1e-6",
+          abs(s["B_first_lens"] - new[0]) <= 1e-6 and abs(s["hom_I"] - new[1]) <= 1e-6,
+          f"{s['B_first_lens']:.8f}, {s['hom_I']:.8f}")
+    if old:
+        oh.real_release = lambda *a, **k: release(*a, **{**k, "all_states": False})
+        s = engine.evaluate_spec(dict(card, T_K=T))["scalars"]
+        oh.real_release = release
+        check(f"13. {T:g} K without the added states: the numbers of before to 1e-6",
+              abs(s["B_first_lens"] - old[0]) <= 1e-6 and abs(s["hom_I"] - old[1]) <= 1e-6,
+              f"{s['B_first_lens']:.8f}, {s['hom_I']:.8f}")
+oh.real_release = keep
+engine.evaluate_spec(dict(card, T_K=77.0))
+oh.real_release = release
+dot, contact, step, storage, T_K = seen["args"][:5]
+full = oh._Model(dot, replace(contact, leak_per_ns=0.0), step, storage, T_K, True)
+check("13. six stored electrons: 45 configurations with every electron number, 18 without",
+      len(full.configs) == 45 and len(oh._Model(dot, contact, step, storage, T_K).configs) == 18)
+# contact and relaxation alone (no hole, no light, no leak) must end in the thermal numbers of the levels
+for level in (-8.0, -44.0, -72.0):
+    moved = replace(contact, leak_per_ns=0.0, fermi_offset_meV=contact.fermi_offset_meV + level)
+    m = oh._Model(dot, moved, step, storage, T_K, True)
+    k = oh._G * m.nc
+    W = m.W[k:, k:] - np.diag(m.W[k:, k:].sum(axis=0))
+    E = np.array([oh._energy(dot, step, c, oh._G) for c in m.configs])
+    n = np.array([sum(c) for c in m.configs])
+    ef = E[m.index[2, 4, 0]] - E[m.index[2, 3, 0]] + moved.fermi_offset_meV
+    logs = np.log([comb(2, c[0]) * comb(4, c[1]) * comb(dot.d_places, c[2]) for c in m.configs]) - (E - ef * n) / (oh.KB * T_K)
+    thermal = np.exp(logs - logs.max())
+    thermal /= thermal.sum()
+    got = np.linalg.lstsq(np.vstack([W, np.ones(m.nc)]), np.r_[np.zeros(m.nc), 1.0], rcond=None)[0]
+    miss = float(np.abs(got - thermal).max())
+    check(f"13. electron numbers at {level:g} meV settle to the thermal ones within 1e-8", miss <= 1e-8, f"{miss:.1e}")
 
 # 14. the doped layer behind the dots against the stack solved at the spacing of the card, 8.82 nm between the dot centres
 # (design notes, 27 Dec 2026; the table before was solved at 6.75 nm)

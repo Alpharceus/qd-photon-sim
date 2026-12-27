@@ -55,10 +55,10 @@ _WELL_MASS_RATIO = 1.8                         # [E] well mass / dot mass of a h
 _FILL_LEVEL_MEV = 3.0                          # [A] level above the band edge during the fill
 _SURPLUS = 0.01                                # surplus of the loading (onehole_source.loading)
 _MAX_STEP_PS = 300                             # ps, longest step the automatic choice looks at (onehole_source.run)
-_OPEN_MIN_MEV = -50.0                          # [A] below it the dot would hold fewer than three electrons
+_OPEN_MIN_MEV = -72.0                          # [A] lowest level the calculation was tried at
 _WIDE_LINE_UEV = 400.0                         # [DR] above it the overlap of the release is only an upper value
 _MAX_DETUNING_UEV = 2000.0                     # [A] checked against a second program up to here
-_MAX_FEWER = 0.05                              # [A] share of dots with fewer electrons than the model's states hold
+_MAX_FEWER = 0.05                              # [A] two stored: share of dots without an s electron, which take light back
 _LATE_ROUNDING = 1e-4                          # [A: numerical] a late-light share above -this counts as zero
 _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm", "hop_ps", "contact_ps", "relax_ps",
                 "extra_width_meV", "lens_share", "hole_gap_factor", "fermi_offset_meV", "step_ps", "hold_ps",
@@ -157,8 +157,8 @@ def params() -> list:
     ] + gc.params(_GATE_DEFAULTS) + [
         _P("open_gain_meV", "meV", gc.OPEN_GAIN, r"E_{\mathrm{open}}",
            "Level while the output is open: the energy a hole would gain by hopping from the injector to the dot. A "
-           "more negative level moves the lines of the dot further from the cavity. Not below -50 meV: the dot model "
-           "has no state with fewer than three electrons there. With two stored electrons a level is refused when "
+           "more negative level moves the lines of the dot further from the cavity. Not below -72 meV: lower levels "
+           "have not been calculated. With two stored electrons a level is refused when "
            "more than 5 % of the dots would have no s electron there.", lo=_OPEN_MIN_MEV, hi=50.0, tag="E",
            source="open level of the gate cycle, gate_clock.OPEN_GAIN [E]", visible_if={"gate": ["real"]}),
         _P("open_ps", "ps", 0.0, r"t_{\mathrm{win}}",
@@ -447,8 +447,8 @@ class OneHoleSolver(Solver):
         open_gain, removal_gain = float(p["open_gain_meV"]), float(p["removal_gain_meV"])
         window, closing = float(p["open_ps"]), float(p["close_ps"])
         if real_gate and open_gain < _OPEN_MIN_MEV:
-            _refuse(f"drive.open_gain_meV = {open_gain:g} is below {_OPEN_MIN_MEV:g}: the dot model has no state with "
-                    "fewer than three electrons there")
+            _refuse(f"drive.open_gain_meV = {open_gain:g} is below {_OPEN_MIN_MEV:g}: lower levels have not been "
+                    "calculated")
         if real_gate and 0.0 < window < rise:
             _refuse(f"drive.open_ps ({window:g} ps) is the time from the start of the opening until the output starts "
                     f"to close, so it must be at least open_rise_ps ({rise:g} ps); 0 is automatic")
@@ -671,9 +671,9 @@ class OneHoleSolver(Solver):
             notes.append(f"one-hole: real gate: the lines of the dot move by the change of the field times a dipole length "
                          f"of {float(p['dipole_nm']):g} nm, an estimate; the overlap depends on it")
             if fewer > _MAX_FEWER:
-                notes.append(f"one-hole: real gate: at the open level {100.0 * fewer:.2g} % of the dots would hold fewer "
-                             "electrons than the model's states (thermal numbers of the contact); the model does not "
-                             "follow them")
+                notes.append(f"one-hole: real gate: at the open level {100.0 * fewer:.2g} % of the dots would lose their "
+                             "s electrons or more than two p electrons if the gate stayed there (thermal numbers of the "
+                             "contact); the release follows these states")
             notes.append(f"one-hole: real gate: {max(release.late, 0.0):.3f} of the light is made after the step, while "
                          f"the gate moves the line of the dot by only a few meV; the overlap counts it. A hole is left in the "
                          f"dot with a chance of {release.hole_left:.2g} at the end of the release, and the dot holds "

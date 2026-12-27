@@ -6,7 +6,7 @@ meta:
   label: Electrical source, InAs dot, narrower injector and real gate
   summary: 'The electrical InAs source with a calculated cavity, a narrower injector dot, a real gate voltage and an output through two filter cavities that electrons alone switch.
     Behind the output, without a laser, calculated photons per cycle, overlap and g2: 0.329, 0.971 and 0.004 at 77 K (4 photons at once on the sampler test), 0.301, 0.964 and
-    0.005 at 90 K (4, but only just), 0.264, 0.956 and 0.006 at 100 K (3), 0.142, 0.928 and 0.033 at 120 K (2). A separate calculation with other loss terms gives 0.335 and 0.974 at 77 K
+    0.005 at 90 K (4, but only just), 0.264, 0.956 and 0.006 at 100 K (3), 0.143, 0.929 and 0.033 at 120 K (2). A separate calculation with other loss terms gives 0.335 and 0.974 at 77 K
     and 0.311 and 0.969 at 90 K; it shares the device numbers. A second cavity mode and Auger losses are not in the numbers here and take a few per cent of the photons. The result to rely on
     is 3 photons at once from 77 to 100 K. Four at 77 K depend on numbers nobody has measured for such a dot: how fast the dot settles after the photon (4 ps assumed here. Two newer calculations give
     about 1.5 to 2.2 ps, because the doped layer next to the dot helps. With 2 ps the result is 0.321 and 0.965 at 77 K, still 4, and 0.294 and 0.958 at 90 K, 3 photons. With the 1.1 ps seen in InAs dots in GaAs

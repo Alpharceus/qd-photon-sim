@@ -422,10 +422,11 @@ check("9. narrow card 100 K: that light is in the card's early share",
       abs(early[0] - scalars(example(NARROW, 100))["onehole"]["gate"]["early"]) <= 1e-12)
 
 # the clock of the card before, with the late light counted (26 Dec 2026; a program built on a frozen copy of this
-# repository's _Model, so these check the port and are not independent evidence)
+# repository's _Model, so these check the port and are not independent evidence). The overlap at 120 K again since the
+# release follows every electron number (before: 0.678)
 OLD_CLOCK = {"fill_ps": 600.0, "wait_gain_meV": -9.0, "hold_ps": -12.0, "removal_ps": 450.0, "open_gain_meV": -20.0,
              "open_ps": 0.0, "close_ps": 0.0, "removal_gain_meV": 0.0}
-for T, photons, overlap in ((77, 0.391, 0.889), (90, 0.374, 0.849), (100, 0.343, 0.803), (120, 0.2354, 0.678)):
+for T, photons, overlap in ((77, 0.391, 0.889), (90, 0.374, 0.849), (100, 0.343, 0.803), (120, 0.2354, 0.682)):
     s = scalars(example(NARROW, T, drive=OLD_CLOCK))
     check(f"9. old clock {T} K: photons {photons} within 2 %, overlap {overlap} within 0.003",
           abs(s["B_first_lens"] / photons - 1.0) <= 0.02 and abs(s["hom_I"] - overlap) <= 0.003,
@@ -445,7 +446,7 @@ for label, parts, level in (("a leak of 0.2 ueV", {"drive": {"leak_ueV": 0.2}}, 
 out = engine.evaluate_spec(example(NARROW, material={"gamma_T_model": "inp_wide"}))
 check("9. narrow card with the 0.5 meV line: the note says the overlap is an upper value",
       "upper value" in repr(out) and "upper value" not in repr(engine.evaluate_spec(example(NARROW))))
-for drive, needle in (({"open_gain_meV": -50.5}, "open_gain_meV"), ({"open_ps": 49.0}, "open_rise_ps")):
+for drive, needle in (({"open_gain_meV": -72.5}, "open_gain_meV"), ({"open_ps": 49.0}, "open_rise_ps")):
     try:
         engine.evaluate_spec(example(NARROW, drive=drive))
         refused = ""
@@ -459,7 +460,7 @@ for drive, needle in (({"open_gain_meV": -50.5}, "open_gain_meV"), ({"open_ps": 
 PRESENT = "example-electrical-inas-narrow"
 for T, photons, overlap, g2, level, paths in (
         (77, 0.3285, 0.9712, 0.0035, 4, (0.4476, 0.9859)), (90, 0.3010, 0.9644, 0.0047, 4, (0.4345, 0.9786)),
-        (100, 0.2639, 0.9563, 0.0062, 3, None), (120, 0.1423, 0.9282, 0.0332, 2, None)):
+        (100, 0.2639, 0.9563, 0.0062, 3, None), (120, 0.1433, 0.9286, 0.0332, 2, None)):
     s = scalars(example(PRESENT, T))
     r = sc.evaluate(s)
     info = s["onehole"]["gate"]

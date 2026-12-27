@@ -388,11 +388,12 @@ def doped(donors, T=77.0, **kw):
 
 s = run(doped(0.0))
 # recorded on this card before donors_cm2 existed; n_ph again since it is loading times light of one loaded injector
-# (before: 0.3683071896495069)
-BEFORE = {"n_ph": 0.3667909916081414, "g2_0": 0.013519260821270307}
+# (0.3683071896495069 before), and n_ph and hom_I since the release follows every electron number (before:
+# 0.3667909916081414, 0.9626225533143596)
+BEFORE = {"n_ph": 0.3667846905520599, "g2_0": 0.013519260821270307}
 check("9. donors 0: the card's numbers are those recorded before the parameter, and the block has no layer entry",
       all(math.isclose(s[k], v, rel_tol=1e-8) for k, v in BEFORE.items())
-      and math.isclose(s["onehole"]["overlap"], 0.9626225533143596, rel_tol=1e-8) and s["valid"]
+      and math.isclose(s["onehole"]["overlap"], 0.9625876915403847, rel_tol=1e-8) and s["valid"]
       and not any(k.startswith("layer_") and k != "layer_sink" for k in s["onehole"]["gate"]),
       f"{s['n_ph']:.10f}, {s['g2_0']:.10f}, {s['onehole']['overlap']:.10f}")
 # The layer numbers are those of the stack solved at the spacing of the card, 8.82 nm between the dots (before: 6.75 nm).
