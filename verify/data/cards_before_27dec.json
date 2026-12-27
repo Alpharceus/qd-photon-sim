@@ -1,5 +1,5 @@
 {
- "_note": "Earlier settings of two example cards: before 27 December 2026, and (name with 27 Dec) of that day, before the electron layer of the InAs source was moved. Reference numbers of verify_gate_clock.py, verify_line_release.py, verify_compose_onehole.py and verify_onehole_source.py were calculated for them; the present cards are checked separately.",
+ "_note": "Earlier settings of two example cards: before 27 December 2026, and (name with 27 Dec) of that day: the InAs source before its electron layer was moved, the InGaAsP source with the closed cavity loss of 5.0 ueV that left out nine tenths of the light absorbed by the electron layers. Reference numbers of verify_gate_clock.py, verify_line_release.py, verify_compose_onehole.py and verify_onehole_source.py were calculated for them; the present cards are checked separately. The Q_closed of the InAs settings of 27 December is chosen so that the closed cavity loss in total, 4.563 ueV, is that of the calculations, although the drive now adds more for the electrons.",
  "example-electrical-inas-narrow": {
   "schema": "fsim-composed/1",
   "solver": "auto",
@@ -118,7 +118,7 @@
   "drive": {
    "kind": "electrical_one_hole",
    "params": {
-    "Q_closed": 178000,
+    "Q_closed": 203192.61254386912,
     "contact_ps": 10,
     "removal_ps": 150,
     "hold_ps": -12,
@@ -144,6 +144,53 @@
     "gate_donors_cm2": 750000000000.0,
     "electron_lever": 1.14,
     "electron_leak_per_ns": 0.41
+   }
+  },
+  "setup": {
+   "kind": "lens_fibre_det",
+   "params": {}
+  }
+ },
+ "example-electrical-q200k-ingaasp, 27 Dec": {
+  "schema": "fsim-composed/1",
+  "solver": "auto",
+  "T_K": 77,
+  "material": {
+   "kind": "ingaasp_inp",
+   "params": {
+    "diameter_nm": 11,
+    "height_nm": 6
+   }
+  },
+  "structure": {
+   "kind": "open_cavity",
+   "params": {
+    "g_ueV": 115.1,
+    "kappa_ueV": 33.2,
+    "eta_out": 0.83
+   }
+  },
+  "drive": {
+   "kind": "electrical_one_way",
+   "params": {
+    "Q_closed": 160100,
+    "layer_patch_nm": 90,
+    "level_order": "intermediate",
+    "hold_ps": 95,
+    "open_rise_ps": 50,
+    "f_rep_MHz": 500,
+    "gate": "real",
+    "fill_ps": 600,
+    "fill_gain_meV": 96,
+    "wait_ps": 0,
+    "wait_gain_meV": 0,
+    "open_gain_meV": -75,
+    "removal_ps": 120,
+    "leak_ueV": 0.03,
+    "jitter_ps": 2,
+    "open_ps": 90,
+    "close_ps": 70,
+    "layer_density_cm2": 2000000000000.0
    }
   },
   "setup": {

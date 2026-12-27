@@ -289,16 +289,16 @@ check("10. the card: more than 1e-4 of the light leaves in the removal and is co
 none = scalars(CARD, drive={"removal_ps": 0.0})["oneway"]["gate"]
 check("10. without a removal phase there is no light of the removal", none["removal"] == 0.0, f"{none['removal']:.2e}")
 
-# ------------------------------------------------------------------ 11. the present card
+# ------------------------------------------------------------------ 11. the InGaAsP clock without a wait
 # The second cycle program (27 Dec 2026, a program of its own) for the clock without a wait (fill 94 meV, hold 91 ps), with
-# the noise of the hole layer. At 120 K its line is 0.17 meV wide, narrower than the law of the card: wider limits there
+# the noise of the hole layer and a closed loss of 5.0 ueV, so the settings with that loss are used. At 120 K its line is 0.17 meV wide, narrower than the law of the card: wider limits there
 for T, m, p, g_, dm, dp in ((77.0, 0.973, 0.341, 0.005, 0.012, 0.05), (90.0, 0.967, 0.336, 0.008, 0.012, 0.05),
                             (100.0, 0.960, 0.329, 0.009, 0.012, 0.05), (120.0, 0.942, 0.312, 0.014, 0.02, 0.12)):
-    s = scalars(PRESENT, T)
-    check(f"11. present card at {T:g} K: overlap {m} within {dm}", abs(s["hom_I"] - m) <= dm, f"{s['hom_I']:.4f}")
-    check(f"11. present card at {T:g} K: photons {p} within {100 * dp:.0f} %", abs(s["B_first_lens"] / p - 1.0) <= dp,
+    s = scalars(CARD + ", 27 Dec", T)
+    check(f"11. settings of 27 Dec at {T:g} K: overlap {m} within {dm}", abs(s["hom_I"] - m) <= dm, f"{s['hom_I']:.4f}")
+    check(f"11. settings of 27 Dec at {T:g} K: photons {p} within {100 * dp:.0f} %", abs(s["B_first_lens"] / p - 1.0) <= dp,
           f"{s['B_first_lens']:.4f}")
-    check(f"11. present card at {T:g} K: g2 {g_} within a factor 2", 0.5 * g_ <= s["g2_0"] <= 2.0 * g_, f"{s['g2_0']:.4f}")
+    check(f"11. settings of 27 Dec at {T:g} K: g2 {g_} within a factor 2", 0.5 * g_ <= s["g2_0"] <= 2.0 * g_, f"{s['g2_0']:.4f}")
 
 print(f"{_N[1]}/{_N[0]} checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

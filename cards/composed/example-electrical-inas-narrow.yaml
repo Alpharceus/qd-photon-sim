@@ -5,11 +5,11 @@ meta:
   role: composed-example
   label: Electrical source, InAs dot, narrower injector and real gate
   summary: 'The electrical InAs source with a calculated cavity, a narrower injector dot, a real gate voltage and an output through two filter cavities that electrons alone switch.
-    The electron layer that supplies the dot lies 10.1 nm from it, so that the dot settles more slowly after the photon. Behind the output, without a laser, calculated photons per cycle, overlap and g2: 0.329, 0.969 and
-    0.003 at 77 K (4 photons at once on the sampler test), 0.301, 0.962 and 0.004 at 90 K (4, but only just), 0.264, 0.954 and 0.006 at 100 K (3), 0.144, 0.926 and 0.041 at 120 K (2). A second cavity mode and Auger losses
+    The electron layer that supplies the dot lies 10.1 nm from it, so that the dot settles more slowly after the photon. Behind the output, without a laser, calculated photons per cycle, overlap and g2: 0.327, 0.969 and
+    0.003 at 77 K (4 photons at once on the sampler test), 0.299, 0.962 and 0.004 at 90 K (3, just short of 4), 0.263, 0.954 and 0.006 at 100 K (3), 0.143, 0.926 and 0.041 at 120 K (2). A second cavity mode and Auger losses
     are not in the numbers and take a few per cent of the photons. The result to rely on is 3 photons at once from 77 to 100 K. Four at 77 K depend on numbers nobody has measured for such a dot: how fast the dot settles after the
-    photon (2.5 ps calculated; with the 1.1 ps seen in InAs dots in GaAs the result is 0.311 and 0.955, 3 photons), how fast the electron layer refills the dot (18 ps calculated), the line width (0.5 meV gives 0.289 and 0.941,
-    3 photons, an upper value) and the shift of the line with the field. The injector levels must be right to about 5 meV, with the voltages trimmed on the device. A timing error of 2 ps rms on the opening is included.
+    photon (2.5 ps calculated; with the 1.1 ps seen in InAs dots in GaAs the result is 0.310 and 0.955, 3 photons), how fast the electron layer refills the dot (18 ps calculated), the line width (0.5 meV gives 0.287 and 0.941,
+    3 photons, an upper value) the light that the electron layers absorb (an estimate) and the shift of the line with the field. The injector levels must be right to about 5 meV, with the voltages trimmed on the device. A timing error of 2 ps rms on the opening is included.
     A class example: the numbers are calculated, for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
@@ -53,10 +53,10 @@ design:
       kind: electrical_one_hole
       params:
         Q_closed:
-          value: 178000
+          value: 201500
           unit: '1'
           tag: E
-          source: loss budget, middle case with unimproved hole walls, with 0.05 ueV for the closed output; the donors are added by the drive. Range 80 000 to 500 000; about 214 000 with passivated walls
+          source: loss budget, middle case with untreated hole walls and 5e11 electrons in each doped layer, with 0.05 ueV for the closed output; the drive adds the electrons above that. In total 4.60 ueV, a quality factor of 174 000. Range 80 000 to 500 000
         contact_ps:
           value: 18
           unit: ps

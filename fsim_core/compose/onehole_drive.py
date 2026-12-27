@@ -173,7 +173,7 @@ def params() -> list:
            lo=_OPEN_MIN_MEV, hi=50.0, visible_if={"gate": ["real"]}),
         _P("donors_cm2", "cm^-2", 0.0, r"N_{\mathrm D}",
            "Donors in the doped layer behind the dots. The gate takes electrons out of this layer at a low level, which "
-           "slows it, and above 5e11 it adds a little loss to the closed cavity. 0 = not checked.", lo=0.0, hi=5e12,
+           "slows it, and its electrons above 5e11 absorb light in the closed cavity. 0 = not checked.", lo=0.0, hi=5e12,
            tag="DR", source="solved gate stack of the design notes [DR]", visible_if={"gate": ["real"]}),
         _P("dipole_nm", "nm", gc.FIELD_SHIFT_NM, r"d_{z}",
            "Dipole length of the dot: its lines move by this times the change of the field when the gate moves. An "
@@ -185,7 +185,7 @@ def params() -> list:
            source="electron leak of the solved gate stack [DR]", visible_if={"gate": ["real"]}),
         _P("gate_donors_cm2", "cm^-2", 0.0, r"N_{\mathrm G}",
            "Donors in the doped gate layer. The gate takes electrons out of this layer at a high level, which slows it, "
-           "and above 5e11 it adds a little loss to the closed cavity. 0 = not checked.", lo=0.0, hi=5e12, tag="DR",
+           "and its electrons above 5e11 absorb light in the closed cavity. 0 = not checked.", lo=0.0, hi=5e12, tag="DR",
            source="solved gate stack of the design notes [DR]", visible_if={"gate": ["real"]}),
         _P("electron_lever", "1", 0.0, r"\lambda_{\mathrm e}",
            "How far the electron level of the dot moves per meV of the gate level. 0 = the distance of the supplying "
@@ -358,7 +358,7 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, gamma_T_mod
     Q = float(p["Q_closed"])
     loss = 1000.0 * float(em.E_X_meV) / Q                        # ueV
     if p["gate"] == "real":
-        loss += gc.donor_loss_ueV(float(p["donors_cm2"])) + gc.donor_loss_ueV(float(p["gate_donors_cm2"]))
+        loss += gc.donor_loss_ueV(float(p["donors_cm2"]), float(p["gate_donors_cm2"]))
     out = width_open - loss
     if not out > 0.0:
         _refuse(f"the output is not positive: the open cavity width {width_open:.4g} ueV is not above the closed-cavity "
@@ -699,7 +699,7 @@ class OneHoleSolver(Solver):
                              f"{gc.gate_layer_electrons(gate_donors, open_gain, g.distance_nm):.2g} electrons per cm2 "
                              "are left in the gate layer, and the time constant there is "
                              f"{gc.gate_time_ps(open_gain, g.distance_nm, donors, gate_donors):.3g} ps; the closed "
-                             f"cavity loses {gc.donor_loss_ueV(donors) + gc.donor_loss_ueV(gate_donors):.2g} ueV more "
+                             f"cavity loses {gc.donor_loss_ueV(donors, gate_donors):.2g} ueV more "
                              "through the donors")
 
         reasons = []

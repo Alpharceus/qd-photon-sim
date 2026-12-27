@@ -424,7 +424,8 @@ check("9. more donors: more electrons left, a faster layer, more closed loss, fe
       and photons == sorted(photons, reverse=True) and len(set(photons)) == 3,
       f"photons {photons}, loss {loss}")
 base_loss = run(doped(0.0))["onehole"]["loss_ueV"]
-check("9. donors 1e12 add 0.046 ueV to the closed loss", abs(loss[1] - base_loss - 0.046) < 1e-9,
+# by hand: (1e12 - 4.5e10 - 5e11) / 5e11 x 0.456 ueV (5.7e-7 of 1/Q at 0.8 eV) = 0.41496
+check("9. donors 1e12 add 0.415 ueV to the closed loss", abs(loss[1] - base_loss - 0.41496) < 1e-9,
       f"{loss[1] - base_loss:.6f}")
 
 # ------------------------------------------------------------------ 10. dipole length, removal note, wait 0, deep open level
@@ -505,7 +506,7 @@ check("10. no text of the drive's parameters names an internal file",
 DM_CLOCK = {"gate_rc_ps": 11.0, "step_ps": 86.0, "hold_ps": 0.0, "fill_ps": 300.0, "wait_ps": 700.0,
             "fill_gain_meV": 33.0, "wait_gain_meV": -12.0, "open_rise_ps": 50.0, "open_ps": 120.0, "close_ps": 50.0,
             "open_gain_meV": -44.0, "removal_ps": 150.0, "removal_gain_meV": -4.0, "leak_ueV": 0.06,
-            "donors_cm2": 1e12}
+            "donors_cm2": 1e12, "Q_closed": 196290.0}     # with the electrons 4.49 ueV
 # T: light through the output per loaded injector, overlap of the release
 DM_REF = {77.0: (0.4294, 0.9794), 90.0: (0.4137, 0.9713), 100.0: (0.3968, 0.9616), 120.0: (0.3545, 0.9325)}
 dm_rows = {T: run(at(narrow, T, **DM_CLOCK)) for T in DM_REF}
@@ -543,8 +544,8 @@ check("11. electron_lever equal to the geometric value gives the same bits, 1.14
       f"{same:.6f}")
 x = run(at(narrow, donors_cm2=1e12, gate_donors_cm2=7.5e11))
 o = x["onehole"]
-check("11. 1e12 and 7.5e11 donors: 0.069 ueV more closed loss, both layers in the block and a note, valid at 11 ps",
-      abs(o["loss_ueV"] - base["onehole"]["loss_ueV"] - 0.069) <= 1e-9 and x["valid"]
+check("11. 1e12 and 7.5e11 donors: 0.626 ueV more closed loss, both layers in the block and a note, valid at 11 ps",
+      abs(o["loss_ueV"] - base["onehole"]["loss_ueV"] - 0.62616) <= 1e-9 and x["valid"]
       and o["gate"]["gate_layer_electrons_cm2"] > o["gate"]["layer_electrons_cm2"] > 0.0
       and any("left in the gate layer" in n_ for n_ in x["notes"]), f"{o['gate']['layer_rc_ps']:.3g} ps")
 x = run(at(narrow, donors_cm2=1e12, gate_donors_cm2=5e11, gate_rc_ps=8.0))

@@ -365,10 +365,18 @@ def layer_rc_ps(electrons_cm2):
     return _RC_TIMES_ELECTRONS / electrons_cm2
 
 
-def donor_loss_ueV(donors_cm2):
-    """Extra loss of the closed cavity from donors of one layer above 5e11: 0.046 ueV at 1e12 [DR: four.md part 5,
-    h1.md]."""
-    return 0.046 * max(donors_cm2 - 5e11, 0.0) / 5e11
+# [DR, E] closed-cavity loss of 5e11 electrons per cm2 behind the dots and in the gate layer, ueV: 5.7e-7 and 3.3e-7 of 1/Q
+# at 0.8 eV, for an absorption cross-section of 3e-18 cm2 per electron [E, 1e-18 to 6e-18]
+_SHEET_LOSS_UEV = (0.456, 0.264)
+
+
+def donor_loss_ueV(donors_cm2, gate_donors_cm2=0.0):
+    """Extra loss of the closed cavity from the electrons that the two doped layers hold at level 0, where the photon is
+    stored, above the 5e11 each that Q_closed contains [DR]. A layer with 0 donors is not counted. Before 27 Dec 2026 the
+    value was ten times too low (0.046 instead of 0.456 ueV per 5e11)."""
+    behind = layer_electrons(donors_cm2, 0.0) if donors_cm2 > 0.0 else 0.0
+    gate = gate_layer_electrons(gate_donors_cm2, 0.0, _FIRST_TABLE_NM) if gate_donors_cm2 > 0.0 else 0.0
+    return sum(loss * max(n - 5e11, 0.0) / 5e11 for loss, n in zip(_SHEET_LOSS_UEV, (behind, gate)))
 
 
 @dataclass(frozen=True)

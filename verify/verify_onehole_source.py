@@ -598,9 +598,11 @@ check("14. at 6.75 nm spacing 5e11 donors cannot reach -44 meV, 1e12 can; the lo
       gc.lowest_level_meV(5e11) > -44.0 > gc.lowest_level_meV(1e12)
       and math.isclose(gc.layer_electrons(1e12, gc.lowest_level_meV(1e12)), 5e10),
       f"{gc.lowest_level_meV(5e11):.1f}, {gc.lowest_level_meV(1e12):.1f} meV")
-check("14. donor loss: none up to 5e11, 0.046 ueV at 1e12, linear above",
-      gc.donor_loss_ueV(0.0) == 0.0 and gc.donor_loss_ueV(5e11) == 0.0 and math.isclose(gc.donor_loss_ueV(1e12), 0.046)
-      and math.isclose(gc.donor_loss_ueV(1.5e12), 0.092))
+# by hand: 5.7e-7 of 1/Q per 5e11 electrons at 0.8 eV is 0.456 ueV; 1e12 donors leave 9.55e11 electrons at level 0, 5e11 are
+# in Q_closed: 0.456 x 0.91 = 0.41496 (before 27 Dec 2026: 0.046, a slip by a factor of ten)
+check("14. donor loss: none up to 5e11, 0.415 ueV at 1e12, 0.456 more for each further 5e11",
+      gc.donor_loss_ueV(0.0) == 0.0 and gc.donor_loss_ueV(5e11) == 0.0 and math.isclose(gc.donor_loss_ueV(1e12), 0.41496)
+      and math.isclose(gc.donor_loss_ueV(1.5e12), 0.87096))
 
 print(f"\n{_N[1]}/{_N[0]} onehole_source checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)
