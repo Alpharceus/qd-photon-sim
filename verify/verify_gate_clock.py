@@ -8,6 +8,7 @@ Run:  python verify/verify_gate_clock.py
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from dataclasses import replace
@@ -39,14 +40,21 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""), flush=True)
 
 
+# Settings of two cards before 27 December 2026. The reference numbers marked "before" were calculated for them.
+BEFORE = json.loads((ROOT / "verify" / "data" / "cards_before_27dec.json").read_text(encoding="utf-8"))
+
+
 def example(name, T=None, **parts):
-    """Engine spec of a composed example; parts = {"drive": {...}, "material": {...}} replaces parameters."""
-    k = yaml.safe_load((ROOT / "cards" / "composed" / f"{name}.yaml").read_text(encoding="utf-8"))["design"]["composed"]
+    """Engine spec of a composed example ("before/<name>": its settings before 27 December 2026); parts =
+    {"drive": {...}, "material": {...}} replaces parameters."""
+    before = name.startswith("before/")
+    k = BEFORE[name[len("before/"):]] if before else yaml.safe_load(
+        (ROOT / "cards" / "composed" / f"{name}.yaml").read_text(encoding="utf-8"))["design"]["composed"]
 
     def values(d):
-        return {a: x["value"] for a, x in (d or {}).items()}
+        return dict(d or {}) if before else {a: x["value"] for a, x in (d or {}).items()}
 
-    s = {"schema": k["schema"], "solver": "auto", "T_K": k["T_K"]["value"] if T is None else T}
+    s = {"schema": k["schema"], "solver": "auto", "T_K": T if T is not None else k["T_K"] if before else k["T_K"]["value"]}
     for part in ("material", "structure", "drive", "setup"):
         s[part] = {"kind": k[part]["kind"], "params": {**values(k[part].get("params")), **parts.get(part, {})}}
     return s
@@ -82,6 +90,7 @@ for name in ("example-electrical-inas", "example-electrical-ingaasp", "example-e
 # ------------------------------------------------------------------ cards of the two kinds of device
 G_ONEWAY = "example-electrical-q200k-ingaasp"
 G_ONEHOLE = "example-electrical-q200k-inas"
+G_BEFORE = "before/" + G_ONEWAY
 
 
 # the cavity and output the card had when the numbers of section 3 were pinned (before 26 December 2026)
@@ -89,7 +98,7 @@ _OLD_CARD = {"open_rise_ps": 20.0, "leak_ueV": 0.2, "jitter_ps": 0.0, "open_ps":
 
 
 def ingaasp(T, hold, fill, wait, fill_gain, wait_gain=-25.0, **drive):
-    s = example(G_ONEWAY, T, drive={"gate": "real", "hold_ps": hold, "fill_ps": fill, "wait_ps": wait,
+    s = example(G_BEFORE, T, drive={"gate": "real", "hold_ps": hold, "fill_ps": fill, "wait_ps": wait,
                                     "fill_gain_meV": fill_gain, "wait_gain_meV": wait_gain,
                                     "f_rep_MHz": 400.0,      # these long clocks need a period of their own
                                     **_OLD_CARD, **drive})
@@ -150,11 +159,11 @@ check("2. layer_noise agrees with hop_noise within 5 % from 5 to 90 meV", worst 
 
 # ------------------------------------------------------------------ 4. InAs, 25 nm dot, fill at +0.34 V
 # The photons are the engine's own with the electron energies taken from the geometry (0.42 with a fixed 16 meV per
-# electron). The g2 is far too high for this clock at 77 K, so the check is that the clock does not pass. No InAs number at 90 or 100 K is pinned: the loss of the second hole in the wait differs between the
+# electron, 0.483 before the photons were counted as loading times light of one loaded injector). The g2 is far too high for this clock at 77 K, so the check is that the clock does not pass. No InAs number at 90 or 100 K is pinned: the loss of the second hole in the wait differs between the
 # two models and is under study.
 s = scalars(inas(77, 1300.0, 250.0))
 ONEHOLE_77 = dict(_LAST)
-check("4. InAs 77 K, fill 1300, wait 250: photons 0.483 within 15 %", abs(s["B_first_lens"] / 0.483 - 1.0) <= 0.15,
+check("4. InAs 77 K, fill 1300, wait 250: photons 0.410 within 15 %", abs(s["B_first_lens"] / 0.410 - 1.0) <= 0.15,
       f"{s['B_first_lens']:.3f}")
 check("4. InAs 77 K, fill 1300, wait 250: g2 above 0.05, this clock does not pass", s["g2_0"] > 0.05, f"{s['g2_0']:.4f}")
 
@@ -217,11 +226,57 @@ check("7. InAs 4.2 K with the real gate runs, photons and g2 finite",
       bool(np.isfinite(s["B_first_lens"]) and np.isfinite(s["g2_0"])), f"{s['B_first_lens']:.3f}, g2 {s['g2_0']:.4f}")
 
 CARD = {T: scalars(example(G_ONEWAY, T)) for T in (77, 100, 120, 150, 200, 230)}
-for T, g2, photons in ((77, 0.00600, 0.3027), (120, 0.02448, 0.2264)):      # the engine's own numbers for the card
+for T, g2, photons in ((77, 0.00807, 0.3198), (120, 0.02430, 0.2546)):      # the engine's own numbers for the card
     s = CARD[T]
     check(f"7. card {T} K, carriers kept in B: g2 {g2} within 0.0003", abs(s["g2_0"] - g2) <= 3e-4, f"{s['g2_0']:.5f}")
     check(f"7. card {T} K, carriers kept in B: photons {photons} within 1 %", abs(s["B_first_lens"] / photons - 1.0) <= 0.01,
           f"{s['B_first_lens']:.4f}")
+
+
+# independent of this code: the second cycle program, for the settings before 27 December 2026 with a closing of 70 ps
+# and for the present card (its fixed clock, noise of the hole layer, no second cavity mode)
+for label, name, rows in (
+        ("settings before", G_BEFORE, ((77, 0.9565, 0.327), (90, 0.9444, 0.315), (100, 0.9301, 0.301), (120, 0.8928, 0.260))),
+        ("card", G_ONEWAY, ((77, 0.9747, 0.3099), (90, 0.9687, 0.3037), (100, 0.9607, 0.2949), (120, 0.9322, 0.2660)))):
+    for T, overlap, photons in rows:
+        s = CARD[T] if name == G_ONEWAY and T in CARD else scalars(example(name, T))
+        check(f"7. {label} {T} K, second program: overlap {overlap} within 0.012", abs(s["hom_I"] - overlap) <= 0.012,
+              f"{s['hom_I']:.4f}")
+        check(f"7. {label} {T} K, second program: photons {photons} within 12 %",
+              abs(s["B_first_lens"] / photons - 1.0) <= 0.12, f"{s['B_first_lens']:.4f}")
+
+# the feed of the gate cycle: the stored photons of the exact run are reached, and g2 has no jump with the step length
+_FEED, fed = gc.calibrate_feed, []
+
+
+def _keep_feed(dots, gate, T_K, hold_ps, stored_target, line=None):
+    out = _FEED(dots, gate, T_K, hold_ps, stored_target, line=line)
+    fed.append((dots, gate, T_K, hold_ps, stored_target, line, out))
+    return out
+
+
+gc.calibrate_feed = _keep_feed
+holds = [scalars(example(G_ONEWAY, 77, drive={"hold_ps": h}))["g2_0"] for h in (80.0, 90.0, 100.0, 115.0, 130.0)]
+gc.calibrate_feed = _FEED
+check("7. card 77 K, hold 80, 90, 100, 115, 130 ps: g2 moves by at most 0.004 between neighbours",
+      all(abs(b - a) <= 0.004 for a, b in zip(holds, holds[1:])), ", ".join(f"{v:.5f}" for v in holds))
+
+
+def stored_at(dots, gate, T_K, hold_ps, line, f):
+    d = replace(dots, g_ueV=dots.g_ueV * f ** 0.5)
+    return float(gc._ideal(gc._Cycle(d, gate, float(T_K), True, line=line), hold_ps) @ gc._M)
+
+
+miss = [abs(stored_at(d, g, t, h, line, out[1]) / target - 1.0) for d, g, t, h, target, line, out in fed]
+rises = [stored_at(d, g, t, h, line, 1.001 * out[1]) > target for d, g, t, h, target, line, out in fed]
+check("7. the feed reaches the stored photons of the exact run to 1e-6, on the rising side",
+      len(fed) == 5 and max(miss) <= 1e-6 and all(rises) and all(out[2] is None for *_, out in fed),
+      f"worst {max(miss):.2g}")
+d, g, t, h, target, line, _ = fed[1]
+_, f, top = gc.calibrate_feed(d, g, t, h, 0.95, line=line)
+check("7. a stored number above the maximum: the f of the maximum, and the number it holds is returned",
+      top is not None and top < 0.95 and top >= max(stored_at(d, g, t, h, line, v * f) for v in (0.8, 1.25)) - 1e-9,
+      f"f {f:.3f}, {top:.4f}")
 
 
 def unloadable(s):
@@ -251,7 +306,7 @@ def gate_run(name, spec=None):
 
 def old_card():
     """The InGaAsP card as it was before 26 December 2026."""
-    s = example(G_ONEWAY, 77, drive={"hold_ps": 70.0, "f_rep_MHz": 600.0, **_OLD_CARD})
+    s = example(G_BEFORE, 77, drive={"hold_ps": 70.0, "f_rep_MHz": 600.0, **_OLD_CARD})
     s["structure"]["params"]["kappa_ueV"] = 90.0
     return s
 
@@ -328,14 +383,16 @@ for width, T, ns in ((15, 100.0, 19.0), (20, 100.0, 350.0), (15, 120.0, 2.7), (2
           abs(got / ns - 1.0) <= 0.10, f"{got:.3g} ns")
 
 # ------------------------------------------------------------------ 9. the card with the narrower injector
-NARROW = "example-electrical-inas-narrow"
-# Not produced by this code: the release alone (an independent two-time function, inas5, 26 Dec 2026) and the second
-# program (an independent cycle program of the same clock). Photons, overlap and g2 are the engine's own numbers, pinned.
+NARROW = "before/example-electrical-inas-narrow"      # the settings the numbers below were calculated for
+# The release alone comes from a program of inas5 (26 Dec 2026) built on a frozen copy of this repository's _Model: it
+# checks the port, it is not independent evidence. That is the exact phonon run and the second cycle program (the second
+# numbers of each row, a program of its own for the same clock). Photons, overlap and g2 are the engine's own, pinned;
+# the photons at 100 and 120 K again since they are loading times light of one loaded injector (before: 0.2815, 0.1618).
 for T, release, photons, overlap, g2, level, second in (
         (77, 0.9823, 0.3370, 0.9626, 0.0135, 4, (0.273, 0.972, 0.0175)),
         (90, 0.9788, 0.3155, 0.9568, 0.0174, 3, (0.260, 0.971, 0.0117)),
-        (100, 0.9746, 0.2815, 0.9502, 0.0204, 3, (0.242, 0.969, 0.0104)),
-        (120, 0.9619, 0.1618, 0.9271, 0.0304, 2, None)):
+        (100, 0.9746, 0.2879, 0.9502, 0.0204, 3, (0.242, 0.969, 0.0104)),
+        (120, 0.9619, 0.1812, 0.9271, 0.0304, 2, None)):
     s = scalars(example(NARROW, T))
     r = sc.evaluate(s)
     info = s["onehole"]["gate"]
@@ -364,10 +421,11 @@ check("9. narrow card 100 K: a removal of 150 ps leaves 0.0024 more early light 
 check("9. narrow card 100 K: that light is in the card's early share",
       abs(early[0] - scalars(example(NARROW, 100))["onehole"]["gate"]["early"]) <= 1e-12)
 
-# the clock of the card before, with the late light counted (independent calculation, 26 Dec 2026)
+# the clock of the card before, with the late light counted (26 Dec 2026; a program built on a frozen copy of this
+# repository's _Model, so these check the port and are not independent evidence)
 OLD_CLOCK = {"fill_ps": 600.0, "wait_gain_meV": -9.0, "hold_ps": -12.0, "removal_ps": 450.0, "open_gain_meV": -20.0,
              "open_ps": 0.0, "close_ps": 0.0, "removal_gain_meV": 0.0}
-for T, photons, overlap in ((77, 0.391, 0.889), (90, 0.374, 0.849), (100, 0.343, 0.803), (120, 0.214, 0.678)):
+for T, photons, overlap in ((77, 0.391, 0.889), (90, 0.374, 0.849), (100, 0.343, 0.803), (120, 0.2354, 0.678)):
     s = scalars(example(NARROW, T, drive=OLD_CLOCK))
     check(f"9. old clock {T} K: photons {photons} within 2 %, overlap {overlap} within 0.003",
           abs(s["B_first_lens"] / photons - 1.0) <= 0.02 and abs(s["hom_I"] - overlap) <= 0.003,
@@ -395,6 +453,26 @@ for drive, needle in (({"open_gain_meV": -50.5}, "open_gain_meV"), ({"open_ps": 
         refused = str(exc)
     check(f"9. {drive} is refused and names {needle}", needle in refused, refused)
 
+# the present card. Photons, overlap and g2: the engine's own, pinned. Light and overlap of the release of one loaded
+# injector: a Monte Carlo of the quantum paths written apart from this code (27 Dec 2026, statistical error 0.0006 and
+# 0.0005). It shares the device numbers and the rates with this code, so it is no evidence for those.
+PRESENT = "example-electrical-inas-narrow"
+for T, photons, overlap, g2, level, paths in (
+        (77, 0.3285, 0.9712, 0.0035, 4, (0.4476, 0.9859)), (90, 0.3010, 0.9644, 0.0047, 4, (0.4345, 0.9786)),
+        (100, 0.2639, 0.9563, 0.0062, 3, None), (120, 0.1423, 0.9282, 0.0332, 2, None)):
+    s = scalars(example(PRESENT, T))
+    r = sc.evaluate(s)
+    info = s["onehole"]["gate"]
+    check(f"9b. present card {T} K: photons {photons} within 2 %, overlap {overlap} within 0.003, g2 {g2} within 0.001",
+          abs(s["B_first_lens"] / photons - 1.0) <= 0.02 and abs(s["hom_I"] - overlap) <= 0.003
+          and abs(s["g2_0"] - g2) <= 0.001, f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.4f}")
+    check(f"9b. present card {T} K: valid, {level} photons at once", bool(s["valid"]) and r["level"] == level,
+          f"level {r['level']}")
+    if paths is not None:
+        check(f"9b. present card {T} K, Monte Carlo: light {paths[0]} within 1 %, release overlap {paths[1]} within 0.003",
+              abs(info["light_loaded"] / paths[0] - 1.0) <= 0.01 and abs(info["release_overlap"] - paths[1]) <= 0.003,
+              f"{info['light_loaded']:.4f}, {info['release_overlap']:.4f}")
+
 # ------------------------------------------------------------------ 10. perfect gate: unchanged
 # n_ph, overlap and g2 recorded from commit 8252524, before the release with the real gate
 for name, want in (("example-electrical-inas", (0.8394023975270831, 0.9959612699333691, 0.0004920768320205982)),
@@ -403,6 +481,28 @@ for name, want in (("example-electrical-inas", (0.8394023975270831, 0.9959612699
     got = (s["n_ph"], s["hom_I"], s["g2_0"])
     check(f"10. {name}: n_ph, overlap and g2 as before to 1e-8",
           all(abs(x / y - 1.0) <= 1e-8 for x, y in zip(got, want)), ", ".join(f"{v:.12f}" for v in got))
+
+# ------------------------------------------------------------------ 11. the two doped layers against the stack solved at the
+# card's geometry (design notes, both stacks at the geometry of the cards: 8.82 nm between the dot centres, 77 K)
+for E, left in ((33.0, 1.21e12), (0.0, 9.5e11), (-12.0, 8.6e11), (-44.0, 6.1e11), (-50.0, 5.6e11)):
+    got = gc.layer_electrons(1e12, E, 8.82)
+    check(f"11. 1e12 donors behind the dots, level {E:g} meV: {left:.3g} electrons per cm2 left within 3 %",
+          abs(got / left - 1.0) <= 0.03, f"{got:.4g}")
+got = gc.layer_rc_ps(gc.layer_electrons(1e12, -44.0, 8.82))
+check("11. that layer at -44 meV: time constant 9.2 ps within 3 %", abs(got / 9.2 - 1.0) <= 0.03, f"{got:.3f}")
+for E, left in ((33.0, 3.9e11), (0.0, 6.5e11), (-12.0, 7.4e11), (-44.0, 9.9e11)):
+    got = gc.gate_layer_electrons(5e11, E, 8.82)
+    check(f"11. 5e11 donors in the gate layer, level {E:g} meV: {left:.3g} electrons per cm2 left within 3 %",
+          abs(got / left - 1.0) <= 0.03, f"{got:.4g}")
+for E, rc in ((33.0, 8.5), (-12.0, 6.5), (-30.0, 7.0), (-44.0, 7.7), (-50.0, 8.1)):
+    got = gc.gate_time_ps(E, 8.82, 1e12, 7.5e11)
+    check(f"11. 1e12 and 7.5e11 donors, level {E:g} meV: time constant of the gate {rc} ps within 10 %",
+          abs(got / rc - 1.0) <= 0.10, f"{got:.3f}")
+check("11. that pair adds 0.069 ueV to the closed loss",
+      abs(gc.donor_loss_ueV(1e12) + gc.donor_loss_ueV(7.5e11) - 0.069) <= 1e-9)
+check("11. the lowest and highest levels leave 5e10 in their layers",
+      math.isclose(gc.layer_electrons(1e12, gc.lowest_level_meV(1e12, 8.82), 8.82), 5e10)
+      and math.isclose(gc.gate_layer_electrons(5e11, gc.highest_level_meV(5e11, 8.82), 8.82), 5e10))
 
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

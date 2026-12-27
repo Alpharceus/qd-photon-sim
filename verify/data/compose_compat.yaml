@@ -201,6 +201,14 @@ dead_control:
     # both act only once the output has closed again, and by default it stays open until the end of the cycle (open_ps = 0)
     drive.electrical_one_hole.close_ps: {drive.gate: real, drive.open_ps: 100.0}
     drive.electrical_one_hole.removal_gain_meV: {drive.gate: real, drive.open_ps: 100.0}
+    # the doped layer is checked only with the real gate
+    drive.electrical_one_hole.donors_cm2: {drive.gate: real}
+    # the dipole length moves lines only with the real gate
+    drive.electrical_one_hole.dipole_nm: {drive.gate: real}
+    # the electron leak, the doped gate layer and the lever of the electron level act only with the real gate
+    drive.electrical_one_hole.electron_leak_per_ns: {drive.gate: real}
+    drive.electrical_one_hole.gate_donors_cm2: {drive.gate: real}
+    drive.electrical_one_hole.electron_lever: {drive.gate: real}
   # extra values to try for a parameter BEFORE the generic grid (the grid is lo..hi of the ParamSpec). A parameter that acts only in a narrow
   # regime of its own range names that regime here; the generic candidates are still tried afterwards.
   candidates:

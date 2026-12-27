@@ -104,9 +104,11 @@ class ElectronContact:
     relax_ps: float = 4.0
     relax_d_ps: float = 2.0
     hole_relax_ps: float = 1.0
+    leak_per_ns: float = 0.0            # electrons that leave a full p shell of B per ns (0: none)
 
     def __post_init__(self):
         _finite("fermi_offset_meV", self.fermi_offset_meV)
+        _nonneg("leak_per_ns", self.leak_per_ns)
         for name in ("s_ps", "p_ps", "d_ps", "relax_ps", "relax_d_ps", "hole_relax_ps"):
             _positive(name, getattr(self, name))
 
@@ -244,6 +246,10 @@ class _Model:
                     W[base + j, base + i] += (self.places[k] - c[k]) / times[k] * f
                     W[base + i, base + j] += (c[k] + 1) / times[k] * (1.0 - f)
                 ns, np_, nd = c                     # relaxation: c is the upper configuration
+                if contact.leak_per_ns > 0.0:       # [DR] a p electron leaves B; left out at the edge of the states
+                    j = self.index.get((ns, np_ - 1, nd))
+                    if j is not None:
+                        W[base + j, base + i] += contact.leak_per_ns * 1e-3 * np_ / 4
                 downs = []
                 if np_ > 0 and ns < 2:
                     downs.append(((ns + 1, np_ - 1, nd), np_ / 4 * (2 - ns) / contact.relax_ps))
@@ -345,6 +351,27 @@ class _Model:
 
     def total(self, p, place):
         return p[..., place * self.nc:(place + 1) * self.nc].sum(axis=-1)
+
+
+def fewer_electrons(dot, step, T_K, fermi_offset_meV) -> float:
+    """Thermal share of dots with fewer electrons than the states of _Model hold, at a Fermi offset of the contact [DR].
+
+    All shell numbers (s 0..2, p 0..4, d 0..2) of the dot without a hole, weighted as the contact fills them. _Model
+    carries at least one s electron, and with six stored also at least two p electrons."""
+    for name, value, cls in (("dot", dot, StoredDot), ("step", step, HoleStep)):
+        if not isinstance(value, cls):
+            raise ValueError(f"{name} must be a {cls.__name__}, got {type(value).__name__}")
+    _positive("T_K", T_K)
+    _finite("fermi_offset_meV", fermi_offset_meV)
+    six = dot.stored == 6
+    c0, last = ((2, 4, 0), (2, 3, 0)) if six else ((2, 0, 0), (1, 0, 0))
+    ef = _energy(dot, step, c0, _G) - _energy(dot, step, last, _G) + fermi_offset_meV
+    configs = list(product(range(3), range(5), range(dot.d_places + 1 if six else 3)))
+    logs = np.array([math.log(comb(2, s) * comb(4, p) * comb(dot.d_places, d))
+                     - (_energy(dot, step, (s, p, d), _G) - ef * (s + p + d)) / (KB * T_K) for s, p, d in configs])
+    w = np.exp(logs - logs.max())
+    below = np.array([s < 1 or p < (2 if six else 0) for s, p, _ in configs])
+    return float(w[below].sum() / w.sum())
 
 
 # ------------------------------------------------------------------ the step
@@ -864,7 +891,9 @@ def real_release(dot, contact, step, storage, T_K, step_ps, *, line, distance_nm
             t_removal = t_shut + close_ps
             t_end = t_removal + removal
         else:
-            t_shut = t_removal = t_end = opening + rise + tail_ps + (0.0 if regular else removal)
+            ramped = opening + rise + tail_ps
+            # the reference run must not stop before the step has ended (a negative hold_ps starts the opening early)
+            t_shut = t_removal = t_end = max(ramped, step_ps + tail_ps) if regular else ramped + removal
         N = int(round(t_end / dt_ps))
         if N < 1:
             raise ValueError(f"dt_ps must not exceed twice the length of the cycle, got {dt_ps}")

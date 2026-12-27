@@ -357,9 +357,10 @@ card = plain(yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-i
 s = run(card)
 r = source_criteria.evaluate(s)
 # the engine's own numbers; early light lowers the overlap and lifts g2, and the release with the gate counts the light
-# made after the step (before: 0.333, 0.887, 0.0850)
-check("8. card at 77 K: photons behind the output 0.356, overlap 0.801, g2 0.0850 within 2 %",
-      all(math.isclose(s[k], v, rel_tol=0.02) for k, v in (("B_first_lens", 0.356), ("hom_I", 0.801), ("g2_0", 0.0850))),
+# made after the step (before: 0.333, 0.887, 0.0850; photons 0.356 before they were loading times light of one loaded
+# injector)
+check("8. card at 77 K: photons behind the output 0.364, overlap 0.801, g2 0.0850 within 2 %",
+      all(math.isclose(s[k], v, rel_tol=0.02) for k, v in (("B_first_lens", 0.364), ("hom_I", 0.801), ("g2_0", 0.0850))),
       f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.5f}")
 check("8. card at 77 K is valid and passes no row", s["valid"] and r["level"] == 0 and not r["passes_goal"],
       f"level {r['level']}")
@@ -369,6 +370,187 @@ check("8. card at 90 K: dim but valid, no row",
       s["valid"] and r["level"] == 0 and not r["passes_goal"],
       f"level {r['level']}: photons {s['B_first_lens']:.3f}, g2 {s['g2_0']:.4f}, "
       f"loading {s['onehole']['gate']['loading']:.3f}")
+
+# ------------------------------------------------------------------ 9. the doped layer behind the dots (drive.donors_cm2)
+# sections 9 to 11 use the settings of this card before 27 December 2026: their numbers were calculated for them
+narrow = json.loads((ROOT / "verify" / "data" / "cards_before_27dec.json")
+                    .read_text(encoding="utf-8"))["example-electrical-inas-narrow"]
+present = plain(yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-inas-narrow.yaml")
+                               .read_text(encoding="utf-8"))["design"]["composed"])
+
+
+def doped(donors, T=77.0, **kw):
+    s_ = json.loads(json.dumps(narrow))
+    s_["T_K"] = T
+    s_["drive"]["params"].update(donors_cm2=donors, **kw)
+    return s_
+
+
+s = run(doped(0.0))
+# recorded on this card before donors_cm2 existed; n_ph again since it is loading times light of one loaded injector
+# (before: 0.3683071896495069)
+BEFORE = {"n_ph": 0.3667909916081414, "g2_0": 0.013519260821270307}
+check("9. donors 0: the card's numbers are those recorded before the parameter, and the block has no layer entry",
+      all(math.isclose(s[k], v, rel_tol=1e-8) for k, v in BEFORE.items())
+      and math.isclose(s["onehole"]["overlap"], 0.9626225533143596, rel_tol=1e-8) and s["valid"]
+      and not any(k.startswith("layer_") and k != "layer_sink" for k in s["onehole"]["gate"]),
+      f"{s['n_ph']:.10f}, {s['g2_0']:.10f}, {s['onehole']['overlap']:.10f}")
+# The layer numbers are those of the stack solved at the spacing of the card, 8.82 nm between the dots (before: 6.75 nm).
+# By hand from its 7.83e9 electrons per cm2 and meV and 4.5e10 at level 0: (4e11 - 4.5e10 - 5e10) / 7.83e9 = 39.0 meV.
+ok, det = refused(doped(4e11), "the lowest level this doping allows is -39 meV")
+check("9. donors 4e11 at -44 meV: refused, with the lowest level of this doping", ok and "runs empty" in det, det)
+s = run(doped(5e11))
+check("9. donors 5e11 at -44 meV: 1.1e11 electrons left within 5 %, too slow for the gate, not valid",
+      abs(s["onehole"]["gate"]["layer_electrons_cm2"] / 1.1e11 - 1.0) <= 0.05 and not s["valid"],
+      f"{s['onehole']['gate']['layer_electrons_cm2']:.3g}")
+s = run(doped(1e12, gate_rc_ps=9.0))
+why = " | ".join(s["invalid_reasons"])
+o = s["onehole"]["gate"]
+check("9. donors 1e12 at -44 meV runs; the layer's 9.17 ps against gate_rc_ps = 9 makes it not valid",
+      not s["valid"] and len(s["invalid_reasons"]) == 1 and "9.17 ps" in why and "gate_rc_ps = 9 ps" in why, why)
+check("9. donors 1e12: electrons left at -44 meV 6.1e11 within 5 %, RC 9.2 ps within 5 %, in the block and a note",
+      abs(o["layer_electrons_cm2"] / 6.1e11 - 1.0) <= 0.05 and abs(o["layer_rc_ps"] / 9.2 - 1.0) <= 0.05
+      and any("doped layer behind the dots" in n_ for n_ in s["notes"]),
+      f"{o['layer_electrons_cm2']:.3g}, {o['layer_rc_ps']:.3g} ps")
+check("9. donors 1e12 with gate_rc_ps = 11 is valid", run(doped(1e12))["valid"])
+rows = [run(doped(n_, gate_rc_ps=30.0)) for n_ in (7.5e11, 1e12, 2e12)]
+left = [x["onehole"]["gate"]["layer_electrons_cm2"] for x in rows]
+rc = [x["onehole"]["gate"]["layer_rc_ps"] for x in rows]
+loss = [x["onehole"]["loss_ueV"] for x in rows]
+photons = [x["n_ph"] for x in rows]
+check("9. more donors: more electrons left, a faster layer, more closed loss, fewer photons",
+      left == sorted(left) and rc == sorted(rc, reverse=True) and loss == sorted(loss)
+      and photons == sorted(photons, reverse=True) and len(set(photons)) == 3,
+      f"photons {photons}, loss {loss}")
+base_loss = run(doped(0.0))["onehole"]["loss_ueV"]
+check("9. donors 1e12 add 0.046 ueV to the closed loss", abs(loss[1] - base_loss - 0.046) < 1e-9,
+      f"{loss[1] - base_loss:.6f}")
+
+# ------------------------------------------------------------------ 10. dipole length, removal note, wait 0, deep open level
+from fsim_core import gate_clock as gc                          # noqa: E402
+
+gate_card = plain(yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-inas-gate.yaml")
+                                 .read_text(encoding="utf-8"))["design"]["composed"])
+
+
+def at(base, T=77.0, **kw):
+    s_ = json.loads(json.dumps(base))
+    s_["T_K"] = T
+    s_["drive"]["params"].update(kw)
+    return s_
+
+
+s = run(at(narrow))
+check("10. dipole_nm = 0.4, the default, gives the same numbers to the last bit, and a note names the value",
+      drv.param("dipole_nm").default == 0.4 and run(at(narrow, dipole_nm=0.4)) == s
+      and any("dipole length of 0.4 nm, an estimate" in n_ for n_ in s["notes"]))
+_RUN, _DIPOLES = gc.run, []
+
+
+def _keep_gate_dipole(*a, **k):
+    _DIPOLES.append(k["dipole_nm"])
+    return _RUN(*a, **k)
+
+
+gc.run = _keep_gate_dipole
+x = run(at(narrow, dipole_nm=0.2))
+gc.run = _RUN
+check("10. drive.dipole_nm reaches the gate cycle and the release, and changes overlap and g2",
+      _DIPOLES == [0.2] and x["g2_0"] != s["g2_0"] and x["onehole"]["gate"]["release_overlap"]
+      != s["onehole"]["gate"]["release_overlap"], f"overlap {x['hom_I']:.4f}, g2 {x['g2_0']:.4f}")
+
+note = " ".join(s["notes"])
+check("10. real gate: the removal note gives the hole left by the release, not that of the perfect gate",
+      "removal step lowers" not in note and "removal phase of 150 ps" in note
+      and f"with a chance of {s['onehole']['gate']['hole_left']:.2g}" in note)
+note = " ".join(run(at(narrow, open_ps=0.0))["notes"])
+check("10. real gate with open_ps = 0: the note says there is no removal phase and the output stays open longer",
+      "removal step lowers" not in note and "there is no removal phase" in note
+      and "keeps the output open longer" in note)
+
+got = run(at(gate_card, wait_ps=0.0))["onehole"]["gate"]["release_overlap"]
+check("10. wait_ps = 0: the release starts from the fill level, overlap of the release 0.864 within 0.001",
+      abs(got - 0.864) <= 1e-3, f"{got:.4f}")
+
+# 0.12 and 0.16: settings before; 0.31 and 0.32: the present card, whose contact moves 1.14 times as far as the gate level
+for label, base, T, share in (("before", narrow, 77.0, 0.12), ("before", narrow, 100.0, 0.16),
+                              ("present card", present, 77.0, 0.31), ("present card", present, 100.0, 0.32)):
+    x = run(at(base, T))
+    m_ = [re.search(r"at the open level ([0-9.]+) % of the dots", n_) for n_ in x["notes"]]
+    got = [float(v.group(1)) / 100.0 for v in m_ if v]
+    check(f"10. {label}, six stored at -44 meV, {T:g} K: a note with the share of dots below the model's states, {share} within 0.01",
+          len(got) == 1 and abs(got[0] - share) <= 0.01, f"{got}")
+x = run(at(narrow, open_gain_meV=-20.0))
+check("10. six stored at -20 meV: no such note", not any("at the open level" in n_ for n_ in x["notes"]))
+ok, det = refused(at(narrow, stored="2"), "would have no s electron at the open level")
+check("10. two stored at -44 meV: refused with the share and the limit", ok and "at most 5 %" in det, det)
+ok, det = refused(at(narrow, stored="2", open_gain_meV=-30.0), "takes back more of the stored photon")
+check("10. two stored at -30 meV: reabsorption would make the late-light share negative, refused", ok, det)
+x = run(at(narrow, stored="2", open_gain_meV=-20.0))
+check("10. two stored at -20 meV runs, with a late-light share that is not negative",
+      x["onehole"]["gate"]["late"] >= 0.0, f"{x['onehole']['gate']['late']:.4f}")
+src = drv.param("donors_cm2").source
+check("10. no text of the drive's parameters names an internal file",
+      src == "solved gate stack of the design notes [DR]"
+      and not any(".workers" in f"{q.source} {q.help}" for q in drv.params), src)
+
+# ------------------------------------------------------------------ 11. photon number, electron leak, gate layer, lever
+# One density matrix of step and release, written apart from this code (design notes, third calculation of the two InAs
+# programs). It shares the device numbers and the phonon method with this code, so it is no independent evidence for
+# those. Clock: fill 300 ps at +33 meV, wait 700 ps at -12, step 130 ps with the edge of an 11 ps time constant, opening
+# at the end of the step in 50 ps, open 70 ps after the rise, closing in 50 ps at -44 meV, removal 150 ps at -4 meV, leak
+# 0.06 ueV, closed loss 4.49 ueV.
+DM_CLOCK = {"gate_rc_ps": 11.0, "step_ps": 86.0, "hold_ps": 0.0, "fill_ps": 300.0, "wait_ps": 700.0,
+            "fill_gain_meV": 33.0, "wait_gain_meV": -12.0, "open_rise_ps": 50.0, "open_ps": 120.0, "close_ps": 50.0,
+            "open_gain_meV": -44.0, "removal_ps": 150.0, "removal_gain_meV": -4.0, "leak_ueV": 0.06,
+            "donors_cm2": 1e12}
+# T: light through the output per loaded injector, overlap of the release
+DM_REF = {77.0: (0.4294, 0.9794), 90.0: (0.4137, 0.9713), 100.0: (0.3968, 0.9616), 120.0: (0.3545, 0.9325)}
+dm_rows = {T: run(at(narrow, T, **DM_CLOCK)) for T in DM_REF}
+for T, (light, overlap) in DM_REF.items():
+    x = dm_rows[T]["onehole"]
+    g_ = x["gate"]
+    check(f"11. {T:g} K: light per loaded injector {light} within 3 %, release overlap {overlap} within 0.004",
+          abs(g_["light_loaded"] / light - 1.0) <= 0.03 and abs(g_["release_overlap"] - overlap) <= 0.004
+          and g_["step_ps"] == 130.0 and abs(x["loss_ueV"] - 4.49) <= 0.005,
+          f"{g_['light_loaded']:.4f}, {g_['release_overlap']:.4f}, loss {x['loss_ueV']:.4f}")
+    check(f"11. {T:g} K: photons = loading of the gate cycle x light of one loaded injector",
+          math.isclose(dm_rows[T]["n_ph"], g_["loading"] * g_["light_loaded"], rel_tol=1e-12),
+          f"{dm_rows[T]['n_ph']:.4f}")
+# electron leak: the light lost against the same clock without it, (rate per ns, T, share, allowed miss)
+for rate, T, share, allowed in ((8.1, 77.0, 0.029, 0.007), (8.1, 100.0, 0.033, 0.007), (0.2, 77.0, 0.0007, 0.0005),
+                                (0.2, 100.0, 0.0007, 0.0005)):
+    x = run(at(narrow, T, electron_leak_per_ns=rate, **DM_CLOCK))
+    got = 1.0 - x["onehole"]["gate"]["light_loaded"] / dm_rows[T]["onehole"]["gate"]["light_loaded"]
+    check(f"11. {T:g} K: an electron leak of {rate} per ns takes {100 * share:g} % of the light within "
+          f"{100 * allowed:g} points", abs(got - share) <= allowed, f"{100 * got:.4f} %")
+check("11. electron_leak_per_ns = 0 and electron_lever = 0 are the defaults and change no bit",
+      drv.param("electron_leak_per_ns").default == 0.0 and drv.param("electron_lever").default == 0.0
+      and drv.param("gate_donors_cm2").default == 0.0
+      and run(at(narrow, electron_leak_per_ns=0.0, electron_lever=0.0, gate_donors_cm2=0.0)) == run(at(narrow)))
+ideal = dict(gate="ideal")
+check("11. with the perfect gate the leak, the gate layer and the lever change nothing",
+      run(at(narrow, electron_leak_per_ns=8.1, electron_lever=1.14, gate_donors_cm2=7.5e11, **ideal))
+      == run(at(narrow, **ideal)))
+ok, det = refused(at(narrow, stored="2", open_gain_meV=-20.0, electron_leak_per_ns=0.2), "electron_leak_per_ns must be 0")
+check("11. two stored electrons with an electron leak: refused", ok, det)
+base = run(at(narrow))
+same = onehole_drive.gc.N_LAYER_NM / base["onehole"]["distance_nm"]
+check("11. electron_lever equal to the geometric value gives the same bits, 1.14 does not",
+      run(at(narrow, electron_lever=same)) == base and run(at(narrow, electron_lever=1.14))["n_ph"] != base["n_ph"],
+      f"{same:.6f}")
+x = run(at(narrow, donors_cm2=1e12, gate_donors_cm2=7.5e11))
+o = x["onehole"]
+check("11. 1e12 and 7.5e11 donors: 0.069 ueV more closed loss, both layers in the block and a note, valid at 11 ps",
+      abs(o["loss_ueV"] - base["onehole"]["loss_ueV"] - 0.069) <= 1e-9 and x["valid"]
+      and o["gate"]["gate_layer_electrons_cm2"] > o["gate"]["layer_electrons_cm2"] > 0.0
+      and any("left in the gate layer" in n_ for n_ in x["notes"]), f"{o['gate']['layer_rc_ps']:.3g} ps")
+x = run(at(narrow, donors_cm2=1e12, gate_donors_cm2=5e11, gate_rc_ps=8.0))
+check("11. a gate layer that makes the fill slower than entered makes the run not valid, at the fill level",
+      not x["valid"] and any("two doped layers" in r_ and "at 33 meV" in r_ for r_ in x["invalid_reasons"]),
+      " | ".join(x["invalid_reasons"]))
+ok, det = refused(at(narrow, gate_donors_cm2=5e10), "the doped gate layer runs empty")
+check("11. a gate layer that runs empty is refused, with the highest level of its doping", ok and "highest" in det, det)
 
 print(f"{_N[1]}/{_N[0]} compose_onehole checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

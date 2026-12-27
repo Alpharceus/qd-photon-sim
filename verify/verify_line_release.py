@@ -9,6 +9,7 @@ Run:  python verify/verify_line_release.py
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -20,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from fsim_core import line_release as lr                        # noqa: E402
+from fsim_core import oneway_source as osm                      # noqa: E402
+from fsim_core import swept_cavity as sc                        # noqa: E402
 from fsim_core.compose import engine, ensure_loaded             # noqa: E402
 
 ensure_loaded()
@@ -32,11 +35,17 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""), flush=True)
 
 
+# Settings of two cards before 27 December 2026; most reference numbers below were calculated for them.
+BEFORE = json.loads((ROOT / "verify" / "data" / "cards_before_27dec.json").read_text(encoding="utf-8"))
+
+
 def example(name, T=77.0, **parts):
-    k = yaml.safe_load((ROOT / "cards" / "composed" / f"{name}.yaml").read_text(encoding="utf-8"))["design"]["composed"]
+    before = name.startswith("before/")
+    k = BEFORE[name[len("before/"):]] if before else yaml.safe_load(
+        (ROOT / "cards" / "composed" / f"{name}.yaml").read_text(encoding="utf-8"))["design"]["composed"]
     s = {"schema": k["schema"], "solver": "auto", "T_K": T}
     for part in ("material", "structure", "drive", "setup"):
-        own = {a: x["value"] for a, x in (k[part].get("params") or {}).items()}
+        own = {a: x if before else x["value"] for a, x in (k[part].get("params") or {}).items()}
         s[part] = {"kind": k[part]["kind"], "params": {**own, **parts.get(part, {})}}
     return s
 
@@ -57,7 +66,8 @@ def scalars(name, T=77.0, **parts):
     return engine.evaluate_spec(example(name, T, **parts))["scalars"]
 
 
-CARD = "example-electrical-q200k-ingaasp"
+PRESENT = "example-electrical-q200k-ingaasp"
+CARD = "before/" + PRESENT
 card = scalars(CARD)
 # the clock and cavity the card had before 26 December 2026, for the reference numbers made with them
 OLD = {"structure": {"kappa_ueV": 90.0},
@@ -115,11 +125,16 @@ check("4. exact run at a 3 meV shift: overlap 0.976 within 0.01", abs(three["ove
       f"{three['overlap_exact']:.4f}")
 
 # ------------------------------------------------------------------ 5. the example and the wide line
-check("5. InGaAsP example: 0.303 photons behind the output within 3 %", abs(card["B_first_lens"] / 0.303 - 1.0) <= 0.03,
+# The reference numbers of sections 5 and 7 are for an output that closes at once, so the card is run with close_ps = 0
+# there; section 9 checks the closing of 50 ps.
+AT_ONCE = {"close_ps": 0.0}
+card = scalars(CARD, drive=AT_ONCE)
+# 0.303 before the feed of the gate cycle was set on the rising side
+check("5. InGaAsP example: 0.312 photons behind the output within 3 %", abs(card["B_first_lens"] / 0.312 - 1.0) <= 0.03,
       f"{card['B_first_lens']:.4f}")
 # overlaps and g2 of this section: the engine's own, with the light that leaves early through the closed output
 check("5. InGaAsP example: overlap 0.966 within 0.005", abs(card["hom_I"] - 0.966) <= 0.005, f"{card['hom_I']:.4f}")
-wide = scalars(CARD, material={"gamma_T_model": "inp_wide"})
+wide = scalars(CARD, material={"gamma_T_model": "inp_wide"}, drive=AT_ONCE)
 check("5. InGaAsP example with inp_wide: overlap 0.931 within 0.01", abs(wide["hom_I"] - 0.931) <= 0.01,
       f"{wide['hom_I']:.4f}")
 inas = scalars("example-electrical-inas-gate", material={"gamma_T_model": "inp_wide"},
@@ -160,7 +175,7 @@ for T, want in ((77.0, 0.931), (100.0, 0.875), (120.0, 0.801)):
 # overlap of 0.958 / 0.947 / 0.934 / 0.902 at 77 / 90 / 100 / 120 K.
 for T, m, p, g in ((77.0, 0.960, 0.315, 0.0079), (90.0, 0.952, 0.303, 0.0112), (100.0, 0.942, 0.288, 0.0143),
                    (120.0, 0.921, 0.247, 0.0186)):
-    s = scalars(CARD, T)
+    s = scalars(CARD, T, drive=AT_ONCE)
     check(f"7. hold 90, open 90 at {T:g} K: overlap {m} within 0.012", abs(s["hom_I"] - m) <= 0.012, f"{s['hom_I']:.4f}")
     check(f"7. hold 90, open 90 at {T:g} K: photons {p} within 15 %", abs(s["B_first_lens"] / p - 1.0) <= 0.15,
           f"{s['B_first_lens']:.4f}")
@@ -192,6 +207,97 @@ for label, T, drive, want in (("perfect gate, 77 K", 77.0, {"gate": "ideal"},
     got = (s["n_ph"], s["hom_I"], s["g2_0"])
     check(f"8. {label}: n_ph, overlap and g2 as before", all(abs(a - b) <= 1e-12 for a, b in zip(got, want)),
           ", ".join(f"{v:.12f}" for v in got))
+
+# ------------------------------------------------------------------ 9. the light of the closing output
+# 9a: n_ph, overlap and g2 with close_ps = 0. First recorded before the closing was followed; again on 27 Dec 2026, since
+# the light of the removal counts against the overlap and, at 77 K, the feed of the gate cycle is set on the rising side
+# (before: photons 0.330810, overlaps 0.966218, 0.959243, 0.950178, 0.925065, 0.930317, g2 at 77 K 0.006005)
+for label, T, material, want in (
+        ("77 K", 77.0, {},
+         (0.3412008325179482, 0.9650419248599278, 0.011873561800099259)),
+        ("90 K", 90.0, {},
+         (0.3234036193148167, 0.9565777339696727, 0.015491386063961657)),
+        ("100 K", 100.0, {},
+         (0.30274681023647587, 0.9468627581453006, 0.019494320428801434)),
+        ("120 K", 120.0, {},
+         (0.2474766518440602, 0.9219297098417181, 0.025285494336490837)),
+        ("77 K, inp_wide", 77.0, {"gamma_T_model": "inp_wide"},
+         (0.31545611353295216, 0.9252032006360874, 0.015632369424085146)),):
+    s = scalars(CARD, T, material=material, drive=AT_ONCE)
+    got = (s["n_ph"], s["hom_I"], s["g2_0"])
+    check(f"9a. close_ps = 0 at {label}: n_ph, overlap and g2 as before", all(abs(a - b) <= 1e-12 for a, b in zip(got, want)),
+          ", ".join(f"{v:.12f}" for v in got))
+
+# 9b: the exact run: light out + lost inside + lost from the dot + not injected + left = light made
+_RUNS = []
+_RUN = osm.run_source
+
+
+def _keep(*a, **k):
+    _RUNS.append(_RUN(*a, **k))
+    return _RUNS[-1]
+
+
+osm.run_source = _keep
+for T in (77.0, 120.0):
+    s = scalars(CARD, T, drive={"close_ps": 50.0})
+    r = _RUNS[-1]
+    total = r.photons + r.lost_inside + r.lost_electron + r.not_injected + r.left_at_end
+    check(f"9b. {T:g} K: out, lost and left add up to the light made within 1e-3", abs(total - r.p_loaded) <= 1e-3,
+          f"out {r.photons:.4f} + lost {r.lost_inside:.4f} + {r.lost_electron:.4f} + {r.not_injected:.4f} + left "
+          f"{r.left_at_end:.4f} = {total:.5f}, made {r.p_loaded:.5f}")
+    share = s["oneway"]["release"]["next"]
+    check(f"9b. {T:g} K: the next-cycle share is at most the photon left in the cavity over the light out",
+          0.0 < share <= r.left_at_end / r.photons, f"{share:.2e}, left {r.left_at_end:.4f}")
+osm.run_source = _RUN
+
+# 9c: half the time step of the exact run (0.2 ps) and of the model
+coarse = scalars(CARD, drive={"close_ps": 50.0})
+_BATH, _DT = sc.bath, lr._DT_PS
+sc.bath = lambda *a, **k: _BATH(*a, **{**k, "dt_ps": k["dt_ps"] / 2.0})
+lr._DT_PS = _DT / 2.0
+fine = scalars(CARD, drive={"close_ps": 50.0})
+sc.bath, lr._DT_PS = _BATH, _DT
+check("9c. 77 K: half the time step changes the overlap by under 0.003",
+      0.0 < abs(fine["hom_I"] - coarse["hom_I"]) < 0.003, f"{coarse['hom_I']:.5f} and {fine['hom_I']:.5f}")
+
+# 9d: the independent program (.workers/set/gate/opus_igap_close.py, output closing in 50 ps, card clock)
+for T, want in ((77.0, 0.958), (90.0, 0.947), (100.0, 0.934), (120.0, 0.902)):
+    got = scalars(CARD, T, drive={"close_ps": 50.0})["hom_I"]
+    check(f"9d. closing 50 ps at {T:g} K: overlap {want} within 0.012", abs(got - want) <= 0.012, f"{got:.4f}")
+
+# ------------------------------------------------------------------ 10. a long line shift, light of the removal
+def exact_run(**drive):
+    osm.run_source = _keep
+    s = scalars(CARD, drive=drive)
+    osm.run_source = _RUN
+    return s, _RUNS[-1]
+
+
+s20, r20 = exact_run(shift_ps=20.0)
+s400, r400 = exact_run(shift_ps=400.0)
+check("10. a shift of 400 ps: the chosen window and its closing end at the same time as with 20 ps",
+      r400.t_ps[-1] == r20.t_ps[-1], f"{r20.t_ps[-1]:.1f} and {r400.t_ps[-1]:.1f} ps")
+_, a20 = exact_run(shift_ps=20.0, open_ps=0.0, close_ps=0.0)
+_, a400 = exact_run(shift_ps=400.0, open_ps=0.0, close_ps=0.0)
+check("10. without a chosen window the run still waits for the shift", a400.t_ps[-1] > a20.t_ps[-1] + 100.0,
+      f"{a20.t_ps[-1]:.1f} and {a400.t_ps[-1]:.1f} ps")
+
+g = scalars(CARD)["oneway"]["gate"]
+check("10. the card: more than 1e-4 of the light leaves in the removal and is counted against the overlap",
+      1e-4 < g["removal"] < 3e-3, f"{g['removal']:.2e}")
+none = scalars(CARD, drive={"removal_ps": 0.0})["oneway"]["gate"]
+check("10. without a removal phase there is no light of the removal", none["removal"] == 0.0, f"{none['removal']:.2e}")
+
+# ------------------------------------------------------------------ 11. the present card
+# The second cycle program (27 Dec 2026, a program of its own) at the clock of the card, with the noise of the hole layer
+for T, m, p, g_ in ((77.0, 0.9747, 0.3099, 0.0041), (90.0, 0.9687, 0.3037, 0.0064), (100.0, 0.9607, 0.2949, 0.0087),
+                    (120.0, 0.9322, 0.2660, 0.0165)):
+    s = scalars(PRESENT, T)
+    check(f"11. present card at {T:g} K: overlap {m} within 0.012", abs(s["hom_I"] - m) <= 0.012, f"{s['hom_I']:.4f}")
+    check(f"11. present card at {T:g} K: photons {p} within 5 %", abs(s["B_first_lens"] / p - 1.0) <= 0.05,
+          f"{s['B_first_lens']:.4f}")
+    check(f"11. present card at {T:g} K: g2 {g_} within a factor 2", 0.5 * g_ <= s["g2_0"] <= 2.0 * g_, f"{s['g2_0']:.4f}")
 
 print(f"{_N[1]}/{_N[0]} checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

@@ -59,6 +59,8 @@ _LAYER_CUT_MEV = 2.0
 _SLICE_PS = 2.0                      # [A: numerical] longest slice of a voltage edge and of the step
 _SAMPLES = 16                        # [A: numerical] levels averaged within a slice
 _G_DEG = (1.0, 2.0, 1.0, 4.0)        # ground states of A with 0, 1, 2, 3 carriers (s, s2, s2 p)
+_FEED_RANGE = (0.02, 4.0)            # [A: numerical] factors on g^2 of the feed that calibrate_feed looks at
+_GOLDEN = 0.5 * (1.0 + math.sqrt(5.0))
 
 # the charge layers next to the two dots: density cm^-2, mass, thickness nm, collision width meV
 GATE_ELECTRONS = (2.5e11, 0.06, 8.0, 4.0)     # [DR] gate layer of the InGaAsP stack in the fill (self-consistent profile)
@@ -256,6 +258,69 @@ def jitter_note(sigma_ps, out_ueV, loss_ueV, rise_ps):
             "with this opening.")
 
 
+# the doped layer behind the dots of the InAs stack, the gate's other plate and the supply of B's electrons. Numbers from the
+# solved stack of .workers/set/gate/four_stack_don.py (four.md part 5), donors in cm^-2, level = gain of the hop (meV)
+_DONOR_SHIFT_CM2 = 4.5e10            # [DR] donors behind the n layer minus the electrons left there at level 0
+_GATE_LAYER_EXTRA_CM2 = 1.5e11       # [DR] electrons of the gate layer at level 0 minus its donors
+# [DR] Gauss's law with eps 12.5: electrons per cm^2 per meV = 1 / (this x distance between the dot centres in nm). It gives
+# the solved stack at the card's 8.82 nm. The first table (four.md) belongs to a stack with 6.75 nm between the dots, which
+# is the distance taken when none is given
+_GAUSS_MEV_NM_CM2 = 1.4476e-11
+_FIRST_TABLE_NM = 6.75
+_RC_TIMES_ELECTRONS = 18.0 * 3.11e11  # [E] ps cm^-2: 18 ps with the 3.11e11 left at -12.3 meV of 5e11 donors (four.md part 5)
+LEAST_ELECTRONS_CM2 = 5e10           # [A] fewer left than this: the layer is taken as empty
+
+
+def _electrons_per_meV(distance_nm):
+    return 1.0 / (_GAUSS_MEV_NM_CM2 * distance_nm)
+
+
+def layer_electrons(donors_cm2, level_meV, distance_nm=_FIRST_TABLE_NM):
+    """Electrons per cm^2 left in the doped layer behind the dots at a level of the clock [DR]; negative = it ran out
+    before. distance_nm = between the dot centres."""
+    return donors_cm2 - _DONOR_SHIFT_CM2 + _electrons_per_meV(distance_nm) * level_meV
+
+
+def lowest_level_meV(donors_cm2, distance_nm=_FIRST_TABLE_NM):
+    """Lowest level at which LEAST_ELECTRONS_CM2 are still left behind the dots [DR]."""
+    return (LEAST_ELECTRONS_CM2 - donors_cm2 + _DONOR_SHIFT_CM2) / _electrons_per_meV(distance_nm)
+
+
+def gate_layer_electrons(donors_cm2, level_meV, distance_nm):
+    """Electrons per cm^2 left in the doped gate layer at a level of the clock: the other plate, it loses them at a high
+    level [DR]."""
+    return donors_cm2 + _GATE_LAYER_EXTRA_CM2 - _electrons_per_meV(distance_nm) * level_meV
+
+
+def highest_level_meV(donors_cm2, distance_nm):
+    """Highest level at which LEAST_ELECTRONS_CM2 are still left in the gate layer [DR]."""
+    return (donors_cm2 + _GATE_LAYER_EXTRA_CM2 - LEAST_ELECTRONS_CM2) / _electrons_per_meV(distance_nm)
+
+
+def gate_time_ps(level_meV, distance_nm, donors_cm2=0.0, gate_donors_cm2=0.0):
+    """Time constant of the gate between the step (level 0) and a level: the mean of the constants of the doped layers
+    whose donors are given (behind the dots, gate layer), each with the fewer electrons it has at the two ends [E]."""
+    left = []
+    if donors_cm2 > 0.0:
+        left.append(min(layer_electrons(donors_cm2, E, distance_nm) for E in (0.0, level_meV)))
+    if gate_donors_cm2 > 0.0:
+        left.append(min(gate_layer_electrons(gate_donors_cm2, E, distance_nm) for E in (0.0, level_meV)))
+    # [DR] a volt moves the level by 91 meV above the step and by 78 meV below it, so more charge moves above it
+    charge = 91.0 / 78.0 if level_meV > 0.0 else 1.0
+    return charge * sum(layer_rc_ps(n) for n in left) / len(left)
+
+
+def layer_rc_ps(electrons_cm2):
+    """Time constant of the gate when the layer's sheet resistance goes as 1 / electrons left [E]."""
+    return _RC_TIMES_ELECTRONS / electrons_cm2
+
+
+def donor_loss_ueV(donors_cm2):
+    """Extra loss of the closed cavity from donors of one layer above 5e11: 0.046 ueV at 1e12 [DR: four.md part 5,
+    h1.md]."""
+    return 0.046 * max(donors_cm2 - 5e11, 0.0) / 5e11
+
+
 @dataclass(frozen=True)
 class Contact:
     """The reservoir of A. fill / rest = the Fermi level above the well's band edge during the fill and otherwise. In the
@@ -319,6 +384,7 @@ class GateResult:
     at_step: tuple                   # state probabilities at the start of the step (a, b, m), periodic cycle
     at_open: tuple                   # the same at the opening
     early: float = 0.0               # share of all light that left through the closed output in fill and wait
+    removal: float = 0.0             # share of all light that left through the closed output in the removal
 
 
 def _idx(a, b, m):
@@ -503,18 +569,47 @@ def _ideal(cyc, hold_ps):
 
 
 def calibrate_feed(dots: Dots, gate: Gate, T_K, hold_ps, stored_target, line=None):
-    """(dots, f): the factor f on g^2 of the one-way feed with which the ideal cycle holds stored_target photons at the
-    end of a step of hold_ps, as the exact cavity run does [DR]."""
+    """(dots, f, missed): the factor f on g^2 of the one-way feed with which the ideal cycle holds stored_target photons
+    at the end of a step of hold_ps, as the exact cavity run does [DR]. The stored number rises with f, has a maximum and
+    then falls slowly; f is taken on the rising side. missed = None when the target is reached, else the stored number
+    at the returned f: the maximum for a target above it, the number at the lowest f for a target below that one."""
     scaled = lambda f: replace(dots, g_ueV=dots.g_ueV * math.sqrt(f))
-    lo, hi = 0.02, 4.0
-    for _ in range(40):
-        f = math.sqrt(lo * hi)
-        if float(_ideal(_Cycle(scaled(f), gate, float(T_K), True, line=line), hold_ps) @ _M) > stored_target:
-            hi = f
+    stored = lambda f: float(_ideal(_Cycle(scaled(f), gate, float(T_K), True, line=line), hold_ps) @ _M)
+
+    def bisect(lo, hi):                 # stored(lo) < stored_target <= stored(hi)
+        for _ in range(40):
+            f = math.sqrt(lo * hi)
+            if stored(f) > stored_target:
+                hi = f
+            else:
+                lo = f
+        return math.sqrt(lo * hi)
+
+    reached = lambda v: abs(v - stored_target) <= 1e-6 * stored_target
+    f = bisect(*_FEED_RANGE)            # this plain bisection is kept where it ends on the rising side
+    if reached(stored(f)) and stored(1.001 * f) > stored(f):
+        return scaled(f), f, None
+    grid, values = np.geomspace(*_FEED_RANGE, 25), []
+    for i, f in enumerate(grid):
+        values.append(stored(f))
+        if values[i] >= stored_target:
+            f = bisect(grid[i - 1], f) if i else float(f)
+            v = stored(f)
+            return scaled(f), f, None if reached(v) else v
+    k = int(np.argmax(values))          # golden section around the largest point for the maximum
+    lo, hi = math.log(grid[max(k - 1, 0)]), math.log(grid[min(k + 1, len(values) - 1)])
+    for _ in range(30):
+        a, b = hi - (hi - lo) / _GOLDEN, lo + (hi - lo) / _GOLDEN
+        if stored(math.exp(a)) > stored(math.exp(b)):
+            hi = b
         else:
-            lo = f
-    f = math.sqrt(lo * hi)
-    return scaled(f), f
+            lo = a
+    f = math.exp(0.5 * (lo + hi))
+    v = stored(f)
+    if v >= stored_target:              # the peak between two grid points reaches it after all
+        f = bisect(grid[max(k - 1, 0)], f)
+        return scaled(f), f, None
+    return scaled(f), f, v
 
 
 def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfect_loading=False, open_gain=OPEN_GAIN,
@@ -568,6 +663,7 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
     eta = 1.0 if dots.out_ueV is None else dots.out_ueV / (dots.out_ueV + dots.loss_ueV)
     light = float(at_open @ _E) + eta * float(at_open @ _M)        # leaked since the last opening, and the photon
     early = float((at_step - start) @ _E) / light if light > 0.0 else 0.0
+    removed = float(start @ _E) / light if light > 0.0 else 0.0
 
     # the ideal gate has no edge, so its step is the drive's own: the real one is longer by the edge
     ideal = _ideal(cyc, step_ps - EDGE_RC * gate.rc_ps)
@@ -580,4 +676,5 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
         ratio=stored / stored_ideal if stored_ideal > 0.0 else float("nan"),
         g2=2.0 * p2 / mean**2 if mean > 0.0 else float("nan"),
         loading=float(at_step[_A == n].sum()), stored=stored, stored_ideal=stored_ideal,
-        at_step=tuple(float(v) for v in at_step), at_open=tuple(float(v) for v in at_open), early=max(early, 0.0))
+        at_step=tuple(float(v) for v in at_step), at_open=tuple(float(v) for v in at_open), early=max(early, 0.0),
+        removal=max(removed, 0.0))

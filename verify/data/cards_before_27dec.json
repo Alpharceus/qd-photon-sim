@@ -1,0 +1,99 @@
+{
+ "_note": "Settings of two example cards before 27 December 2026. The reference numbers of verify_gate_clock.py, verify_line_release.py and verify_compose_onehole.py were calculated for them; the present cards are checked separately.",
+ "example-electrical-inas-narrow": {
+  "schema": "fsim-composed/1",
+  "solver": "auto",
+  "T_K": 77,
+  "material": {
+   "kind": "inas_inalas_inp",
+   "params": {
+    "diameter_nm": 25
+   }
+  },
+  "structure": {
+   "kind": "open_cavity",
+   "params": {
+    "g_ueV": 96.6,
+    "kappa_ueV": 32,
+    "eta_out": 0.915
+   }
+  },
+  "drive": {
+   "kind": "electrical_one_hole",
+   "params": {
+    "Q_closed": 180000,
+    "contact_ps": 10,
+    "removal_ps": 150,
+    "hold_ps": 0,
+    "open_rise_ps": 50,
+    "hop_ps": 33,
+    "f_rep_MHz": 300,
+    "gate": "real",
+    "fill_ps": 300,
+    "wait_ps": 500,
+    "gate_rc_ps": 11,
+    "fill_gain_meV": 33,
+    "wait_gain_meV": -12,
+    "injector_diameter_nm": 15,
+    "wait_depth_meV": 52,
+    "leak_ueV": 0.1,
+    "jitter_ps": 2,
+    "open_gain_meV": -44,
+    "open_ps": 65,
+    "close_ps": 50,
+    "removal_gain_meV": -4,
+    "step_ps": 116
+   }
+  },
+  "setup": {
+   "kind": "lens_fibre_det",
+   "params": {}
+  }
+ },
+ "example-electrical-q200k-ingaasp": {
+  "schema": "fsim-composed/1",
+  "solver": "auto",
+  "T_K": 77,
+  "material": {
+   "kind": "ingaasp_inp",
+   "params": {
+    "diameter_nm": 11,
+    "height_nm": 6
+   }
+  },
+  "structure": {
+   "kind": "open_cavity",
+   "params": {
+    "g_ueV": 115.1,
+    "kappa_ueV": 34,
+    "eta_out": 0.915
+   }
+  },
+  "drive": {
+   "kind": "electrical_one_way",
+   "params": {
+    "Q_closed": 136300,
+    "layer_patch_nm": 90,
+    "level_order": "intermediate",
+    "hold_ps": 90,
+    "open_rise_ps": 50,
+    "f_rep_MHz": 300,
+    "gate": "real",
+    "fill_ps": 900,
+    "fill_gain_meV": 94,
+    "wait_ps": 400,
+    "wait_gain_meV": -50,
+    "open_gain_meV": -75,
+    "removal_ps": 120,
+    "leak_ueV": 0.1,
+    "jitter_ps": 2,
+    "open_ps": 90,
+    "close_ps": 70
+   }
+  },
+  "setup": {
+   "kind": "lens_fibre_det",
+   "params": {}
+  }
+ }
+}

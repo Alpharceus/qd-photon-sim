@@ -58,12 +58,15 @@ _MAX_STEP_PS = 300                             # ps, longest step the automatic 
 _OPEN_MIN_MEV = -50.0                          # [A] below it the dot would hold fewer than three electrons
 _WIDE_LINE_UEV = 400.0                         # [DR] above it the overlap of the release is only an upper value
 _MAX_DETUNING_UEV = 2000.0                     # [A] checked against a second program up to here
+_MAX_FEWER = 0.05                              # [A] share of dots with fewer electrons than the model's states hold
+_LATE_ROUNDING = 1e-4                          # [A: numerical] a late-light share above -this counts as zero
 _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm", "hop_ps", "contact_ps", "relax_ps",
                 "extra_width_meV", "lens_share", "hole_gap_factor", "fermi_offset_meV", "step_ps", "hold_ps",
                 "removal_ps", "depletion_meV", "auger_ps", "Q_closed", "leak_ueV", "open_rise_ps", "f_rep_MHz",
                 "gate", "fill_ps", "wait_ps", "gate_rc_ps", "fill_gain_meV", "wait_gain_meV", "fill_contact_ps",
                 "escape_per_ns", "off_line_life_ns", "layer_sink", "seventh_meV", "wait_depth_meV", "jitter_ps",
-                "open_gain_meV", "open_ps", "close_ps", "removal_gain_meV")
+                "open_gain_meV", "open_ps", "close_ps", "removal_gain_meV", "donors_cm2", "dipole_nm",
+                "electron_leak_per_ns", "gate_donors_cm2", "electron_lever")
 _GATE_DEFAULTS = {          # used only with gate = "real"
     "gate": ("ideal", "A", "the gate assumed by the one-hole source model [A]"),
     "fill_ps": (1300.0, "A", "clock found with the cycle calculation at 77 K [A]"),
@@ -132,7 +135,8 @@ def params() -> list:
            "ends.", lo=-100.0, hi=200.0),
         _P("removal_ps", "ps", 100.0, r"t_{\mathrm{rem}}",
            "Removal step: the line returns to the open cavity so that a hole left in the dot cannot make a photon in "
-           "the next cycle. 0 = no removal.", lo=0.0, hi=500.0),
+           "the next cycle. 0 = no removal. With the real gate and open_ps = 0 there is no removal phase: the output "
+           "stays open longer by this time.", lo=0.0, hi=500.0),
         _P("depletion_meV", "meV", 200.0, r"E_{\mathrm{dep}}",
            "How far below its band edge the Fermi level of the injector's p-type well lies during the step. About "
            "45 meV is enough at 77 K and 150 meV at 150 K. A negative value is a well that stays full, as with only "
@@ -154,7 +158,8 @@ def params() -> list:
         _P("open_gain_meV", "meV", gc.OPEN_GAIN, r"E_{\mathrm{open}}",
            "Level while the output is open: the energy a hole would gain by hopping from the injector to the dot. A "
            "more negative level moves the lines of the dot further from the cavity. Not below -50 meV: the dot model "
-           "has no state with fewer than three electrons there.", lo=_OPEN_MIN_MEV, hi=50.0, tag="E",
+           "has no state with fewer than three electrons there. With two stored electrons a level is refused when "
+           "more than 5 % of the dots would have no s electron there.", lo=_OPEN_MIN_MEV, hi=50.0, tag="E",
            source="open level of the gate cycle, gate_clock.OPEN_GAIN [E]", visible_if={"gate": ["real"]}),
         _P("open_ps", "ps", 0.0, r"t_{\mathrm{win}}",
            "Time from the start of the opening until the output starts to close. 0 = automatic: the output stays open "
@@ -166,6 +171,26 @@ def params() -> list:
         _P("removal_gain_meV", "meV", 0.0, r"E_{\mathrm{rem}}",
            "Level of the removal after the output has closed, 0 = the level of the step. Used when open_ps is above 0.",
            lo=_OPEN_MIN_MEV, hi=50.0, visible_if={"gate": ["real"]}),
+        _P("donors_cm2", "cm^-2", 0.0, r"N_{\mathrm D}",
+           "Donors in the doped layer behind the dots. The gate takes electrons out of this layer at a low level, which "
+           "slows it, and above 5e11 it adds a little loss to the closed cavity. 0 = not checked.", lo=0.0, hi=5e12,
+           tag="DR", source="solved gate stack of the design notes [DR]", visible_if={"gate": ["real"]}),
+        _P("dipole_nm", "nm", gc.FIELD_SHIFT_NM, r"d_{z}",
+           "Dipole length of the dot: its lines move by this times the change of the field when the gate moves. An "
+           "estimate; the overlap depends on it.", lo=0.0, hi=2.0, tag="E",
+           source="dipole length of the line shift, gate_clock.FIELD_SHIFT_NM [E]", visible_if={"gate": ["real"]}),
+        _P("electron_leak_per_ns", "1/ns", 0.0, r"\gamma_{\mathrm e}",
+           "Electrons that leave a full p shell of the dot per ns while the photon is made and released; the contact "
+           "puts them back. 0 = no leak. Only with six stored electrons.", lo=0.0, hi=10.0, tag="DR",
+           source="electron leak of the solved gate stack [DR]", visible_if={"gate": ["real"]}),
+        _P("gate_donors_cm2", "cm^-2", 0.0, r"N_{\mathrm G}",
+           "Donors in the doped gate layer. The gate takes electrons out of this layer at a high level, which slows it, "
+           "and above 5e11 it adds a little loss to the closed cavity. 0 = not checked.", lo=0.0, hi=5e12, tag="DR",
+           source="solved gate stack of the design notes [DR]", visible_if={"gate": ["real"]}),
+        _P("electron_lever", "1", 0.0, r"\lambda_{\mathrm e}",
+           "How far the electron level of the dot moves per meV of the gate level. 0 = the distance of the supplying "
+           "layer from the dot over the distance between the dots; the solved gate stack gives 1.14.", lo=0.0, hi=2.0,
+           tag="DR", source="solved gate stack of the design notes [DR]", visible_if={"gate": ["real"]}),
     ]
 
 
@@ -332,6 +357,8 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, gamma_T_mod
     width_open = _HBAR_UEV_NS * float(rt.kappa_ns)
     Q = float(p["Q_closed"])
     loss = 1000.0 * float(em.E_X_meV) / Q                        # ueV
+    if p["gate"] == "real":
+        loss += gc.donor_loss_ueV(float(p["donors_cm2"])) + gc.donor_loss_ueV(float(p["gate_donors_cm2"]))
     out = width_open - loss
     if not out > 0.0:
         _refuse(f"the output is not positive: the open cavity width {width_open:.4g} ueV is not above the closed-cavity "
@@ -343,6 +370,11 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, gamma_T_mod
 
 
 # ------------------------------------------------------------------ the real gate
+def _lever(p, g):
+    """Move of the electron level of B per meV of the gate level: entered, or (0) from the layer geometry."""
+    return float(p["electron_lever"]) or gc.N_LAYER_NM / g.distance_nm
+
+
 def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0):
     """(gate_clock.run, hop line) for this device: hole line with the two charge layers of the stack, thermal electrons
     of B. removal_ps: the gate_clock removal phase, at removal_gain_meV, after the open output (used when the output
@@ -365,7 +397,7 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0):
         line=gc.hole_line(T, width_ueV, float(p["extra_width_meV"]), d, sink),
         optical=osm.hop_rates(em.phonon, T, width_ueV, 0.1, 5.0, phonon_factor=1.0),
         g_ueV=r["g_ueV"], line_weight=z, loss_ueV=r["loss_ueV"], distance_nm=d,
-        stored=gc.electron_store(T, gc.N_LAYER_NM / d, pull[1] - V[1], pull[2] - V[2], float(p["seventh_meV"]),
+        stored=gc.electron_store(T, _lever(p, g), pull[1] - V[1], pull[2] - V[2], float(p["seventh_meV"]),
                                  0.52 * dot.U_ee_meV),                                                  # [DR]
         six_index=1 if dot.stored == 6 else None,
         leak_ueV=float(p["leak_ueV"]), out_ueV=r["kappa_out_ueV"],
@@ -381,7 +413,8 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0):
                    fill_contact_ps=float(p["fill_contact_ps"]), escape_per_ns=float(p["escape_per_ns"]),
                    off_line_life_ns=float(p["off_line_life_ns"]))
     return gc.run(dots, gate, T, step_ps, open_ps, open_gain=float(p["open_gain_meV"]),
-                  removal_ps=removal_ps, removal_gain=float(p["removal_gain_meV"])), dots.line
+                  dipole_nm=float(p["dipole_nm"]), removal_ps=removal_ps,
+                  removal_gain=float(p["removal_gain_meV"])), dots.line
 
 
 # ------------------------------------------------------------------ solver
@@ -419,6 +452,30 @@ class OneHoleSolver(Solver):
         if real_gate and 0.0 < window < rise:
             _refuse(f"drive.open_ps ({window:g} ps) is the time from the start of the opening until the output starts "
                     f"to close, so it must be at least open_rise_ps ({rise:g} ps); 0 is automatic")
+        donors = float(p["donors_cm2"]) if real_gate else 0.0
+        gate_donors = float(p["gate_donors_cm2"]) if real_gate else 0.0
+        electron_leak = float(p["electron_leak_per_ns"]) if real_gate else 0.0
+        if electron_leak > 0.0 and dot.stored == 2:
+            _refuse("drive.electron_leak_per_ns must be 0 with two stored electrons: the leak takes an electron out of "
+                    "the p shell, which such a dot does not keep filled")
+        lever = _lever(p, g)
+        if donors > 0.0 or gate_donors > 0.0:
+            levels = [float(p["fill_gain_meV"]), 0.0, open_gain]
+            if float(p["wait_ps"]) > 0.0:
+                levels.append(float(p["wait_gain_meV"]))
+            if window > 0.0 and removal > 0.0:
+                levels.append(removal_gain)
+            low, high = min(levels), max(levels)
+            if donors > 0.0 and gc.layer_electrons(donors, low, g.distance_nm) < gc.LEAST_ELECTRONS_CM2:
+                _refuse(f"drive.donors_cm2 = {donors:g}: the doped layer behind the dots runs empty at the level of "
+                        f"{low:g} meV (fewer than {gc.LEAST_ELECTRONS_CM2:g} electrons per cm2 left); the lowest level "
+                        f"this doping allows is {gc.lowest_level_meV(donors, g.distance_nm):.3g} meV")
+            if (gate_donors > 0.0
+                    and gc.gate_layer_electrons(gate_donors, high, g.distance_nm) < gc.LEAST_ELECTRONS_CM2):
+                _refuse(f"drive.gate_donors_cm2 = {gate_donors:g}: the doped gate layer runs empty at the level of "
+                        f"{high:g} meV (fewer than {gc.LEAST_ELECTRONS_CM2:g} electrons per cm2 left); the highest "
+                        f"level this doping allows is {gc.highest_level_meV(gate_donors, g.distance_nm):.3g} meV")
+            slowest_rc, slow_level = max((gc.gate_time_ps(E, g.distance_nm, donors, gate_donors), E) for E in levels)
         # the photon's dephasing follows the rates passed in (setup.hom_fast_fraction); the hop keeps the resolved width
         width_ueV = _HBAR_UEV_NS * float(rt.gamma_star_ns)
         detuning = float(rt.detuning_ueV)          # dot minus mode, ueV
@@ -474,7 +531,14 @@ class OneHoleSolver(Solver):
         # the removal cannot start before the step has ended, even if a negative hold has the light out earlier
         cycle_ps = _FILL_PS + load_ps + res.step_ps + max(hold, -(rise + tail)) + rise + tail + removal
         real = release = None
+        fewer = 0.0
         if real_gate:
+            # the open level moves the contact's Fermi level and can take stored electrons out of the dot
+            fewer = oh.fewer_electrons(dot, step, T, res.fermi_offset_meV + lever * open_gain)
+            if dot.stored == 2 and fewer > _MAX_FEWER:
+                _refuse(f"drive.open_gain_meV = {open_gain:g}: with two stored electrons {100.0 * fewer:.2g} % of the dots "
+                        f"would have no s electron at the open level (at most {100.0 * _MAX_FEWER:g} % is allowed), and "
+                        "the model has no state for them; raise drive.open_gain_meV or store six")
             step_real = res.step_ps + gc.EDGE_RC * float(p["gate_rc_ps"])
             if window > 0.0:                    # the output closes: the removal is a phase of its own
                 open_ps = max(hold, -(window + closing)) + window + closing
@@ -486,15 +550,21 @@ class OneHoleSolver(Solver):
             try:
                 real, hop_line = _gate_cycle(r, p, em, rt, T, z, step_real, open_ps, gate_removal)
                 release = oh.real_release(
-                    dot, replace(contact, fermi_offset_meV=res.fermi_offset_meV), step, storage, T, step_real,
-                    line=hop_line, distance_nm=g.distance_nm, lever=gc.N_LAYER_NM / g.distance_nm,
-                    dipole_nm=gc.FIELD_SHIFT_NM, wings=oh.phonon_wings(em.phonon, T),
-                    wait_gain_meV=float(p["wait_gain_meV"]), rc_ps=float(p["gate_rc_ps"]), open_gain_meV=open_gain,
+                    dot, replace(contact, fermi_offset_meV=res.fermi_offset_meV, leak_per_ns=electron_leak), step,
+                    storage, T, step_real, line=hop_line, distance_nm=g.distance_nm, lever=lever,
+                    dipole_nm=float(p["dipole_nm"]), wings=oh.phonon_wings(em.phonon, T),
+                    # without a wait the step starts from the fill level, as in the gate cycle
+                    wait_gain_meV=float(p["wait_gain_meV" if float(p["wait_ps"]) > 0.0 else "fill_gain_meV"]), rc_ps=float(p["gate_rc_ps"]), open_gain_meV=open_gain,
                     tail_ps=tail, open_ps=window, close_ps=closing, removal_gain_meV=removal_gain)
             except ValueError as exc:
                 _refuse(f"the real gate cannot be computed: {exc}")
+            if release.late < -_LATE_ROUNDING:
+                _refuse(f"the dot takes back more of the stored photon after the step ({-release.late:.2g} of the light, "
+                        "net) than it makes late: at this open level the s electron that blocks reabsorption is often "
+                        "missing, and the model does not separate the two; raise drive.open_gain_meV or store six")
             light = release.light
-            n_ph *= real.ratio * (release.light / release.regular_light if release.regular_light > 0.0 else math.nan)
+            # [DR] the release follows one loaded injector through the real step, so its light counts the loading once
+            n_ph = real.loading * release.light
             g2_sig = max(g2_sig, real.g2)
             g2 = 1.0 - (1.0 - bg) ** 2 * (1.0 - g2_sig) if bg > 0.0 else g2_sig
             jitter = float(p["jitter_ps"])
@@ -545,12 +615,24 @@ class OneHoleSolver(Solver):
              f"injector refills during the step with a chance of {refill:.2g}") if depletion >= 0.0 else
             (f"one-hole: the well stays full (depletion {depletion:g} meV), as with two terminals; the injector refills "
              f"during the step with a chance of {refill:.2g}, and g2 rises to {g2_sig:.2g}"),
-            (f"one-hole: the removal step lowers the chance of a hole left in the dot from {res.hole_left:.2g} to "
-             f"{res.left_after_removal:.2g}; its light comes later than the photon and has to be cut off by time")
-            if removal > 0.0 else
-            (f"one-hole: without a removal step the hole left in the dot ({res.left_after_removal:.2g}) makes a photon "
-             "in the next cycle; g2 includes it"),
         ]
+        if real is None:
+            notes.append(
+                (f"one-hole: the removal step lowers the chance of a hole left in the dot from {res.hole_left:.2g} to "
+                 f"{res.left_after_removal:.2g}; its light comes later than the photon and has to be cut off by time")
+                if removal > 0.0 else
+                (f"one-hole: without a removal step the hole left in the dot ({res.left_after_removal:.2g}) makes a "
+                 "photon in the next cycle; g2 includes it"))
+        else:               # the removal of the perfect gate does not apply
+            if window > 0.0 and removal > 0.0:
+                how = f"after the output has closed there is a removal phase of {removal:g} ps"
+            elif removal > 0.0:
+                how = (f"with open_ps = 0 there is no removal phase: removal_ps = {removal:g} ps only keeps the output "
+                       "open longer")
+            else:
+                how = "there is no removal (removal_ps = 0)"
+            notes.append(f"one-hole: real gate: {how}; a hole is left in the dot at the end of the cycle with a chance "
+                         f"of {release.hole_left:.2g}")
         if g.host == "InAlAs":
             notes.append("one-hole: the injector must lie under the dot. On InP(001) wafers InAs layers separated by "
                          "InAlAs have grown staggered instead of above each other (Li et al., Appl. Phys. Lett. 80, "
@@ -575,13 +657,25 @@ class OneHoleSolver(Solver):
                          "the signal-only values [A]")
 
         if real is not None:
-            notes.append(f"one-hole: real gate: {real.ratio:.3f} of the photons of a perfect gate; the injector holds "
-                         f"{count_word} at the step in {real.loading:.3f} of the cycles; g2 {real.g2:.3g} counts "
-                         "carriers that hopped early. The loading time of the notes above belongs to the perfect gate")
+            notes.append(f"one-hole: real gate: the injector holds {count_word} at the step in {real.loading:.3f} of "
+                         f"the cycles, and one loaded injector followed through the real step sends {release.light:.3f} "
+                         "photons through the output; the photon number is the product of the two")
+            notes.append(f"one-hole: real gate: at the opening the gate cycle holds {real.ratio:.3f} of the photons it "
+                         f"holds with a perfect gate; g2 {real.g2:.3g} counts carriers that hopped early. The loading "
+                         "time of the notes above belongs to the perfect gate")
+            if electron_leak > 0.0:
+                notes.append(f"one-hole: real gate: {electron_leak:g} electrons per ns leave a full p shell of the dot "
+                             "in the release; the contact puts them back")
             notes.append(f"one-hole: real gate: {real.early:.3f} of the light leaves through the closed output during "
                          "fill and wait; g2 counts it and the overlap is multiplied by (1 - that share)^2")
-            notes.append(f"one-hole: real gate: {release.late:.3f} of the light is made after the step, while the gate "
-                         f"moves the line of the dot by only a few meV; the overlap counts it. A hole is left in the "
+            notes.append(f"one-hole: real gate: the lines of the dot move by the change of the field times a dipole length "
+                         f"of {float(p['dipole_nm']):g} nm, an estimate; the overlap depends on it")
+            if fewer > _MAX_FEWER:
+                notes.append(f"one-hole: real gate: at the open level {100.0 * fewer:.2g} % of the dots would hold fewer "
+                             "electrons than the model's states (thermal numbers of the contact); the model does not "
+                             "follow them")
+            notes.append(f"one-hole: real gate: {max(release.late, 0.0):.3f} of the light is made after the step, while "
+                         f"the gate moves the line of the dot by only a few meV; the overlap counts it. A hole is left in the "
                          f"dot with a chance of {release.hole_left:.2g} at the end of the release, and the dot holds "
                          f"{dot.stored} electrons for {release.six_open:.2g} of the open phase")
             if window > 0.0:
@@ -593,6 +687,20 @@ class OneHoleSolver(Solver):
                              "(compared with the exact phonon calculation it is 0.02 too high at 0.5 meV and 0.09 at "
                              "1.2 meV)")
             notes.append("one-hole: " + gc.jitter_note(jitter, out, loss, rise))
+            if donors > 0.0 and gate_donors == 0.0:
+                left_open = gc.layer_electrons(donors, open_gain, g.distance_nm)
+                notes.append(f"one-hole: doped layer behind the dots: {left_open:.2g} electrons per cm2 are left while the "
+                             f"output is open, and its time constant there is {gc.layer_rc_ps(left_open):.3g} ps; the "
+                             f"closed cavity loses {gc.donor_loss_ueV(donors):.2g} ueV more through the donors")
+            if gate_donors > 0.0:
+                behind = (f"{gc.layer_electrons(donors, open_gain, g.distance_nm):.2g} electrons per cm2 are left behind "
+                          "the dots and " if donors > 0.0 else "")
+                notes.append(f"one-hole: doped layers: while the output is open {behind}"
+                             f"{gc.gate_layer_electrons(gate_donors, open_gain, g.distance_nm):.2g} electrons per cm2 "
+                             "are left in the gate layer, and the time constant there is "
+                             f"{gc.gate_time_ps(open_gain, g.distance_nm, donors, gate_donors):.3g} ps; the closed "
+                             f"cavity loses {gc.donor_loss_ueV(donors) + gc.donor_loss_ueV(gate_donors):.2g} ueV more "
+                             "through the donors")
 
         reasons = []
         if not loaded:
@@ -603,6 +711,13 @@ class OneHoleSolver(Solver):
         if real is not None and not real.g2 < 0.5:
             reasons.append(f"one-hole: this is no single-photon source: the g2 of the gate cycle is {real.g2:.3g} (below "
                            f"0.5 is needed); {real.early:.3g} of the light leaves through the closed output before the step")
+        if (donors > 0.0 or gate_donors > 0.0) and slowest_rc > float(p["gate_rc_ps"]):
+            which = ("the doped layer behind the dots makes the gate slower than entered: its" if gate_donors == 0.0
+                     else "the doped gate layer makes the gate slower than entered: its" if donors == 0.0
+                     else "the two doped layers make the gate slower than entered: their")
+            reasons.append(f"one-hole: {which} time "
+                           f"constant at {slow_level:g} meV is {slowest_rc:.3g} ps, longer than gate_rc_ps = "
+                           f"{float(p['gate_rc_ps']):g} ps")
         if cycle_ps > period_ps:
             shown = (f"output open {window:g} ps and closing {closing:g} ps" if real is not None and window > 0.0
                      else f"opening {rise:g} ps, counting window {tail:.3g} ps")
@@ -660,9 +775,16 @@ class OneHoleSolver(Solver):
         if real is not None:
             info["gate"] = dict(ratio=real.ratio, loading=real.loading, g2=real.g2, stored=real.stored,
                                 stored_ideal=real.stored_ideal, step_ps=step_real, early=real.early,
-                                jitter_factor=packet, release_overlap=release.overlap, late=release.late,
+                                jitter_factor=packet, release_overlap=release.overlap, late=max(release.late, 0.0),
                                 next=nxt, six_open=release.six_open, hole_left=release.hole_left,
                                 photon_left=release.photon_left)
+            info["gate"]["light_loaded"] = release.light
+            if donors > 0.0:
+                info["gate"]["layer_electrons_cm2"] = gc.layer_electrons(donors, open_gain, g.distance_nm)
+            if gate_donors > 0.0:
+                info["gate"]["gate_layer_electrons_cm2"] = gc.gate_layer_electrons(gate_donors, open_gain, g.distance_nm)
+            if donors > 0.0 or gate_donors > 0.0:
+                info["gate"]["layer_rc_ps"] = gc.gate_time_ps(open_gain, g.distance_nm, donors, gate_donors)
         extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,
                  "phonon_note": f"phonons: inside the solver they weaken the dot-cavity coupling (factor {z:.2f} on its "
                                 "square) and shape the resonance of the hop; no separate HOM or efficiency factor is "

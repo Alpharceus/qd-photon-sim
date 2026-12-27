@@ -4,7 +4,7 @@ meta:
   id: example-electrical-q200k-ingaasp
   role: composed-example
   label: Electrical source, InGaAsP dot, calculated cavity
-  summary: 'The electrical InGaAsP source with a calculated cavity and a real gate voltage. The output stays closed for a hold of 90 ps, is open for 90 ps and closes in 70 ps while the gate stays at the open level. Calculated photons per cycle behind the output, overlap and g2: 0.303, 0.966 and 0.006 at 77 K (4 photons at once), 0.296, 0.959 and 0.015 at 90 K (3), 0.277, 0.951 and 0.019 at 100 K (3), 0.226, 0.926 and 0.024 at 120 K (2), all without a laser. These numbers leave out the light that comes while the output closes. A second, independent calculation that counts it for a closing time of 50 ps gives overlaps of 0.958, 0.947, 0.934 and 0.902 at the same temperatures. That is 3 photons at once at 77 and 90 K and 2 at 100 and 120 K, so 4 photons at 77 K are at the edge and 3 at 100 K are not safe. With a line of 0.5 meV at 77 K the numbers are 0.289, 0.931 and 0.015, which passes 2 photons. Electrons still in the dot when the output opens emit late, and that sets the hold time. The leak of the closed output, the timing error, the closing time of the output and the line width have not been measured. A class example: the numbers are calculated, for a device nobody has made, and nobody has reported a 1550 nm dot as narrow as the 11 nm of the model.'
+  summary: 'The electrical InGaAsP source with a calculated cavity, a real gate voltage and an output through two filter cavities. The output stays closed for a hold of 95 ps, is open for 90 ps and closes in 70 ps; all light is counted, also that of the closing. Calculated photons per cycle behind the output, overlap and g2, without a laser: 0.320, 0.978 and 0.008 at 77 K (4 photons at once on the sampler test), 0.310, 0.971 and 0.012 at 90 K (4), 0.297, 0.961 and 0.016 at 100 K (3, the photons are just short of 4), 0.255, 0.924 and 0.024 at 120 K (2). A separate cycle program of the same device gives 0.310 and 0.975, 0.304 and 0.969, 0.295 and 0.961 at 77, 90 and 100 K. The hole layer next to the dot has a patch of 90 nm radius with 2e12 holes per cm2, which keeps still only when both outer gate layers are driven together in a fixed ratio. The result to rely on is 3 photons at once from 77 to 100 K. Four depend on numbers nobody has measured for such a dot: how fast the dot settles after the photon (with 1.1 ps the separate program gives 3 photons at 77 K) and the line width (0.5 meV gives 0.305 and 0.933 at 77 K, 2 photons). A class example: the numbers are calculated, for a device nobody has made, and nobody has reported a 1550 nm dot as narrow as the 11 nm of the model.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-q200k-ingaasp
@@ -39,23 +39,23 @@ design:
           tag: DR
           source: 289 ueV x sqrt(0.10 / 0.63), light volume at the dot in an H1 cavity from two field solvers, lifetime 1.2 ns
         kappa_ueV:
-          value: 34
+          value: 33.2
           unit: ueV
           tag: DR
-          source: output of 28 ueV plus the closed-cavity loss
+          source: output of 28.2 ueV through two filter cavities in line plus the closed-cavity loss
         eta_out:
-          value: 0.915
+          value: 0.83
           unit: '1'
           tag: DR
-          source: light behind the real filter cavity over an ideal output, 8-state model; acts on the brightness, not on n_ph; later losses are not included
+          source: light behind two filter cavities (0.84) and a guide filter for stray light (0.985); acts on the brightness, not on n_ph; later losses are not included
     drive:
       kind: electrical_one_way
       params:
         Q_closed:
-          value: 136300
+          value: 161100
           unit: '1'
           tag: E
-          source: cavity loss of 4.3 ueV plus 1.6 ueV absorbed by a hole-layer patch of 90 nm radius
+          source: closed loss of 4.99 ueV, made of cavity 3.8, closed output 0.05, donors of the two plates 0.12, hole-layer patch 1.04; about 175 000 with passivated walls
         layer_patch_nm:
           value: 90
           unit: nm
@@ -67,20 +67,20 @@ design:
           tag: A
           source: order of the hole d and 2s levels, unmeasured
         hold_ps:
-          value: 90
+          value: 95
           unit: ps
           tag: DR
-          source: chosen with a second program; electrons still in the dot when the output opens emit late
+          source: clock found with a second program and confirmed here; electrons still in the dot when the output opens emit late
         open_rise_ps:
           value: 50
           unit: ps
           tag: A
           source: opening time asked of the output; nobody has measured it
         f_rep_MHz:
-          value: 300
+          value: 500
           unit: MHz
           tag: A
-          source: the fill, the wait and the removal phase of the real gate set the clock
+          source: fill, wait, step, opening and removal of this clock take about 1.5 ns
         gate:
           value: real
           unit: ''
@@ -92,20 +92,20 @@ design:
           tag: A
           source: clock searched with this calculation at 77 K for the most photons
         fill_gain_meV:
-          value: 94
+          value: 104
           unit: meV
           tag: DR
-          source: gate stack solved at a fill field of 2 kV/cm
+          source: clock found with a second program; needs about 0.5e11 more donors on the top plate than 94 meV [E]
         wait_ps:
-          value: 400
+          value: 200
           unit: ps
-          tag: A
-          source: chosen in the same search
+          tag: DR
+          source: clock found with a second program
         wait_gain_meV:
-          value: -50
+          value: -35
           unit: meV
-          tag: A
-          source: depth of the wait, chosen in the same search
+          tag: DR
+          source: clock found with a second program
         open_gain_meV:
           value: -75
           unit: meV
@@ -117,10 +117,10 @@ design:
           tag: A
           source: an electron left in the dot emits into the closed cavity; closing the output this fast has not been shown
         leak_ueV:
-          value: 0.1
+          value: 0.03
           unit: ueV
-          tag: A
-          source: requirement on the closed output, not measured
+          tag: DR
+          source: two filter cavities in line detuned by 0.3 meV; a field calculation gives 0.009 to 0.019; not measured
         jitter_ps:
           value: 2
           unit: ps
@@ -135,7 +135,12 @@ design:
           value: 70
           unit: ps
           tag: A
-          source: closing time of the output with the gate at the open level, not measured; its light is not counted
+          source: closing time of the output with the gate at the open level, not measured; its light is counted
+        layer_density_cm2:
+          value: 2.0e+12
+          unit: cm^-2
+          tag: DR
+          source: solved patch; holds as still as 3e12 when both plates are driven together, and absorbs less light
     setup:
       kind: lens_fibre_det
       params: {}

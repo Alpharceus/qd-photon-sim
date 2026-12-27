@@ -529,5 +529,41 @@ for T in (77.0, 100.0):
     check(f"13. real release at {T:g} K: half the time step moves the overlap by less than 0.002",
           abs(a.overlap - b.overlap) < 0.002, f"{a.overlap:.5f} vs {b.overlap:.5f}")
 
+# 13d. a negative hold: the reference run of the release does not stop before the step has ended
+gate_card = plain(yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-inas-gate.yaml")
+                                 .read_text(encoding="utf-8"))["design"]["composed"])
+gate_card = dict(gate_card, T_K=77.0, structure=dict(gate_card["structure"], params=dict(
+    gate_card["structure"]["params"], kappa_ueV=500.0)), drive=dict(gate_card["drive"], params=dict(
+        gate_card["drive"]["params"], open_rise_ps=5.0, hold_ps=-60.0)))
+oh.real_release = keep
+engine.evaluate_spec(gate_card)
+oh.real_release = release
+a = seen["result"]
+ratio = a.light / a.regular_light
+# cut short, the reference run gave 1.234
+check("13. opening 60 ps before the end of the step: light over the reference run between 1.0 and 1.1", 1.0 < ratio < 1.1,
+      f"{ratio:.3f}")
+
+# 14. the doped layer behind the dots against the stack solved at the spacing of the card, 8.82 nm between the dot centres
+# (design notes, 27 Dec 2026; the table before was solved at 6.75 nm)
+from fsim_core import gate_clock as gc                          # noqa: E402
+
+# donors cm^-2, level meV, electrons left cm^-2, RC ps (None: not in the table)
+TABLE = ((5e11, 0.0, 4.5e11, None), (5e11, -12.0, 3.6e11, 15.9), (5e11, -30.0, 2.2e11, 25.8), (5e11, -44.0, 1.1e11, 52.0),
+         (5e11, -50.0, 6.0e10, None), (7.5e11, -44.0, 3.6e11, 15.6), (7.5e11, -12.0, 6.1e11, 9.4),
+         (1e12, -44.0, 6.1e11, 9.2), (1e12, -12.0, 8.6e11, 6.6), (1e12, -50.0, 5.6e11, 10.0))
+D = 8.82
+miss = [abs(gc.layer_electrons(n, E, D) / left - 1.0) for n, E, left, _ in TABLE if left]
+check("14. electrons left in the doped layer equal the solved table within 15 %", max(miss) <= 0.15, f"{max(miss):.3f}")
+miss = [abs(gc.layer_rc_ps(gc.layer_electrons(n, E, D)) / rc - 1.0) for n, E, _, rc in TABLE if rc]
+check("14. time constant of the layer equals the table within 10 %", max(miss) <= 0.10, f"{max(miss):.3f}")
+check("14. at 6.75 nm spacing 5e11 donors cannot reach -44 meV, 1e12 can; the lowest level leaves 5e10",
+      gc.lowest_level_meV(5e11) > -44.0 > gc.lowest_level_meV(1e12)
+      and math.isclose(gc.layer_electrons(1e12, gc.lowest_level_meV(1e12)), 5e10),
+      f"{gc.lowest_level_meV(5e11):.1f}, {gc.lowest_level_meV(1e12):.1f} meV")
+check("14. donor loss: none up to 5e11, 0.046 ueV at 1e12, linear above",
+      gc.donor_loss_ueV(0.0) == 0.0 and gc.donor_loss_ueV(5e11) == 0.0 and math.isclose(gc.donor_loss_ueV(1e12), 0.046)
+      and math.isclose(gc.donor_loss_ueV(1.5e12), 0.092))
+
 print(f"\n{_N[1]}/{_N[0]} onehole_source checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

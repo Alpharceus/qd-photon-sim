@@ -10,6 +10,11 @@ holes, one photon state per line and the refilled state; the holes jump with the
 electron in A and one in B. A jump ends the phase of the light being made [A, the careful choice]. The two-time
 function is carried through the same equations. The phonon wings are left out of the model.
 
+With a chosen counting window (open_ps > 0) the output then closes: its width falls linearly from the open width to the
+leak in close_ps with the gate at the open level, and light, first-order coherence and overlap are followed until it is
+closed, in the exact run and in the model [DR]; the linear fall itself is an assumption [A]. What is still in the cavity
+then is not counted here.
+
 Field shift of a line at a level (the gain of the electron hop; negative at the opening): sign x dipole x (F - F0) -
 quadratic x (F^2 - F0^2), F = F0 - level / distance [DR]. The dipole length is an estimate: 0.4 nm for InAs dots in
 GaAs (Fry et al., Phys. Rev. Lett. 84, 733, 2000) [E]; 0.14 nm and 0.19 ueV per (kV/cm)^2 for InAs dots in InP
@@ -107,10 +112,11 @@ def phonon_factor(ph, T_K) -> float:
 
 
 def _model(line_table, *, rates, pair, cavity, B, refill_ps, width_ueV, t_on, clock, level, shift, jumps,
-           open_ps=0.0):
+           open_ps=0.0, close_ps=0.0):
     """(photons, overlap) of one cycle of the model. line_table = {N: lines}; shift = shift of every line at the end of
     the opening; jumps(level) -> hole jumps, or None; open_ps > 0: the light is counted until open_ps after the start of
-    the opening, else until _TAIL_PS after it."""
+    the opening (also with a shift that lasts longer), else until _TAIL_PS after shift and ramp. open_ps > 0 and close_ps > 0: the output then closes in close_ps and the
+    light is counted until it is closed."""
     g0 = cavity.g_ueV * 1e-3 * cavity.polarisation_factor / HBAR                  # 1/ps
     r = 1.0 / refill_ps
     gam = cavity.gamma_loss_ueV * 1e-3 / HBAR
@@ -130,10 +136,17 @@ def _model(line_table, *, rates, pair, cavity, B, refill_ps, width_ueV, t_on, cl
     ramp, delay, rise = max(clock.shift_ps, 1e-9), clock.open_delay_ps, max(clock.open_rise_ps, 1e-9)
     dt = _DT_PS
     tail = open_ps - clock.open_rise_ps if open_ps > 0.0 else _TAIL_PS
-    steps = int(round((t_on + max(ramp, delay + rise) + tail) / dt))
+    last = delay + rise if open_ps > 0.0 else max(ramp, delay + rise)       # a chosen window ends on time
+    steps = int(round((t_on + last + tail) / dt))
+    n_window = steps
+    if open_ps > 0.0:
+        steps += int(round(close_ps / dt))
     tm = (np.arange(steps) + 0.5) * dt
     frac = np.clip((tm - t_on) / ramp, 0.0, 1.0)
     kap_o = leak + (kout - leak) * np.clip((tm - t_on - delay) / rise, 0.0, 1.0)
+    if steps > n_window:                                    # the output closes after the window
+        kap_o[n_window:] = leak + (kap_o[n_window:] - leak) * (1.0 - np.clip((tm[n_window:] - n_window * dt) / close_ps,
+                                                                             0.0, 1.0))
     Ps, POs, cache = [], [], {}
     for n in range(steps):
         key = (round(float(frac[n]), 6), round(float(kap_o[n]), 9))
@@ -216,7 +229,7 @@ def _model(line_table, *, rates, pair, cavity, B, refill_ps, width_ueV, t_on, cl
 
 
 def release(exact_photons, exact_overlap, *, states, rates, pair, cavity, B, refill_ps, width_ueV, clock, t_on_ps,
-            line_weight, level_meV, shift_meV, contact_tau_ps=None, lever=0.0, open_ps=0.0):
+            line_weight, level_meV, shift_meV, contact_tau_ps=None, lever=0.0, open_ps=0.0, close_ps=0.0):
     """(photons, overlap) of the release: the exact run at the field shift of the opening, shift_meV, corrected by the
     model. The exact run has the phonon wings of its line at that shift; what the model still leaves out is the wing
     light of the other lines and hole numbers.
@@ -225,9 +238,10 @@ def release(exact_photons, exact_overlap, *, states, rates, pair, cavity, B, ref
     Clock of the exact run (shift_ps, open_delay_ps, open_rise_ps); t_on_ps: the end of the steps. line_weight: the
     weight of the single line of the comparison run. level_meV: level of the opening; shift_meV: field shift of every
     line there, also that of the exact run and of the comparison run. contact_tau_ps None: no hole contact, the hole
-    number stays. open_ps: the counting window of the exact run (0: the model's own tail)."""
+    number stays. open_ps: the counting window of the exact run (0: the model's own tail). close_ps: the closing after
+    that window, the same as in the exact run (used with open_ps > 0 only)."""
     common = dict(rates=rates, pair=pair, cavity=cavity, B=B, refill_ps=refill_ps, width_ueV=width_ueV, t_on=t_on_ps,
-                  clock=clock, open_ps=open_ps)
+                  clock=clock, open_ps=open_ps, close_ps=close_ps)
     jumps = None
     if contact_tau_ps is not None:
         jumps = lambda lv: hole_jumps(pair, contact_tau_ps, lever, float(lv), rates.T_K)

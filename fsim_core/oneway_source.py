@@ -905,7 +905,8 @@ def _mixture_overlap(A0, A1, vr, E, weights, m_half, index):
 
 
 def run_source(bath, pair, rates, clock, cavity, refill_ps=5.0, *, p_electrons, p_holes, exact_mixture=False,
-               weight_min=4e-3, line_per_hole_meV=0.0, want_overlap=True) -> SourceResult:
+               weight_min=4e-3, line_per_hole_meV=0.0, want_overlap=True, close_ps=0.0,
+               fixed_window=False) -> SourceResult:
     """One clock cycle with exact phonons, mixed over the starting charge numbers (nA 1..4, N 4..8).
 
     cavity is an oneway_cavity.Cycle that supplies only g_ueV, kappa_out_ueV, kappa_int_ueV, kappa_closed_ueV,
@@ -916,6 +917,10 @@ def run_source(bath, pair, rates, clock, cavity, refill_ps=5.0, *, p_electrons, 
     exact_mixture False only the most likely start gets a two-time function and overlap is its own.
     refill_ps is an assumption [A], see oneway_cavity.Refill for what has been measured; 20 ps instead of 5 costs
     about 0.1 photons per cycle, 50 ps about 0.25 (15 x 5 nm dot, 77 and 150 K) [DR].
+    close_ps > 0: after the tail the output width falls linearly back to kappa_closed_ueV in close_ps (the level stays),
+    and light, coherence and overlap are followed to the end of that; 0: the run ends with the output open.
+    fixed_window True: the tail counts from the end of the opening ramp even if the line shift lasts longer, so the
+    window ends on time and the shift is followed only as far as the run goes; False: the tail starts after both.
     """
     if not isinstance(bath, sc.Bath):
         raise ValueError(f"bath must be a swept_cavity.Bath, got {type(bath).__name__}")
@@ -932,6 +937,7 @@ def run_source(bath, pair, rates, clock, cavity, refill_ps=5.0, *, p_electrons, 
             raise ValueError(f"cavity.{name} must keep its default {getattr(default, name)}: the times come from clock")
     sc._positive("refill_ps", refill_ps)
     sc._nonneg("weight_min", weight_min)
+    sc._nonneg("close_ps", close_ps)
     sc._finite("line_per_hole_meV", line_per_hole_meV)
     pe = _distribution("p_electrons", p_electrons)
     pn = _distribution("p_holes", p_holes)
@@ -950,12 +956,19 @@ def run_source(bath, pair, rates, clock, cavity, refill_ps=5.0, *, p_electrons, 
     tail = cavity.tail_ps
     if tail is None:
         tail = min(14.0 * HBAR / cavity.kappa_out_ueV, 1500.0) if cavity.kappa_out_ueV > 0 else 1500.0
-    N = int(round((max(t_steps + clock.shift_ps, opening + clock.open_rise_ps) + tail) / dt))
+    last = opening + clock.open_rise_ps if fixed_window else max(t_steps + clock.shift_ps, opening + clock.open_rise_ps)
+    N = int(round((last + tail) / dt))
+    n_window = N
+    N += int(round(close_ps / dt))
     edges = np.arange(N + 1) * dt
     mid = edges[:-1] + dt / 2.0
     timed = replace(cavity, shift_at_ps=t_steps, shift_ps=clock.shift_ps, shift_meV=clock.shift_meV,
                     open_at_ps=opening, open_rise_ps=clock.open_rise_ps)
     kappa = ow._kappa_steps(timed, edges)
+    if N > n_window:                                        # the output closes after the window
+        fall = np.clip((mid[n_window:] - edges[n_window]) / close_ps, 0.0, 1.0)
+        leak = cavity.kappa_closed_ueV
+        kappa[n_window:] = leak + (kappa[n_window:] - leak) * (1.0 - fall)
     shift_meV = ow._detuning_meV(timed, mid)
     step = np.floor(mid / clock.hold_ps).astype(int)
     levels = np.asarray(clock.levels_meV, dtype=float)

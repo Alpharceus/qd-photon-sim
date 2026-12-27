@@ -4,19 +4,14 @@ meta:
   id: example-electrical-inas-narrow
   role: composed-example
   label: Electrical source, InAs dot, narrower injector and real gate
-  summary: 'The electrical InAs source with a calculated cavity, a thicker barrier between the two dots, a narrower injector dot and a
-    real gate voltage. Behind the output, without a laser: at 77 K about 0.34 photons per cycle, an overlap of 0.963 and a g2 of 0.014,
-    which is 4 photons at once on the sampler test, but only just. At 90 K about 0.32, 0.957 and 0.017, 3 photons at once. At 100 K
-    about 0.28, 0.950 and 0.020, 3 photons at once. At 120 K about 0.16, 0.927 and 0.030, 2 photons at once. The result to rely on is 3
-    photons at once from 77 to 100 K, which two cycle programs give. The second program has fewer photons (0.27, 0.26 and 0.24 at 77,
-    90 and 100 K), so 4 photons at 77 K is at the edge and holds in one program only. With a 0.5 meV line at 77 K about 0.30, 0.939 and
-    0.019, 2 photons at once, and that overlap is an upper value. A hole left in the dot after the step still makes its photon, late.
-    The gate moves the line by only a few meV, so this late light reaches the output while it is open and lowers the overlap. The gate
-    therefore goes deeper while the output is open, which moves the line further from the cavity. That level needs about 1e12 donors
-    per cm2 in the doped layer behind the dots, twice the number of the layer design so far; with the present number the layer runs out
-    of electrons before the level is reached. An earlier version of this example claimed 4 photons at once up to 100 K; it left the late light out. A timing error of
-    2 ps rms on the opening is included. The leak, the timing error, the line width, the shift of the line with the field and the gate
-    swing have not been measured for such a device. A class example: the numbers are calculated, for a device nobody has made.'
+  summary: 'The electrical InAs source with a calculated cavity, a narrower injector dot, a real gate voltage and an output through two filter cavities that electrons alone switch.
+    Behind the output, without a laser, calculated photons per cycle, overlap and g2: 0.329, 0.971 and 0.004 at 77 K (4 photons at once on the sampler test), 0.301, 0.964 and
+    0.005 at 90 K (4, but only just), 0.264, 0.956 and 0.006 at 100 K (3), 0.142, 0.928 and 0.033 at 120 K (2). A separate calculation with other loss terms gives 0.335 and 0.974 at 77 K
+    and 0.311 and 0.969 at 90 K; it shares the device numbers. A second cavity mode and Auger losses are not in the numbers here and take a few per cent of the photons. The result to rely on
+    is 3 photons at once from 77 to 100 K. Four at 77 K depend on numbers nobody has measured for such a dot: how fast the dot settles after the photon (4 ps assumed here. Two newer calculations give
+    about 1.5 to 2.2 ps, because the doped layer next to the dot helps. With 2 ps the result is 0.321 and 0.965 at 77 K, still 4, and 0.294 and 0.958 at 90 K, 3 photons. With the 1.1 ps seen in InAs dots in GaAs
+    it is 0.307 and 0.953 at 77 K, 3 photons), the line width (0.5 meV gives 0.288 and 0.944, 3 photons, an upper value) and the shift of the line with the field. The injector levels must be right to
+    about 5 meV, with the voltages trimmed on the device. A timing error of 2 ps rms on the opening is included. A class example: the numbers are calculated, for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-inas-narrow
@@ -46,23 +41,23 @@ design:
           tag: DR
           source: 76.7 ueV / sqrt(0.63), light volume at the dot in an H1 cavity from two field solvers, lifetime 1.7 ns
         kappa_ueV:
-          value: 32
+          value: 32.8
           unit: ueV
           tag: DR
-          source: 'open width: output 28 ueV plus the closed loss; a slower output makes a longer photon, which tolerates more timing error'
+          source: 'open width: output of 28.2 ueV through two filter cavities in line plus the closed loss'
         eta_out:
-          value: 0.915
+          value: 0.83
           unit: '1'
-          tag: A
-          source: taken over from the faster output, not recalculated for this one
+          tag: DR
+          source: light behind two filter cavities (0.84) and a guide filter for stray light (0.985); later losses are not included
     drive:
       kind: electrical_one_hole
       params:
         Q_closed:
-          value: 180000
+          value: 178000
           unit: '1'
           tag: E
-          source: loss budget, middle case with unimproved surfaces, output detuned by 1.0 meV included. Range 80 000 to 500 000
+          source: loss budget, middle case with unimproved hole walls, with 0.05 ueV for the closed output; the donors are added by the drive. Range 80 000 to 500 000; about 214 000 with passivated walls
         contact_ps:
           value: 10
           unit: ps
@@ -74,10 +69,10 @@ design:
           tag: DR
           source: clock chosen with two cycle programs, 26 Dec 2026
         hold_ps:
-          value: 0
+          value: -12
           unit: ps
           tag: DR
-          source: the output starts to open at the end of the step; clock chosen with two cycle programs, 26 Dec 2026
+          source: the output starts to open 12 ps before the end of the step; clock searched with this calculation at 77 and 90 K, 27 Dec 2026
         open_rise_ps:
           value: 50
           unit: ps
@@ -89,55 +84,55 @@ design:
           tag: A
           source: the hop time is the input; two barrier models give 4.3 and 5.1 nm of InAlAs between the dots for it
         f_rep_MHz:
-          value: 300
+          value: 500
           unit: MHz
           tag: A
-          source: the fill, wait, step and removal of this clock take under 2 ns; 300 MHz leaves room
+          source: fill, wait, step, opening and removal of this clock take about 1.8 ns
         gate:
           value: real
           unit: ''
           tag: A
           source: the gate voltage is followed in time
         fill_ps:
-          value: 300
+          value: 600
           unit: ps
           tag: DR
-          source: clock chosen with two cycle programs, 26 Dec 2026
+          source: solved cycle of the changed injector; a longer fill loads both holes more often
         wait_ps:
-          value: 500
+          value: 700
           unit: ps
           tag: DR
-          source: clock chosen with two cycle programs, 26 Dec 2026; the wait clears light made during the fill
+          source: solved cycle of the changed injector; a shorter wait raises g2
         gate_rc_ps:
           value: 11
           unit: ps
           tag: E
           source: gate time constant of the class example
         fill_gain_meV:
-          value: 33
+          value: 44
           unit: meV
           tag: DR
-          source: gate stack at a fill voltage of about +0.32 V
+          source: 'gate stack at a fill voltage of about +0.38 V; keeps the third hole of the injector from hopping during the fill'
         wait_gain_meV:
-          value: -12
+          value: -8
           unit: meV
           tag: DR
-          source: gate stack at a wait voltage of about -0.36 V; clock chosen with two cycle programs, 26 Dec 2026
+          source: gate stack at a wait voltage of about -0.23 V; at -12 meV a third hole of the injector is on resonance
         injector_diameter_nm:
           value: 15
           unit: nm
           tag: DR
           source: a narrower injector holds its second hole better at 90 to 120 K
         wait_depth_meV:
-          value: 52
+          value: 48
           unit: meV
           tag: DR
-          source: set by the composition at the top of the hole layer
+          source: set by the composition at the top of the hole layer; aim about 3 meV deeper, a depth that is too small loses the second hole
         leak_ueV:
-          value: 0.1
+          value: 0.03
           unit: ueV
-          tag: A
-          source: requirement on the closed output; not measured
+          tag: DR
+          source: two filter cavities in line detuned by 0.3 meV; a field calculation gives 0.009 to 0.019; not measured
         jitter_ps:
           value: 2
           unit: ps
@@ -147,12 +142,12 @@ design:
           value: -44
           unit: meV
           tag: DR
-          source: level while the output is open, about -0.87 V in a solved stack with 1e12 donors per cm2 behind the dots; not reached with 5e11; the extra loss of 0.046 ueV is not included
+          source: level while the output is open, about -0.69 V in a solved stack with the donors of this card
         open_ps:
-          value: 65
+          value: 90
           unit: ps
           tag: DR
-          source: from the start of the opening until the output starts to close; clock chosen with two cycle programs, 26 Dec 2026
+          source: from the start of the opening until the output starts to close; clock searched with this calculation at 77 and 90 K, 27 Dec 2026
         close_ps:
           value: 50
           unit: ps
@@ -162,12 +157,32 @@ design:
           value: -4
           unit: meV
           tag: DR
-          source: level of the removal, about -0.22 V; clock chosen with two cycle programs, 26 Dec 2026
+          source: level of the removal, about -0.18 V
         step_ps:
-          value: 116
+          value: 96
           unit: ps
           tag: DR
-          source: the gate edge adds 44 ps
+          source: the gate edge adds 44 ps; clock searched with this calculation at 77 and 90 K, 27 Dec 2026
+        donors_cm2:
+          value: 1.0e+12
+          unit: cm^-2
+          tag: DR
+          source: solved gate stack; the layer keeps 6e11 electrons at the open level
+        gate_donors_cm2:
+          value: 7.5e+11
+          unit: cm^-2
+          tag: DR
+          source: solved gate stack; the layer keeps enough electrons during the fill
+        electron_lever:
+          value: 1.14
+          unit: '1'
+          tag: DR
+          source: solved gate stack
+        electron_leak_per_ns:
+          value: 0.41
+          unit: 1/ns
+          tag: DR
+          source: electrons that leave the dot during the step, solved stack with a fill barrier of 2.0 nm, central depth of the dot; range 0 to 9
     setup:
       kind: lens_fibre_det
       params: {}
