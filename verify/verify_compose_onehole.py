@@ -473,9 +473,10 @@ got = run(at(gate_card, wait_ps=0.0))["onehole"]["gate"]["release_overlap"]
 check("10. wait_ps = 0: the release starts from the fill level, overlap of the release 0.864 within 0.001",
       abs(got - 0.864) <= 1e-3, f"{got:.4f}")
 
-# 0.12 and 0.16: settings before; 0.31 and 0.32: the present card, whose contact moves 1.14 times as far as the gate level
+# 0.12 and 0.16: settings before; 0.85 and 0.78: the present card, whose contact moves 1.467 times as far as the gate level
+# (0.31 and 0.32 at 1.14). Shares of a gate that stays there; in the release few dots get that far, and it follows them
 for label, base, T, share in (("before", narrow, 77.0, 0.12), ("before", narrow, 100.0, 0.16),
-                              ("present card", present, 77.0, 0.31), ("present card", present, 100.0, 0.32)):
+                              ("present card", present, 77.0, 0.85), ("present card", present, 100.0, 0.78)):
     x = run(at(base, T))
     m_ = [re.search(r"at the open level ([0-9.]+) % of the dots", n_) for n_ in x["notes"]]
     got = [float(v.group(1)) / 100.0 for v in m_ if v]

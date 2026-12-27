@@ -511,8 +511,9 @@ def plain(v):
     return v
 
 
-card = plain(yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-inas-narrow.yaml")
-                            .read_text(encoding="utf-8"))["design"]["composed"])
+# the settings of that card on 27 December 2026: the numbers of 13e were calculated for them
+card = json.loads((ROOT / "verify" / "data" / "cards_before_27dec.json")
+                  .read_text(encoding="utf-8"))["example-electrical-inas-narrow, 27 Dec"]
 seen, release = {}, oh.real_release
 
 

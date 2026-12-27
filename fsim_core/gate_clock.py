@@ -74,6 +74,18 @@ _B_ABOVE = 23.0                               # [E] meV, Fermi level above the 6
 _LATERAL_SHARE = 0.35                         # [E] share of the lateral confinement energy added to the hole depth of A
 _THIRD_U = 0.73                               # [E] charging of the third hole of A over U_A, per other hole
 
+# loss of A's electrons through the tilted, emptied gate layer (InGaAsP stack). Units meV, nm, ps
+_H2M = 38.09982                                # [DR] hbar^2 / (2 m0), meV nm^2
+_TILT_FIELD = (1.8, 14.0)                      # [DR] field at the dots, meV per nm: 1.8 - level / 14
+_TILT_BARRIER = (0.075, 3.2, 257.0, 175.0)     # [E] InAlAs: mass, thickness nm, above InP; layer edge below InP, meV
+_TILT_LAYER_MASS = 0.045                       # [E] mass in the emptied layer
+_TILT_DEPTH_REF_MEV = -17.0                    # [DR] depth at which the barrier gives the fill contact's time
+_TILT_SPREAD_MEV = (80.0, 640.0)               # [E] exponential spread of the energy of the electrons; its upper limit
+_TILT_REACH_NM = 60.0                          # [E] an exit point farther than this from the layer's face is not counted
+# [DR] an outgoing wave integrated without the WKB approximation gives a 2 to 3 times slower loss
+_TILT_WAVE = 0.4
+_TILT_NODES = np.polynomial.legendre.leggauss(64)     # [A: numerical]
+
 
 def params(defaults):
     """ParamSpecs of the gate choice and of the real gate, in the order of `defaults` = {name: (value, tag, source)}."""
@@ -104,6 +116,9 @@ def params(defaults):
         "layer_sink": ("1", r"s_{\mathrm{sink}}", 0.0, 10.0,
                        "Share of the energy that the nearby charge layers take up in an early hop: 1 = as calculated, "
                        "0 = switched off."),
+        "tilt_loss": ("1", r"s_{\mathrm{tilt}}", 0.0, 10.0,
+                      "How fast electrons of the injector leak out through the tilted, emptied layer: 1 = as calculated, "
+                      "0 = switched off."),
         "seventh_meV": ("meV", r"E_{76}", 40.0, 80.0,
                         "Energy of the seventh electron of the dot above the sixth: the gap between the p and d shells."),
         "wait_depth_meV": ("meV", r"E_{\mathrm{depth}}", 20.0, 90.0,
@@ -211,6 +226,41 @@ def hole_store(pair, T_K, tau_ps, lever):
         return pair.per_hole_meV * (N - 6.0), p
 
     return stored
+
+
+@lru_cache(maxsize=256)
+def tilt_loss(level, depth_meV, contact_ps, fill_gain_meV):
+    """Rate per ps and electron at which A loses an electron through the emptied gate layer into the empty states a few
+    nm below its top face [DR]. level = gain of a hop (meV), which sets the field; depth_meV = how far the electron's
+    level lies below the band edge of that layer at its top face; contact_ps = the fill contact's time, reached at the
+    field of fill_gain_meV. No reverse rate: the states are empty."""
+    mass, thick, above, below = _TILT_BARRIER
+    spread, top = _TILT_SPREAD_MEV
+    field = lambda E: _TILT_FIELD[0] - E / _TILT_FIELD[1]
+    u, wu = _TILT_NODES
+
+    def barrier(D, F):
+        x = 0.5 * thick * (u + 1.0)
+        V = np.maximum(np.asarray(D)[..., None] + above + below + F * x, 0.0)
+        return thick * (np.sqrt(mass * V / _H2M) @ wu)          # 2 x integral over the thickness
+
+    F = field(level)
+    # beyond D + e = 0 the electron must also cross the layer, up to _TILT_REACH_NM; the integrand has a kink there
+    kink = -depth_meV
+    end = min(top, kink + max(F, 0.0) * _TILT_REACH_NM)
+    cuts = [0.0, min(max(kink, 0.0), top), max(end, 0.0)]
+    ref = barrier(_TILT_DEPTH_REF_MEV, field(fill_gain_meV))
+    total = 0.0
+    for lo, hi in zip(cuts, cuts[1:]):
+        if not hi > lo:
+            continue
+        e = 0.5 * (hi - lo) * (u + 1.0) + lo
+        D = depth_meV + e
+        s = barrier(D, F) - ref
+        if F > 0.0:
+            s = s + 4.0 / 3.0 * math.sqrt(_TILT_LAYER_MASS / _H2M) * np.maximum(D, 0.0) ** 1.5 / F
+        total += 0.5 * (hi - lo) * float(np.exp(-s - e / spread) @ wu) / spread
+    return _TILT_WAVE / contact_ps * total
 
 
 def over_barrier(T_K, energy_meV):
@@ -372,6 +422,7 @@ class Gate:
     fill_contact_ps: float
     escape_per_ns: float = 0.0
     off_line_life_ns: float = 0.0    # 0 = the dot's radiative lifetime
+    tilt_loss: float = 0.0           # factor on tilt_loss() for a contact that follows the gate; 0 = off
 
 
 @dataclass(frozen=True)
@@ -385,6 +436,8 @@ class GateResult:
     at_open: tuple                   # the same at the opening
     early: float = 0.0               # share of all light that left through the closed output in fill and wait
     removal: float = 0.0             # share of all light that left through the closed output in the removal
+    tilt_share: float = 0.0          # share of A's pairs lost through the tilted gate layer in wait and step
+    tilt_wait_ps: float = math.inf   # time in which that loss takes a pair at the wait's level
 
 
 def _idx(a, b, m):
@@ -442,12 +495,21 @@ class _Cycle:
         self.fill_con = _contact_rates(T_K, c.fill_fermi_meV, first, *args)
 
         def rest(level):
+            """Contact rates at a level and the loss rate of a pair through the tilted gate layer."""
             at = c.rest_first_meV
-            if at is None:
+            follows = at is None
+            if follows:
                 at = first + c.offset_meV + c.lever * (gate.fill_gain_meV - level)
-            return _contact_rates(T_K, c.rest_fermi_meV, at, *args)
+            rin, rout = _contact_rates(T_K, c.rest_fermi_meV, at, *args)
+            if not (follows and gate.tilt_loss > 0.0):
+                return (rin, rout), 0.0
+            one, two = (gate.tilt_loss * tilt_loss(level, -(at + n * d.U_A_meV), gate.fill_contact_ps,
+                                                   gate.fill_gain_meV) for n in (0, 1))
+            # [DR] three carriers: the rate of two
+            return (rin, (rout[0], rout[1] + one, rout[2] + 2.0 * two, rout[3] + 2.0 * two)), 2.0 * two
 
-        self.wait_con, self.step_con, self.open_con = (rest(E) for E in (gate.wait_gain_meV, 0.0, open_gain))
+        (self.wait_con, self.wait_tilt), (self.step_con, self.step_tilt), (self.open_con, _) = (
+            rest(E) for E in (gate.wait_gain_meV, 0.0, open_gain))
         life = gate.off_line_life_ns or d.lifetime_ns
         self.lost_per_ps = 1e-3 / life
         self.kc = d.loss_ueV * 1e-3 / HBAR
@@ -677,4 +739,6 @@ def run(dots: Dots, gate: Gate, T_K, step_ps, open_ps, *, early_hops=True, perfe
         g2=2.0 * p2 / mean**2 if mean > 0.0 else float("nan"),
         loading=float(at_step[_A == n].sum()), stored=stored, stored_ideal=stored_ideal,
         at_step=tuple(float(v) for v in at_step), at_open=tuple(float(v) for v in at_open), early=max(early, 0.0),
-        removal=max(removed, 0.0))
+        removal=max(removed, 0.0),
+        tilt_share=-math.expm1(-(max(gate.wait_ps, 0.0) * cyc.wait_tilt + step_ps * cyc.step_tilt)),
+        tilt_wait_ps=1.0 / cyc.wait_tilt if cyc.wait_tilt > 0.0 else math.inf)

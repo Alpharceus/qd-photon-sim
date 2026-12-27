@@ -75,6 +75,7 @@ _PARAM_NAMES = ("drain", "edge_meV", "fill_ps", "layer_patch_nm", "set_ps", "ref
                 "noise_cutoff_meV", "leak_ueV", "open_rise_ps", "shift_meV", "shift_ps", "hole_contact_ns", "mixture",
                 "reservoir", "depletion_meV", "well_density_cm2", "offset_meV", "gate", "wait_ps", "gate_rc_ps",
                 "fill_gain_meV", "wait_gain_meV", "fill_contact_ps", "escape_per_ns", "off_line_life_ns", "layer_sink",
+                "tilt_loss",
                 "open_gain_meV", "dipole_nm", "dipole_sign", "stark_quadratic", "removal_ps", "injector_diameter_nm",
                 "jitter_ps", "open_ps", "close_ps")
 _GATE_DEFAULTS = {          # used only with gate = "real"
@@ -87,6 +88,7 @@ _GATE_DEFAULTS = {          # used only with gate = "real"
     "escape_per_ns": (0.0, "DR", "the reservoir's own rates already take the carrier back [DR]"),
     "off_line_life_ns": (0.0, "A", "0 takes the dot's radiative lifetime [A]"),
     "layer_sink": (1.0, "DR", "hole layer and gate electrons as calculated [DR]"),
+    "tilt_loss": (1.0, "DR", "tunnelling out through the emptied gate layer as calculated [DR]"),
     "jitter_ps": (0.0, "A", "0 takes the clock as perfect [A]"),
 }
 _DGAP_MEV = 33.6                               # [E] injector electron p above the dot's p, relative to the s levels
@@ -437,7 +439,7 @@ def _gate_cycle(r, p, em, T, line_weight, rest_fermi, step_ps, open_ps, release=
     gate = gc.Gate(fill_ps=float(p["fill_ps"]), wait_ps=float(p["wait_ps"]), rc_ps=float(p["gate_rc_ps"]),
                    fill_gain_meV=float(p["fill_gain_meV"]), wait_gain_meV=float(p["wait_gain_meV"]),
                    fill_contact_ps=float(p["fill_contact_ps"]), escape_per_ns=float(p["escape_per_ns"]),
-                   off_line_life_ns=float(p["off_line_life_ns"]))
+                   off_line_life_ns=float(p["off_line_life_ns"]), tilt_loss=float(p["tilt_loss"]))
     if release is None:
         return gc.run(dots, gate, T, step_ps, open_ps)
     if r["injector"] is not None:                       # A of another width; the hop into B keeps B's gap
@@ -723,6 +725,11 @@ class OneWaySolver(Solver):
                 notes.append(f"one-way: real gate: {real.removal:.2g} of the light leaves through the closed output in "
                              "the removal; g2 counts it and the overlap counts it with the early light")
             notes.append("one-way: " + gc.jitter_note(jitter, *wave))
+            if r["electrons"] == 2 and real.tilt_share > 0.05:
+                notes.append(f"one-way: real gate: the injector loses its second electron through the tilted gate layer "
+                             f"during the wait, in {real.tilt_wait_ps:.3g} ps at {float(p['wait_gain_meV']):g} meV; "
+                             f"wait ({float(p['wait_ps']):g} ps) and step lose {100.0 * real.tilt_share:.2g} % of the "
+                             "pairs; a shorter wait or a level closer to zero helps")
 
         reasons = []
         if layered and cavity.kappa_int_ueV < r["absorption_ueV"]:

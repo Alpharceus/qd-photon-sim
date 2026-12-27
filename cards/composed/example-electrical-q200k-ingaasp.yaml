@@ -4,7 +4,7 @@ meta:
   id: example-electrical-q200k-ingaasp
   role: composed-example
   label: Electrical source, InGaAsP dot, calculated cavity
-  summary: 'The electrical InGaAsP source with a calculated cavity, a real gate voltage and an output through two filter cavities. The output stays closed for a hold of 95 ps, is open for 90 ps and closes in 70 ps; all light is counted, also that of the closing. Calculated photons per cycle behind the output, overlap and g2, without a laser: 0.320, 0.978 and 0.008 at 77 K (4 photons at once on the sampler test), 0.310, 0.971 and 0.012 at 90 K (4), 0.297, 0.961 and 0.016 at 100 K (3, the photons are just short of 4), 0.255, 0.924 and 0.024 at 120 K (2). A separate cycle program of the same device gives 0.310 and 0.975, 0.304 and 0.969, 0.295 and 0.961 at 77, 90 and 100 K. The hole layer next to the dot has a patch of 90 nm radius with 2e12 holes per cm2, which keeps still only when both outer gate layers are driven together in a fixed ratio. The result to rely on is 3 photons at once from 77 to 100 K. Four depend on numbers nobody has measured for such a dot: how fast the dot settles after the photon (with 1.1 ps the separate program gives 3 photons at 77 K) and the line width (0.5 meV gives 0.305 and 0.933 at 77 K, 2 photons). A class example: the numbers are calculated, for a device nobody has made, and nobody has reported a 1550 nm dot as narrow as the 11 nm of the model.'
+  summary: 'The electrical InGaAsP source with a calculated cavity, a real gate voltage and an output through two filter cavities. The injector is filled for 600 ps and passes its electron on at once, without a wait. The output stays closed for a hold of 95 ps, is open for 90 ps and closes in 70 ps; all light is counted, also that of the closing. Calculated photons per cycle behind the output, overlap and g2, without a laser: 0.340, 0.979 and 0.009 at 77 K (4 photons at once on the sampler test), 0.331, 0.972 and 0.012 at 90 K (4), 0.319, 0.962 and 0.015 at 100 K (4, but only just), 0.279, 0.925 and 0.024 at 120 K (2). Not in these numbers: holes that leak from the dot into the injector during the fill, an estimated 4 % of the photons at 77 K and 8 % at 120 K. A separate cycle program gives 0.341 and 0.973, 0.336 and 0.967, 0.329 and 0.960 at 77, 90 and 100 K. An earlier version of this example waited 200 ps after the fill. It gives at most 0.20 photons at 77 K, because an electron tunnels out of the injector through the tilted gate layer during the wait. The result to rely on is 3 photons at once from 77 to 100 K. Four depend on numbers nobody has measured for such a dot: how fast the dot settles after the photon (2.1 ps or slower is needed; two calculations give about 4 ps, and InAs dots in GaAs showed 1.1 ps), the line width (0.5 meV gives 0.320 and 0.935 at 77 K, 2 photons) and the order of the hole levels. The step level must be right to 1.5 meV, with the voltages trimmed on the device. A class example: the numbers are calculated, for a device nobody has made, and nobody has reported a 1550 nm dot as narrow as the 11 nm of the model.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-q200k-ingaasp
@@ -52,10 +52,10 @@ design:
       kind: electrical_one_way
       params:
         Q_closed:
-          value: 161100
+          value: 160100
           unit: '1'
           tag: E
-          source: closed loss of 4.99 ueV, made of cavity 3.8, closed output 0.05, donors of the two plates 0.12, hole-layer patch 1.04; about 175 000 with passivated walls
+          source: closed loss of 5.02 ueV, made of cavity 3.8, closed output 0.05, donors of the two plates 0.15, hole-layer patch 1.04; about 174 000 with passivated walls
         layer_patch_nm:
           value: 90
           unit: nm
@@ -80,32 +80,32 @@ design:
           value: 500
           unit: MHz
           tag: A
-          source: fill, wait, step, opening and removal of this clock take about 1.5 ns
+          source: fill, step, opening and removal of this clock take about 1.1 ns
         gate:
           value: real
           unit: ''
           tag: A
           source: the gate voltage is followed in time
         fill_ps:
-          value: 900
+          value: 600
           unit: ps
-          tag: A
-          source: clock searched with this calculation at 77 K for the most photons
+          tag: DR
+          source: a longer fill loads no better and lets more holes of the dot leak into the injector
         fill_gain_meV:
-          value: 104
+          value: 96
           unit: meV
           tag: DR
-          source: clock found with a second program; needs about 0.5e11 more donors on the top plate than 94 meV [E]
+          source: solved gate stack, middle of the window from 94 to 98 meV; about -559 mV on the bottom plate and +270 mV on the top plate against the step
         wait_ps:
-          value: 200
+          value: 0
           unit: ps
           tag: DR
-          source: clock found with a second program
+          source: no wait, because the second electron of the injector would tunnel out through the tilted, emptied gate layer in 0.1 to 0.4 ns
         wait_gain_meV:
-          value: -35
+          value: 0
           unit: meV
           tag: DR
-          source: clock found with a second program
+          source: not used without a wait
         open_gain_meV:
           value: -75
           unit: meV

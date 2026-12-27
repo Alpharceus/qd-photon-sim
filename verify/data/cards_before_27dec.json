@@ -1,5 +1,5 @@
 {
- "_note": "Settings of two example cards before 27 December 2026. The reference numbers of verify_gate_clock.py, verify_line_release.py and verify_compose_onehole.py were calculated for them; the present cards are checked separately.",
+ "_note": "Earlier settings of two example cards: before 27 December 2026, and (name with 27 Dec) of that day, before the electron layer of the InAs source was moved. Reference numbers of verify_gate_clock.py, verify_line_release.py, verify_compose_onehole.py and verify_onehole_source.py were calculated for them; the present cards are checked separately.",
  "example-electrical-inas-narrow": {
   "schema": "fsim-composed/1",
   "solver": "auto",
@@ -88,7 +88,62 @@
     "leak_ueV": 0.1,
     "jitter_ps": 2,
     "open_ps": 90,
-    "close_ps": 70
+    "close_ps": 70,
+    "tilt_loss": 0.0
+   }
+  },
+  "setup": {
+   "kind": "lens_fibre_det",
+   "params": {}
+  }
+ },
+ "example-electrical-inas-narrow, 27 Dec": {
+  "schema": "fsim-composed/1",
+  "solver": "auto",
+  "T_K": 77,
+  "material": {
+   "kind": "inas_inalas_inp",
+   "params": {
+    "diameter_nm": 25
+   }
+  },
+  "structure": {
+   "kind": "open_cavity",
+   "params": {
+    "g_ueV": 96.6,
+    "kappa_ueV": 32.8,
+    "eta_out": 0.83
+   }
+  },
+  "drive": {
+   "kind": "electrical_one_hole",
+   "params": {
+    "Q_closed": 178000,
+    "contact_ps": 10,
+    "removal_ps": 150,
+    "hold_ps": -12,
+    "open_rise_ps": 50,
+    "hop_ps": 33,
+    "f_rep_MHz": 500,
+    "gate": "real",
+    "fill_ps": 600,
+    "wait_ps": 700,
+    "gate_rc_ps": 11,
+    "fill_gain_meV": 44,
+    "wait_gain_meV": -8,
+    "injector_diameter_nm": 15,
+    "wait_depth_meV": 48,
+    "leak_ueV": 0.03,
+    "jitter_ps": 2,
+    "open_gain_meV": -44,
+    "open_ps": 90,
+    "close_ps": 50,
+    "removal_gain_meV": -4,
+    "step_ps": 96,
+    "donors_cm2": 1000000000000.0,
+    "gate_donors_cm2": 750000000000.0,
+    "electron_lever": 1.14,
+    "electron_leak_per_ns": 0.41
    }
   },
   "setup": {

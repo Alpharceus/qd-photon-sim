@@ -226,7 +226,7 @@ check("7. InAs 4.2 K with the real gate runs, photons and g2 finite",
       bool(np.isfinite(s["B_first_lens"]) and np.isfinite(s["g2_0"])), f"{s['B_first_lens']:.3f}, g2 {s['g2_0']:.4f}")
 
 CARD = {T: scalars(example(G_ONEWAY, T)) for T in (77, 100, 120, 150, 200, 230)}
-for T, g2, photons in ((77, 0.00807, 0.3198), (120, 0.02430, 0.2546)):      # the engine's own numbers for the card
+for T, g2, photons in ((77, 0.00902, 0.3403), (120, 0.02382, 0.2791)):      # the engine's own numbers for the card
     s = CARD[T]
     check(f"7. card {T} K, carriers kept in B: g2 {g2} within 0.0003", abs(s["g2_0"] - g2) <= 3e-4, f"{s['g2_0']:.5f}")
     check(f"7. card {T} K, carriers kept in B: photons {photons} within 1 %", abs(s["B_first_lens"] / photons - 1.0) <= 0.01,
@@ -234,13 +234,15 @@ for T, g2, photons in ((77, 0.00807, 0.3198), (120, 0.02430, 0.2546)):      # th
 
 
 # independent of this code: the second cycle program, for the settings before 27 December 2026 with a closing of 70 ps
-# and for the present card (its fixed clock, noise of the hole layer, no second cavity mode)
+# and for the clock without a wait (fill 94 meV, hold 91 ps, noise of the hole layer, solved drift of the resonance). At
+# 120 K it used a line of 0.17 meV, narrower than the law of the card, so its overlap is allowed 0.02 there
 for label, name, rows in (
         ("settings before", G_BEFORE, ((77, 0.9565, 0.327), (90, 0.9444, 0.315), (100, 0.9301, 0.301), (120, 0.8928, 0.260))),
-        ("card", G_ONEWAY, ((77, 0.9747, 0.3099), (90, 0.9687, 0.3037), (100, 0.9607, 0.2949), (120, 0.9322, 0.2660)))):
+        ("card", G_ONEWAY, ((77, 0.973, 0.341), (90, 0.967, 0.336), (100, 0.960, 0.329), (120, 0.942, 0.312)))):
     for T, overlap, photons in rows:
         s = CARD[T] if name == G_ONEWAY and T in CARD else scalars(example(name, T))
-        check(f"7. {label} {T} K, second program: overlap {overlap} within 0.012", abs(s["hom_I"] - overlap) <= 0.012,
+        limit = 0.02 if label == "card" and T == 120 else 0.012
+        check(f"7. {label} {T} K, second program: overlap {overlap} within {limit}", abs(s["hom_I"] - overlap) <= limit,
               f"{s['hom_I']:.4f}")
         check(f"7. {label} {T} K, second program: photons {photons} within 12 %",
               abs(s["B_first_lens"] / photons - 1.0) <= 0.12, f"{s['B_first_lens']:.4f}")
@@ -284,10 +286,12 @@ def unloadable(s):
 
 
 for T, s in CARD.items():
-    bad = T >= 150        # the card's deep wait lets the injector go earlier than the clock before it (valid at 150 K then)
-    check(f"7. card {T} K is {'invalid: the injector cannot be loaded' if bad else 'valid'}",
-          (not s["valid"] and unloadable(s)) if bad else (bool(s["valid"]) and not unloadable(s)),
+    # without a wait the injector loads up to 230 K (before 27 Dec, with a deep wait, not from 150 K on)
+    check(f"7. card {T} K: the injector can be loaded, valid", bool(s["valid"]) and not unloadable(s),
           "; ".join(s["invalid_reasons"]))
+    level = sc.evaluate(s)["level"]
+    check(f"7. card {T} K: {'no row' if T >= 150 else 'a row'} of the sampler test is passed", (level == 0) == (T >= 150),
+          f"level {level}")
 s = scalars(inas(100, 1300.0, 250.0))
 check("7. InAs 100 K, injector loaded in less than half of the cycles: invalid, early light lifts g2 above 0.5",
       0.1 <= s["onehole"]["gate"]["loading"] < 0.5 and s["onehole"]["gate"]["g2"] >= 0.5 and not s["valid"],
@@ -454,23 +458,30 @@ for drive, needle in (({"open_gain_meV": -72.5}, "open_gain_meV"), ({"open_ps": 
         refused = str(exc)
     check(f"9. {drive} is refused and names {needle}", needle in refused, refused)
 
-# the present card. Photons, overlap and g2: the engine's own, pinned. Light and overlap of the release of one loaded
-# injector: a Monte Carlo of the quantum paths written apart from this code (27 Dec 2026, statistical error 0.0006 and
-# 0.0005). It shares the device numbers and the rates with this code, so it is no evidence for those.
+# the settings of 27 December 2026 (electron layer 7.2 nm from the dot, settling 4 ps) and the present card (10.1 nm,
+# 2.5 ps). Photons, overlap and g2: the engine's own, pinned. Light and overlap of the release of one loaded
+# injector: a Monte Carlo of the quantum paths written apart from this code (27 Dec 2026, statistical error 0.0008 and
+# 0.0009). It shares the device numbers and the rates with this code, so it is no evidence for those.
 PRESENT = "example-electrical-inas-narrow"
-for T, photons, overlap, g2, level, paths in (
-        (77, 0.3285, 0.9712, 0.0035, 4, (0.4476, 0.9859)), (90, 0.3010, 0.9644, 0.0047, 4, (0.4345, 0.9786)),
-        (100, 0.2639, 0.9563, 0.0062, 3, None), (120, 0.1433, 0.9286, 0.0332, 2, None)):
-    s = scalars(example(PRESENT, T))
+EARLIER = "before/example-electrical-inas-narrow, 27 Dec"
+for label, name, T, photons, overlap, g2, level, paths in (
+        ("27 Dec", EARLIER, 77, 0.3285, 0.9712, 0.0035, 4, (0.4476, 0.9859)),
+        ("27 Dec", EARLIER, 90, 0.3010, 0.9644, 0.0047, 4, (0.4345, 0.9786)),
+        ("27 Dec", EARLIER, 100, 0.2639, 0.9563, 0.0062, 3, None), ("27 Dec", EARLIER, 120, 0.1433, 0.9286, 0.0332, 2, None),
+        ("present card", PRESENT, 77, 0.3286, 0.9694, 0.0032, 4, (0.4458, 0.9826)),
+        ("present card", PRESENT, 90, 0.3007, 0.9623, 0.0042, 4, (0.4312, 0.9771)),
+        ("present card", PRESENT, 100, 0.2640, 0.9539, 0.0059, 3, None),
+        ("present card", PRESENT, 120, 0.1437, 0.9260, 0.0410, 2, None)):
+    s = scalars(example(name, T))
     r = sc.evaluate(s)
     info = s["onehole"]["gate"]
-    check(f"9b. present card {T} K: photons {photons} within 2 %, overlap {overlap} within 0.003, g2 {g2} within 0.001",
+    check(f"9b. {label} {T} K: photons {photons} within 2 %, overlap {overlap} within 0.003, g2 {g2} within 0.001",
           abs(s["B_first_lens"] / photons - 1.0) <= 0.02 and abs(s["hom_I"] - overlap) <= 0.003
           and abs(s["g2_0"] - g2) <= 0.001, f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.4f}")
-    check(f"9b. present card {T} K: valid, {level} photons at once", bool(s["valid"]) and r["level"] == level,
+    check(f"9b. {label} {T} K: valid, {level} photons at once", bool(s["valid"]) and r["level"] == level,
           f"level {r['level']}")
     if paths is not None:
-        check(f"9b. present card {T} K, Monte Carlo: light {paths[0]} within 1 %, release overlap {paths[1]} within 0.003",
+        check(f"9b. {label} {T} K, Monte Carlo: light {paths[0]} within 1 %, release overlap {paths[1]} within 0.003",
               abs(info["light_loaded"] / paths[0] - 1.0) <= 0.01 and abs(info["release_overlap"] - paths[1]) <= 0.003,
               f"{info['light_loaded']:.4f}, {info['release_overlap']:.4f}")
 
@@ -504,6 +515,40 @@ check("11. that pair adds 0.069 ueV to the closed loss",
 check("11. the lowest and highest levels leave 5e10 in their layers",
       math.isclose(gc.layer_electrons(1e12, gc.lowest_level_meV(1e12, 8.82), 8.82), 5e10)
       and math.isclose(gc.gate_layer_electrons(5e11, gc.highest_level_meV(5e11, 8.82), 8.82), 5e10))
+
+# ------------------------------------------------------------------ 12. loss of A's electrons through the tilted gate layer
+# Rates per ps and electron of a program written apart from this code, without its factor 0.4 for the outgoing wave;
+# contact 7 ps, fill level 104 meV
+for level, depth, value in ((-35.0, 20.0, 4.6112e-3), (-35.0, 47.5, 2.3234e-4), (0.0, 36.0, 1.8133e-5),
+                            (-20.0, 27.0, 1.1557e-3), (-75.0, 2.0, 2.4002e-2), (-75.0, 29.5, 5.0840e-3),
+                            (-35.0, -5.0, 2.6619e-2)):
+    got = gc.tilt_loss(level, depth, 7.0, 104.0) / 0.4
+    check(f"12. level {level:g} meV, depth {depth:g} meV: loss rate {value:g} per ps within 2 %",
+          abs(got / value - 1.0) <= 0.02, f"{got:.5g}")
+
+LONG_WAIT = {"fill_ps": 900.0, "fill_gain_meV": 104.0, "wait_ps": 200.0, "wait_gain_meV": -35.0, "hold_ps": 95.0}
+NO_WAIT = {"fill_ps": 600.0, "fill_gain_meV": 94.0, "wait_ps": 0.0, "hold_ps": 91.0}
+
+
+def tilted(clock, **drive):
+    return engine.evaluate_spec(example(G_ONEWAY, 77, drive={**clock, **drive}))
+
+
+def noted(out):
+    return "tilted gate layer" in repr(out)
+
+
+lossy, lossless = tilted(LONG_WAIT), tilted(LONG_WAIT, tilt_loss=0.0)
+got, kept = lossy["scalars"]["B_first_lens"], lossless["scalars"]["B_first_lens"]
+# own runs with a fixed loss time: 0.04 photons at 100 ps, 0.13 at 250 ps, 0.25 at 1000 ps; the loss time is known to a factor 3
+check("12. InGaAsP 77 K, wait 200 ps at -35 meV: 0.04 to 0.25 photons with the loss", 0.04 <= got <= 0.25, f"{got:.4f}")
+check("12. the same clock with tilt_loss 0: photons 0.3198 within 1 %", abs(kept / 0.3198 - 1.0) <= 0.01, f"{kept:.4f}")
+short, without = tilted(NO_WAIT), tilted(NO_WAIT, tilt_loss=0.0)
+got, kept = short["scalars"]["B_first_lens"], without["scalars"]["B_first_lens"]
+check("12. InGaAsP 77 K without a wait: the loss changes the photons by less than 1 %", abs(got / kept - 1.0) < 0.01,
+      f"{got:.4f}, {kept:.4f}")
+check("12. the note about the loss is there with the long wait and not without a wait or without the loss",
+      noted(lossy) and not noted(short) and not noted(lossless))
 
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

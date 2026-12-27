@@ -5,13 +5,12 @@ meta:
   role: composed-example
   label: Electrical source, InAs dot, narrower injector and real gate
   summary: 'The electrical InAs source with a calculated cavity, a narrower injector dot, a real gate voltage and an output through two filter cavities that electrons alone switch.
-    Behind the output, without a laser, calculated photons per cycle, overlap and g2: 0.329, 0.971 and 0.004 at 77 K (4 photons at once on the sampler test), 0.301, 0.964 and
-    0.005 at 90 K (4, but only just), 0.264, 0.956 and 0.006 at 100 K (3), 0.143, 0.929 and 0.033 at 120 K (2). A separate calculation with other loss terms gives 0.335 and 0.974 at 77 K
-    and 0.311 and 0.969 at 90 K; it shares the device numbers. A second cavity mode and Auger losses are not in the numbers here and take a few per cent of the photons. The result to rely on
-    is 3 photons at once from 77 to 100 K. Four at 77 K depend on numbers nobody has measured for such a dot: how fast the dot settles after the photon (4 ps assumed here. Two newer calculations give
-    about 1.5 to 2.2 ps, because the doped layer next to the dot helps. With 2 ps the result is 0.321 and 0.965 at 77 K, still 4, and 0.294 and 0.958 at 90 K, 3 photons. With the 1.1 ps seen in InAs dots in GaAs
-    it is 0.307 and 0.953 at 77 K, 3 photons), the line width (0.5 meV gives 0.288 and 0.944, 3 photons, an upper value) and the shift of the line with the field. The injector levels must be right to
-    about 5 meV, with the voltages trimmed on the device. A timing error of 2 ps rms on the opening is included. A class example: the numbers are calculated, for a device nobody has made.'
+    The electron layer that supplies the dot lies 10.1 nm from it, so that the dot settles more slowly after the photon. Behind the output, without a laser, calculated photons per cycle, overlap and g2: 0.329, 0.969 and
+    0.003 at 77 K (4 photons at once on the sampler test), 0.301, 0.962 and 0.004 at 90 K (4, but only just), 0.264, 0.954 and 0.006 at 100 K (3), 0.144, 0.926 and 0.041 at 120 K (2). A second cavity mode and Auger losses
+    are not in the numbers and take a few per cent of the photons. The result to rely on is 3 photons at once from 77 to 100 K. Four at 77 K depend on numbers nobody has measured for such a dot: how fast the dot settles after the
+    photon (2.5 ps calculated; with the 1.1 ps seen in InAs dots in GaAs the result is 0.311 and 0.955, 3 photons), how fast the electron layer refills the dot (18 ps calculated), the line width (0.5 meV gives 0.289 and 0.941,
+    3 photons, an upper value) and the shift of the line with the field. The injector levels must be right to about 5 meV, with the voltages trimmed on the device. A timing error of 2 ps rms on the opening is included.
+    A class example: the numbers are calculated, for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-inas-narrow
@@ -59,10 +58,15 @@ design:
           tag: E
           source: loss budget, middle case with unimproved hole walls, with 0.05 ueV for the closed output; the donors are added by the drive. Range 80 000 to 500 000; about 214 000 with passivated walls
         contact_ps:
-          value: 10
+          value: 18
           unit: ps
-          tag: A
-          source: a slower electron contact takes fewer electrons out of the dot; best near 10 to 20 ps
+          tag: DR
+          source: calculated for the barrier between the electron layer and the dot, 3.7 nm InAlAs, two atomic layers of AlAs and 1.2 nm InAlAs; range 5 to 50 ps, not measured
+        relax_ps:
+          value: 2.5
+          unit: ps
+          tag: DR
+          source: two calculations give 2.2 to 2.8 ps in the step with the electron layer 10.1 nm from the dot (1.2 to 1.5 ps at 7.2 nm); not measured, 1.1 ps was seen in InAs dots in GaAs
         removal_ps:
           value: 150
           unit: ps
@@ -142,12 +146,12 @@ design:
           value: -44
           unit: meV
           tag: DR
-          source: level while the output is open, about -0.69 V in a solved stack with the donors of this card
+          source: level while the output is open, about -0.71 V in a solved stack with the donors of this card
         open_ps:
-          value: 90
+          value: 115
           unit: ps
           tag: DR
-          source: from the start of the opening until the output starts to close; clock searched with this calculation at 77 and 90 K, 27 Dec 2026
+          source: from the start of the opening until the output starts to close; clock searched again for the electron layer at 10.1 nm, 27 Dec 2026
         close_ps:
           value: 50
           unit: ps
@@ -174,10 +178,10 @@ design:
           tag: DR
           source: solved gate stack; the layer keeps enough electrons during the fill
         electron_lever:
-          value: 1.14
+          value: 1.467
           unit: '1'
           tag: DR
-          source: solved gate stack
+          source: solved gate stack with the electron layer 10.1 nm from the dot, between the solved values 1.14 at 7.2 nm and 1.50 at 10.4 nm
         electron_leak_per_ns:
           value: 0.41
           unit: 1/ns
