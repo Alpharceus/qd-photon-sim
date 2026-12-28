@@ -152,6 +152,19 @@ BINARIES = {
                   3.57, 0.318e-3, 588.0,
                   -1.74, 0.07, 0.22, 3.35, 0.71, 1.23,
                   -5.7, -3.0, -1.5, 1330.0, 630.0),
+    # [V] InSb and GaSb: V01 Tables VII, IX. InSb has no X/L temperature coefficients here (not used)
+    "InSb": Binary("InSb", 6.4794, 3.48e-5,
+                   0.235, 0.32e-3, 170.0,
+                   0.63, 0.0, 0.0,
+                   0.93, 0.0, 0.0,
+                   0.0, 0.81, 0.0135, 34.8, 15.5, 16.5,
+                   -6.94, -0.36, -2.0, 684.7, 373.5),
+    "GaSb": Binary("GaSb", 6.0959, 4.72e-5,
+                   0.812, 0.417e-3, 140.0,
+                   1.141, 0.475e-3, 94.0,
+                   0.875, 0.597e-3, 140.0,
+                   -0.03, 0.76, 0.039, 13.4, 4.7, 6.0,
+                   -7.5, -0.8, -2.0, 884.2, 402.6),
 }
 
 # Ternary bowing parameters (V01 Tables), keyed by the alloy's two binaries
@@ -170,6 +183,11 @@ BOWING = {
     # [V] Vurgaftman, Meyer & Ram-Mohan, JAP 89, 5815 (2001), Table XIV.
     ("AlAs", "InAs"): {"Eg_G": 0.70, "Eg_X": 0.0, "Eg_L": 0.0, "d_so": 0.15,
                          "m_e": 0.049, "vbo": -0.64, "a_c": -1.4},
+    # [V] V01 Table XXII: spin-orbit 1.2, electron mass 0.035; the older gap bowing 0.67 with no valence bowing.
+    # [E] X and L gap bowing, class value. InAsSb() replaces the gap and valence bowing by newer ones.
+    ("InSb", "InAs"): {"Eg_G": 0.67, "Eg_X": 0.6, "Eg_L": 0.6, "d_so": 1.2, "m_e": 0.035},
+    # [DR] unit Gamma bowing: InAsSb() adds (its gap bowing - 0.67) times this
+    ("InSb", "InAs", "gap"): {"Eg_G": 1.0},
 }
 
 _BOWABLE = ("Eg_G", "Eg_X", "Eg_L", "d_so", "m_e", "vbo", "a_c")
@@ -309,6 +327,21 @@ def InAsP(x_as: float) -> Material:
 
 def AlGaAs(x_al: float) -> Material:
     return ternary("AlAs", "GaAs", x_al, f"Al{x_al:.2f}Ga{1 - x_al:.2f}As")
+
+
+def InAsSb(x_sb: float, T: float = 77.0, gap_bowing: float | None = None,
+           valence_bowing: float | None = None) -> Material:
+    """InAs_1-x Sb_x. Gap bowing 0.938 eV and valence-edge bowing -0.380 eV at low temperature (0.750 and -0.367 eV
+    at room temperature) [V] Webster et al., J. Appl. Phys. 118, 245706 (2015), abstract; the low-temperature pair
+    is used at 200 K and below, the room-temperature pair above [A]. The older table value of V01 is a gap bowing of
+    0.67 eV with no valence bowing; pass gap_bowing and valence_bowing [eV] to use it or another pair."""
+    low = T <= 200.0
+    Cg = (0.938 if low else 0.750) if gap_bowing is None else float(gap_bowing)
+    Cv = (-0.380 if low else -0.367) if valence_bowing is None else float(valence_bowing)
+    m = ternary("InSb", "InAs", x_sb, f"InAs{1 - x_sb:.3f}Sb{x_sb:.3f}")
+    m.bow_terms.append((("InSb", "InAs", "gap"), x_sb, Cg - BOWING[("InSb", "InAs")]["Eg_G"]))
+    m.p["vbo"] -= Cv * x_sb * (1.0 - x_sb)
+    return m
 
 
 def AlInAs(x_al: float = 0.48) -> Material:

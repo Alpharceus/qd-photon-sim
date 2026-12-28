@@ -25,11 +25,13 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from typing import ClassVar
 
 import yaml
 
 from .. import cavity as _cavity
+from .. import disk_levels as _disk_levels
 from .. import dot_levels as _dot_levels
 from .. import linewidth as _linewidth
 from .. import materials as _materials
@@ -163,6 +165,21 @@ _INAS_HELP = {
     "l_xy_nm": _DOT_HELP["l_xy_nm"],
     "l_z_nm": _DOT_HELP["l_z_nm"],
 }
+
+# kinds whose levels can also be calculated (disk_levels): energy-dependent electron mass, four-band holes
+_LEVEL_KINDS = ("ingaasp_inp", "inas_inalas_inp", "inas_inp_solved")
+_LEVEL_ENUMS = (
+    ParamSpec("level_model", "", "one-band", tex=r"\mathrm{levels}", choices=("one-band", "calculated"), tag="A",
+              sweepable=False, source="user choice of the level model [A]",
+              help="one-band: constant electron mass, one-band holes, disk tuned to look like a lens (default). "
+                   "calculated: electron mass that grows with the energy, four-band holes and the strain of a flat disk; "
+                   "line, shells, charging energies and the size solved for the wavelength all come from this "
+                   "calculation."),
+    ParamSpec("line_electrons", "", "auto", tex=r"N_{\mathrm{line}}", choices=("auto", "0", "2", "6"), tag="A",
+              sweepable=False, source="user choice of the electrons present at the line [A]",
+              help="Electrons the dot keeps when its line is calculated (calculated levels only). 0 = the neutral pair. "
+                   "auto: 6 in InAlAs, 2 in InP."),
+)
 
 # EmitterModel field -> contributing parameter names (for EmitterModel.inputs)
 _INPUT_FIELDS = {
@@ -360,6 +377,8 @@ class SolvedDotMaterial(DataMaterial):
                 raise ValueError(f"{self.kind}: {name} must be > 0, got {v}")
         if not T_des >= 0.0:
             raise ValueError(f"{self.kind}: T_design_K must be >= 0, got {T_des}")
+        if _calculated_levels(vals, g):
+            return self._build_calculated(em, g, T, x, h, d, T_des, lam)
         y, lv = _dot_levels.ingaasp_design(x, h, d, T_des if T_des > 0.0 else T, lam)
         E_X = em.E_X_meV
         if T_des > 0.0 and T_des != T:
@@ -375,6 +394,63 @@ class SolvedDotMaterial(DataMaterial):
         inputs = {**em.inputs, "E_X_meV": dot_in, "lambda_nm": dot_in, "solved": dot_in + "+dE_Xminus_meV+E_b_meV",
                   "phonon": em.inputs["phonon"] + "+x_ga+height_nm+diameter_nm+T_design_K+lambda_nm"}
         return replace(em, E_X_meV=E_X, lambda_nm=lam, phonon=phonon, solved=solved, inputs=inputs)
+
+    def _build_calculated(self, em, g, T, x, h, d, T_des, lam):
+        stored = _line_electrons(g, "InP")
+        T0 = T_des if T_des > 0.0 else T
+        y = _disk_levels.design_arsenic("InP", x, h, d, T0, lam, stored)
+        spec = ("InGaAsP", x, y)
+        dk = _disk_levels.disk_dot("InP", spec, h, d, T, stored)
+        strain = _materials.mismatch(_disk_levels.dot_material(spec, T), _materials.binary("InP"), T)
+        text = (f"InGaAsP dot in InP (unmeasured; InGaAsP, not InAs): solved y_as = {y:.4f}, strain "
+                f"{100.0 * strain:.2f} %, calculated levels, line with {dk.stored} stored electrons")
+        dot_in = "+".join(("material.x_ga", "height_nm", "diameter_nm", "T_design_K", "lambda_nm", "level_model",
+                           "line_electrons"))
+        return _with_calculated(em, g, dk, spec, y, strain, "InGaAsP", "InP", text, dot_in,
+                                "+x_ga+height_nm+diameter_nm+T_design_K+lambda_nm+level_model+line_electrons")
+
+
+def _calculated_levels(vals, g) -> bool:
+    """Whether the calculated level model is chosen. The default is looked at untracked, so that it leaves no mark in
+    the provenance of a one-band run."""
+    if str(getattr(vals, "_d", vals).get("level_model", "one-band")) != "calculated":
+        return False
+    return str(g("level_model")) == "calculated"
+
+
+def _line_electrons(g, host: str) -> int:
+    n = str(g("line_electrons"))
+    return (6 if host == "InAlAs" else 2) if n == "auto" else int(n)
+
+
+def _with_calculated(em, g, dk, spec, y_as, strain, dot, host, text, dot_in, phonon_in):
+    """EmitterModel of a dot whose levels come from disk_levels (dk)."""
+    energies, params, error = _calculated_energies(dk, g, f"{dot}/{host}")
+    shells = {"D_e": dk.D_e_meV, "D_e2": dk.D_e2_meV, "D_h": dk.D_h_meV, "D_h2": dk.D_h2_meV}
+    solved = SolvedDot(y_as, strain, energies, params, error, dot=dot, host=host, height_nm=dk.height_nm,
+                       diameter_nm=dk.diameter_nm, shells=shells, text=text, calculated=dk, dot_spec=spec)
+    l_xy, l_z = float(g("l_xy_nm")), float(g("l_z_nm"))
+    phonon = replace(em.phonon, l_xy_nm=l_xy if l_xy > 0.0 else dk.l_xy_nm, l_z_nm=l_z if l_z > 0.0 else dk.l_z_nm)
+    inputs = {**em.inputs, "E_X_meV": dot_in, "lambda_nm": dot_in, "solved": dot_in + "+dE_Xminus_meV+E_b_meV",
+              "phonon": em.inputs["phonon"] + phonon_in}
+    return replace(em, E_X_meV=dk.E_X_meV, lambda_nm=dk.line_nm, phonon=phonon, solved=solved, inputs=inputs)
+
+
+def _calculated_energies(dk, g, name: str) -> tuple:
+    """(energies, DotParams, error) like _turnstile_energies, with the charging energies of disk_levels."""
+    missing = [c for c, gap in (("electron", dk.D_e_meV), ("hole", dk.D_h_meV)) if gap is None]
+    if missing:
+        return {}, None, (f"turnstile: no bound {' or '.join(missing)} p shell in this dot: the shell spacing is "
+                          "undefined (enlarge the dot or enter the energies manually)")
+    levels = SimpleNamespace(p_bound_e=True, p_bound_h=True, rms={"e_r": dk.r_e_nm, "h_r": dk.r_h_nm}, eps_r=12.5,
+                             sp_split_e=dk.D_e_meV, sp_split_h=dk.D_h_meV, dE_e_barrier=dk.B_e_meV,
+                             dE_h_barrier=dk.B_h_meV)
+    params = _turnstile.dot_params_from_levels(levels, dE_Xminus_meV=float(g("dE_Xminus_meV")),
+                                               E_b_meV=float(g("E_b_meV")), name=name)
+    src = "DR: calculated levels of a flat disk, unmeasured dot"
+    tags = {**params.tags, **{n: src for n in ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e", "B_h")}}
+    params = replace(params, U_ee=dk.U_ee_meV, U_hh=dk.U_hh_meV, U_eh=dk.U_eh_meV, tags=tags)
+    return {n: getattr(params, n) for n in ("U_ee", "U_hh", "U_eh", "D_e", "D_h", "B_e", "B_h")}, params, ""
 
 
 def _turnstile_energies(lv, g, name: str) -> tuple:
@@ -409,6 +485,8 @@ class InAsDotMaterial(DataMaterial):
             raise ValueError(f"{self.kind}: diameter_nm must be > 0, got {d}")
         if not T_des >= 0.0:
             raise ValueError(f"{self.kind}: T_design_K must be >= 0, got {T_des}")
+        if _calculated_levels(vals, g):
+            return self._build_calculated(em, g, T, host, h, d, T_des, lam)
         E_X = em.E_X_meV
         if h > 0.0:
             lv = _dot_levels.inas_levels(host, h, d, T)
@@ -437,6 +515,27 @@ class InAsDotMaterial(DataMaterial):
         return replace(em, E_X_meV=E_X, lambda_nm=lam, phonon=phonon, solved=solved, inputs=inputs)
 
 
+    def _build_calculated(self, em, g, T, host, h, d, T_des, lam):
+        stored = _line_electrons(g, host)
+        T0 = T_des if T_des > 0.0 else T
+        entered = h > 0.0
+        if not entered:
+            h = _disk_levels.design_height(host, "InAs", d, T0, lam, stored)
+        dk = _disk_levels.disk_dot(host, "InAs", h, d, T, stored)
+        size = (f"height {h:.2f} nm entered, base {d:g} nm, emission {dk.line_nm:.0f} nm" if entered else
+                f"height {h:.2f} nm solved for {lam:.0f} nm, base {d:g} nm")
+        if not entered and T0 != T:
+            size += f" at {T0:g} K (emission {dk.line_nm:.0f} nm at {T:g} K)"
+        strain = _materials.mismatch(_materials.binary("InAs"), _materials.binary("InP"), T)
+        where = "In0.52Al0.48As on InP" if host == "InAlAs" else "InP"
+        text = (f"InAs dot in {where} (calculated levels: energy-dependent mass, four-band holes; no dot of this design "
+                f"has been measured): {size}, line with {dk.stored} stored electrons, strain {100.0 * strain:.2f} %")
+        dot_in = "+".join(("material.height_nm", "diameter_nm", "T_design_K", "lambda_nm", "level_model",
+                           "line_electrons"))
+        return _with_calculated(em, g, dk, "InAs", 1.0, strain, "InAs", host, text, dot_in,
+                                "+height_nm+diameter_nm+T_design_K+lambda_nm+level_model+line_electrons")
+
+
 def build_entries(path: str = DATA_PATH) -> list:
     """Fresh DataMaterial entries from the yaml (for tests that want a private Registry)."""
     data = load_data(path)
@@ -462,6 +561,8 @@ def build_entries(path: str = DATA_PATH) -> list:
                                   help=p.help + r" inp_wide: the zero-phonon width 0.5 / 1.2 / 2.2 meV at 77 / 100 / 120 K "
                                   r"read from published whole lines of InP-family dots [E], never below lo_phonon.")
                           if p.name == "gamma_T_model" else p for p in enums)
+        if kind in _LEVEL_KINDS:
+            enums = enums + _LEVEL_ENUMS
         specs += [_spec_from_leaf(n, dot[n], helps.get(n)) for n in _DOT_PARAMS
                   if not (host and n == "x_ga")] if dot else []
         cls = InAsDotMaterial if host else SolvedDotMaterial if dot else DataMaterial

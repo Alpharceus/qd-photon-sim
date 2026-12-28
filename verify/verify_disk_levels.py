@@ -1,0 +1,218 @@
+"""Checks of the calculated dot levels (fsim_core/disk_levels.py) and of the switch that uses them.
+
+The expected numbers come from programs written before the module existed (a second one-band program and the four-band
+programs of the design notes), from closed forms (finite well, finite disk) and from the published material tables.
+The values of section 9 were computed with a copy of the simulator taken before the switch was added. Exit 0 iff every
+check passes.
+
+Run:  python verify/verify_disk_levels.py
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from fsim_core import disk_levels as dl                        # noqa: E402
+from fsim_core import dot_levels                               # noqa: E402
+from fsim_core import materials as M                           # noqa: E402
+from fsim_core.compose import engine, ensure_loaded            # noqa: E402
+
+ensure_loaded()
+_N = [0, 0]
+
+
+def check(name, ok, detail=""):
+    _N[0] += 1
+    _N[1] += bool(ok)
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""), flush=True)
+
+
+def near(name, value, expected, tol, unit="meV", detail=""):
+    check(f"{name}: {expected:g} +- {tol:g} {unit}", abs(value - expected) <= tol,
+          f"{value:.2f}" + (f"; {detail}" if detail else ""))
+
+
+# ------------------------------------------------------------------ 1. InAs flat disk in InAlAs, 77 K
+for h, D, sp, sp_tol, pd, line, line_tol in ((4.40, 25.0, 30.0, 5.0, None, 1742.0, 30.0),
+                                             (3.57, 16.0, 57.0, 10.0, 66.0, 1550.0, 25.0)):
+    t = time.time()
+    d = dl.disk_dot("InAlAs", "InAs", h, D, 77.0, 6)
+    seconds = time.time() - t
+    tag = f"1. InAs/InAlAs {h:g} x {D:g} nm"
+    near(f"{tag}, electron s-p", d.D_e_meV, sp, sp_tol)
+    if pd is not None:
+        near(f"{tag}, electron p-d", d.D_e2_meV, pd, 12.0)
+    near(f"{tag}, line with six electrons", d.line_nm, line, line_tol, "nm")
+    check(f"{tag}: one dot takes at most 5 s", seconds <= 5.0, f"{seconds:.2f} s")
+
+U_ee, U_eh, B_e, B_h = 20.0, 17.0, 500.0, 200.0
+expected = {0: -U_eh, 2: U_ee - 2 * U_eh, 6: 3.5 * U_ee - 5 * U_eh}
+got = {n: dl.photon_energy(1500.0, B_e, B_h, U_ee, U_eh, n) - (1500.0 - B_e - B_h) for n in expected}
+check("1. photon energy: neutral - U_eh, two electrons U_ee - 2 U_eh, six 3.5 U_ee - 5 U_eh",
+      all(math.isclose(got[n], expected[n], abs_tol=1e-9) for n in expected), str(got))
+
+# ------------------------------------------------------------------ 2. InAs disk in InP, 16 nm wide
+for h in (3.0, 4.0, 5.5):
+    sp = {const: (dl.electron_level("InP", "InAs", h, 16.0, 77.0, 0, constant_mass=const)[0]
+                  - dl.electron_level("InP", "InAs", h, 16.0, 77.0, 1, constant_mass=const)[0])
+          for const in (False, True)}
+    check(f"2. InAs/InP h = {h:g} nm: s-p between 50 and 75 meV", 50.0 <= sp[False] <= 75.0, f"{sp[False]:.1f}")
+    check(f"2. InAs/InP h = {h:g} nm, constant mass: s-p between 88 and 105 meV", 88.0 <= sp[True] <= 105.0,
+          f"{sp[True]:.1f}")
+
+# ------------------------------------------------------------------ 3. four-band holes
+d = dl.disk_dot("InAlAs", "InAs", 3.57, 16.0, 77.0, 6)
+near("3. 3.57 x 16 nm with six electrons, first hole gap", d.D_h_meV, 38.0, 4.0)
+check("3. F of the ground state is 3/2", d.hole_levels_meV[0] == (0.0, 1.5), str(d.hole_levels_meV[:3]))
+inj = dl.disk_dot("InAlAs", ("InAsSb", 0.24, 0.67, 0.0), 1.4675, 10.0, 77.0, 0)
+near("3. injector InAs0.76Sb0.24 1.4675 x 10 nm, first hole gap", inj.D_h_meV, 44.0, 4.0)
+
+# ------------------------------------------------------------------ 4. strain off, bands apart, very wide disk
+T, h, D = 77.0, 4.0, 400.0
+dot, host = dl.dot_material("InAs", T), dl.host_material("InAlAs")
+ec_dot, ec_host = M.band_edges(dot, T)[1], M.band_edges(host, T)[1]
+well = dot_levels.finite_well_1d(1e3 * (ec_host - ec_dot), h, dot.p["m_e"], host.p["m_e"]).energies_meV[0]
+# the electron's error falls linearly with the z cell (light mass, sharp step): a ten times finer grid here
+depth = dl.electron_level("InAlAs", "InAs", h, D, T, 0, constant_mass=True, strain=False, refine=10)[0]
+near("4. electron of a 400 nm wide disk is the finite well", 1e3 * (ec_host - ec_dot) - depth, well, 1.0)
+V = 1e3 * (dot.p["vbo"] - host.p["vbo"])
+well = dot_levels.finite_well_1d(V, h, M.hh_mass_z(dot), M.hh_mass_z(host)).energies_meV[0]
+depth = dl.hole_states("InAlAs", "InAs", h, D, T, 1.5, 1, strain=False, coupled=False, refine=3)[0][0]
+near("4. heavy hole of a 400 nm wide disk is the finite well", V - depth, well, 1.0)
+
+# ------------------------------------------------------------------ 5. in-plane s-p gap of a disk
+# InAs in InP, no strain, constant mass, 30 nm high (the motion along z is nearly separate), 16 nm wide, barrier of 10 nm
+host = dl.host_material("InP")
+V = 1e3 * (M.band_edges(host, T)[1] - M.band_edges(dot, T)[1])
+E_z = dot_levels.finite_well_1d(V, 30.0, dot.p["m_e"], host.p["m_e"]).energies_meV[0]
+disk = dot_levels.finite_disk_2d(V - E_z, 8.0, dot.p["m_e"], host.p["m_e"])
+sp = [dl.electron_level("InP", "InAs", 30.0, 16.0, T, m, constant_mass=True, strain=False, pad=10.0, extra=16.0)[0]
+      for m in (0, 1)]
+near("5. s-p gap of a disk is the finite disk's", sp[0] - sp[1], disk.E1_meV - disk.E0_meV, 3.0)
+
+# ------------------------------------------------------------------ 6. Kramers partners and the grid
+pairs = [(dl.hole_states("InAlAs", "InAs", 3.57, 16.0, 77.0, F), dl.hole_states("InAlAs", "InAs", 3.57, 16.0, 77.0, -F))
+         for F in (0.5, 1.5, 2.5)]
+worst = max(abs(a[0] - b[0]) for plus, minus in pairs for a, b in zip(plus, minus))
+check("6. +F and -F give the same hole energies within 1e-6 meV", worst < 1e-6, f"{worst:.1e}")
+moved = [abs(dl.electron_level("InAlAs", "InAs", 3.57, 16.0, 77.0, m)[0]
+             - dl.electron_level("InAlAs", "InAs", 3.57, 16.0, 77.0, m, refine=2)[0]) for m in (0, 1, 2)]
+check("6. grid step halved: electron levels move less than 1 meV", max(moved) < 1.0, f"{max(moved):.3f}")
+moved = [abs(a[0] - b[0]) for F in (0.5, 1.5, 2.5) for a, b in
+         zip(dl.hole_states("InAlAs", "InAs", 3.57, 16.0, 77.0, F),
+             dl.hole_states("InAlAs", "InAs", 3.57, 16.0, 77.0, F, refine=2))]
+check("6. grid step halved: hole levels move less than 1 meV", max(moved) < 1.0, f"{max(moved):.3f}")
+
+# ------------------------------------------------------------------ 7. materials
+TABLE = {
+    "InSb": dict(a300=6.4794, da_dT=3.48e-5, Eg_G=0.235, alpha_G=0.32e-3, beta_G=170.0, Eg_X=0.63, Eg_L=0.93,
+                 d_so=0.81, m_e=0.0135, g1=34.8, g2=15.5, g3=16.5, vbo=0.0, a_c=-6.94, a_v=-0.36, b=-2.0, C11=684.7,
+                 C12=373.5),
+    "GaSb": dict(a300=6.0959, da_dT=4.72e-5, Eg_G=0.812, alpha_G=0.417e-3, beta_G=140.0, Eg_X=1.141,
+                 alpha_X=0.475e-3, beta_X=94.0, Eg_L=0.875, alpha_L=0.597e-3, beta_L=140.0, d_so=0.76, m_e=0.039,
+                 g1=13.4, g2=4.7, g3=6.0, vbo=-0.03, a_c=-7.5, a_v=-0.8, b=-2.0, C11=884.2, C12=402.6),
+}
+for name, values in TABLE.items():
+    bad = {k: getattr(M.BINARIES[name], k) for k, v in values.items() if getattr(M.BINARIES[name], k) != v}
+    check(f"7. {name} has the table values", not bad, str(bad))
+hand = 0.089 * 0.235 + 0.911 * 0.417 - 0.089 * 0.911 * 0.938
+gap = M.bandgap(M.InAsSb(0.089, 0.0), 0.0)
+check("7. gap of InAs0.911Sb0.089 at 0 K is the formula by hand", math.isclose(gap, hand, abs_tol=1e-9),
+      f"{gap:.6f} eV, by hand {hand:.6f} eV")
+old = M.bandgap(M.InAsSb(0.089, 0.0, 0.67, 0.0), 0.0)
+check("7. the older bowing can be passed, and the valence edge of the newer one lies 0.380 x (1 - x) higher",
+      math.isclose(old, hand + 0.089 * 0.911 * (0.938 - 0.67), abs_tol=1e-9)
+      and math.isclose(M.InAsSb(0.089).p["vbo"] - M.InAsSb(0.089, 77.0, 0.67, 0.0).p["vbo"], 0.38 * 0.089 * 0.911,
+                       abs_tol=1e-12), f"{old:.6f} eV")
+
+
+# by hand: gap 0.3897 - 0.938 x 0.1275 = 0.2701 eV, spin-orbit 0.300 eV, E_P 21.77 eV, remote part 0.85 x (-4.79)
+# + 0.15 x 0.54 = -3.99, inverse mass -3.99 + 7.257 x (2 / 0.2701 + 1 / 0.5701) = 62.5
+edge = dl._Edge(dl.dot_material(("InAsSb", 0.15), 1.0), 1.0, None)
+near("7. edge mass of InAs0.85Sb0.15 with the measured gap", 1.0 / edge.inverse_z(edge.c), 0.0160, 0.0003, "m0")
+
+# ------------------------------------------------------------------ 8. the switch in the engine
+def plain(v):
+    """A card's spec without the provenance wrappers."""
+    if isinstance(v, dict):
+        return v["value"] if "value" in v and "tag" in v else {k: plain(x) for k, x in v.items()}
+    return v
+
+
+def card(name):
+    path = ROOT / "cards" / "composed" / f"{name}.yaml"
+    return plain(yaml.safe_load(path.read_text(encoding="utf-8"))["design"]["composed"])
+
+
+def strip(v):
+    if isinstance(v, dict):
+        return {k: strip(x) for k, x in v.items() if k != "notes"}
+    if isinstance(v, (list, tuple)):
+        return [strip(x) for x in v]
+    return v
+
+
+# the card with flat disks of 25 nm (emitter) and 15 nm (injector)
+base = card("example-electrical-inas-narrow")
+one_band = engine.evaluate_spec(base)["scalars"]
+note = ("one-hole: the dot levels are taken from a simple model with a fixed electron mass; choose calculated levels "
+        "to test this dot")
+check("8. one-band levels with the one-hole drive: the note says so", note in one_band["notes"])
+calc = copy.deepcopy(base)
+calc["material"]["params"].update(level_model="calculated", height_nm=one_band["onehole"]["height_nm"])
+for T, lo, hi in ((77.0, 0.0, 0.11), (100.0, 0.0, 0.01)):
+    t = time.time()
+    s = engine.evaluate_spec(dict(calc, T_K=T))["scalars"]
+    o = s["onehole"]
+    check(f"8. calculated levels at {T:g} K: photons behind the output between {lo:g} and {hi:g}",
+          lo <= s["B_first_lens"] <= hi,
+          f"{s['B_first_lens']:.4f}; injector charging energy {o['U_hh_injector_meV']:.2f} meV, loading in the gate "
+          f"cycle {o['gate']['loading']:.3f}, {time.time() - t:.1f} s")
+    check(f"8. calculated levels at {T:g} K: the diagnostics and the note are there",
+          math.isclose(o["calculated_line_nm"], s["lambda_nm"], rel_tol=1e-6) and o["sixth_to_seventh_meV"] > 0.0
+          and note not in s["notes"] and any("levels of both dots are calculated" in n for n in s["notes"]),
+          f"line {o['calculated_line_nm']:.1f} nm, sixth to seventh {o['sixth_to_seventh_meV']:.1f} meV, "
+          f"p_target {o['p_target']:.3f}, pair {o['pair_mismatch_meV']:.1f} meV apart")
+
+small = card("example-electrical-inas")
+small["material"] = {"kind": "ingaasp_inp",
+                     "params": {"level_model": "calculated", "diameter_nm": 25.0, "height_nm": 5.0}}
+small["drive"]["params"]["stored"] = "2"
+s = engine.evaluate_spec(small)["scalars"]
+check("8. InGaAsP dot in InP with calculated levels runs in the one-hole drive with two electrons",
+      s["onehole"]["host"] == "InP" and s["onehole"]["stored"] == 2 and s["onehole"]["second_to_third_meV"] > 0.0
+      and math.isfinite(s["B_first_lens"]), f"photons {s['B_first_lens']:.3f}, line {s['lambda_nm']:.0f} nm")
+
+height = dl.design_height("InAlAs", "InAs", 16.0, 77.0, 1550.0, 6)
+line = dl.disk_dot("InAlAs", "InAs", height, 16.0, 77.0, 6).line_nm
+check("8. the designed height gives the target line within 2 nm", abs(line - 1550.0) < 2.0,
+      f"height {height:.3f} nm, line {line:.1f} nm")
+
+s = engine.evaluate_spec(card("example-electrical-ingaasp"))["scalars"]
+check("8. one-way drive: the note on the seventh hole is there",
+      "one-way: the gap that keeps a seventh hole out is assumed; four-band levels of such dots show no gap there"
+      in s["notes"])
+
+# ------------------------------------------------------------------ 9. the defaults are unchanged
+refs = json.loads((ROOT / "verify" / "data" / "disk_levels_refs.json").read_text(encoding="utf-8"))
+for name, expected in refs.items():
+    scalars = engine.evaluate_spec(card(name))["scalars"]
+    got = {k: repr(strip(v)) for k, v in scalars.items() if k != "notes"}
+    bad = [k for k in sorted(set(got) | set(expected)) if got.get(k) != expected.get(k)]
+    check(f"9. {name}: every scalar but the notes is bit-identical to before the switch", not bad,
+          f"{len(got)} scalars" + (f"; differ: {', '.join(bad)}" if bad else ""))
+check("9. six electrical example cards are compared", len(refs) == 6)
+
+print(f"{_N[1]}/{_N[0]} calculated-level checks passed")
+sys.exit(0 if _N[1] == _N[0] else 1)

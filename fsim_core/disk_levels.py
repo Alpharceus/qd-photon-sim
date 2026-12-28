@@ -1,0 +1,612 @@
+"""Calculated levels of one flat disk dot: electrons with a mass that grows with the energy, holes with the axial
+four-band Luttinger-Kohn matrix, strain of a disk (not of a film), and the photon energy and charging energies of the
+same dot. Model calculation on an idealised disk; no dot of these designs has been measured.
+
+Dot: InAs, InAs(x)P, InGaAsP or InAs(1-x)Sb(x). Host (matrix and barrier): InP or In0.52Al0.48As, on InP.
+
+Method [DR]
+  * Grid: finite differences in z with hard walls; orthonormal Bessel functions J_m(k_n r) in a cylinder of radius
+    R + extra, with every operator in weak form. The state of angular number m (electrons) or total angular momentum
+    F (holes) is axially symmetric about the growth axis.
+  * Electrons: one band with the inverse mass of the three-band Kane model at the energy of the state (strained band
+    edges of a spheroid-like island, materials.eshelby_shear_factor), solved self-consistently in the energy. The
+    remote-band part of the inverse mass is fixed so that the unstrained band edge mass is the tabulated one.
+  * Holes: four bands (J = 3/2, 1/2, -1/2, -3/2) with Burt-Foreman operator order, H = [[P+Q, -S, R, 0],
+    [-S+, P-Q, 0, R], [R+, 0, P-Q, S], [0, R+, S+, P+Q]] x hbar^2 / 2 m0, and the strain of a stiffness-matched disk
+    in an isotropic medium (nu = 0.3 class [A]). Component J of the state F carries the angular number F - J. Every
+    hole level is two-fold (F and -F), so each is listed once, with F > 0. F = 1/2 to 7/2 are solved.
+  * Coulomb energies from the root-mean-square in-plane radii of the states (Gaussian orbitals), with a factor 0.9 for
+    the finite thickness [E] and permittivity 12.5 [E].
+
+Photon energy with N electrons present before the recombination of one s electron with the s hole (N = 1 for the
+neutral pair, stored = 0; N = stored for 2 or 6):
+
+    E = E_gap(host) - B_e - B_h + [E_ee(N) - E_ee(N - 1)] - (N_s + 3/4 N_p) U_eh
+
+E_ee(N) is the electron-electron energy of N electrons (s filled first, then p), with the pair factors of the source
+model (s-s 1, s-p 5/8, p-p 5/8, exchange included) and the removed electron taken from the s shell; the final state
+holds no hole, so it has no attraction [DR]. Therefore
+    N = 1:  - U_eh
+    N = 2:  + U_ee - 2 U_eh
+    N = 6:  + 3.5 U_ee - 5 U_eh
+(1 + 4 x 5/8 = 3.5; 2 + 4 x 3/4 = 5: a p electron attracts the s hole with 3/4 of U_eh, equal oscillator orbitals).
+
+Units: energies meV, lengths nm, T kelvin. B_e, B_h are depths below (electrons) and above (holes) the host's band
+edges, positive = bound.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from functools import lru_cache
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as sl
+from scipy.optimize import brentq
+from scipy.special import j0, jv, jn_zeros
+
+from . import materials as M
+
+HC_MEV_NM = 1239841.98                       # h c [meV nm]
+_H2M = 38.09982                              # hbar^2 / 2 m0 [meV nm^2]
+_COULOMB = 1439.96448 / 12.5                 # [E] e^2 / (4 pi eps0 eps_r) [meV nm], eps_r = 12.5
+_THICKNESS = 0.9                             # [E] Coulomb energy of a disk of finite thickness over that of a flat one
+_CELL_NM = 0.22                              # [A] z cell aimed at inside the dot: halving it moves a level < 1 meV
+_MIN_CELLS = 9                               # [A] least number of cells across the dot
+_PAD_NM = 6.0                                # [A] barrier kept above and below the dot before the hard wall
+_EXTRA_NM = 8.0                              # [A] cylinder radius beyond the dot radius
+_NB_HOLE, _NB_ELECTRON = 18, 22              # [A] radial basis functions
+_HOLE_F = (0.5, 1.5, 2.5, 3.5)
+_HOLE_STATES_PER_F = 3
+_HOLE_LEVELS = 8                             # levels kept
+_J4 = (1.5, 0.5, -0.5, -1.5)
+_SURFACE = (0.5, 1.0 / 6, -1.0 / 6, -0.5)    # [DR] weight of the interface term of the operator order, per J
+_PAIR_SS, _PAIR_SP, _PAIR_PP = 1.0, 5 / 8, 5 / 8      # [DR] electron pair factors, as onehole_source
+_HOLE_P = 3 / 4                              # [DR] attraction of the s hole by a p electron over U_eh, equal orbitals
+# E_P, Kane matrix element [eV]; InSb 23.3 and GaSb 27.0 [V] Vurgaftman, Meyer, Ram-Mohan, JAP 89, 5815 (2001); the
+# others are the same compilation's values as used by the source calculation, not re-read [A]
+_EP_EV = {"InAs": 21.5, "InSb": 23.3, "InP": 20.7, "AlAs": 21.1, "GaAs": 28.8, "GaSb": 27.0, "GaP": 31.4}
+COMPOSITION_Y_RANGE = (0.2, 1.0)             # [A] arsenic content searched by design_arsenic, as dot_levels
+HOSTS = ("InP", "InAlAs")                    # InAlAs = In0.52Al0.48As
+DESIGN_HEIGHT_RANGE_NM = (1.5, 9.0)          # [A] heights searched by design_height
+_STORED = (0, 2, 6)
+
+
+# ------------------------------------------------------------------ materials
+def dot_material(dot, T: float = 77.0) -> M.Material:
+    """Material of a dot given as "InAs", ("InAsP", x_as), ("InGaAsP", x_ga, y_as) or
+    ("InAsSb", x_sb[, gap_bowing_eV, valence_bowing_eV])."""
+    if dot == "InAs" or dot == ("InAs",):
+        return M.binary("InAs")
+    kind, *x = dot
+    if kind == "InAsP":
+        return M.InAsP(*x)
+    if kind == "InGaAsP":
+        return M.InGaAsP(*x)
+    if kind == "InAsSb":
+        return M.InAsSb(x[0], T, *x[1:])
+    raise ValueError(f"unknown dot material {dot!r}")
+
+
+def host_material(host: str) -> M.Material:
+    if host not in HOSTS:
+        raise ValueError(f"unknown host {host!r} (allowed: {', '.join(HOSTS)})")
+    return M.binary("InP") if host == "InP" else M.AlInAs(0.48)
+
+
+def _substrate() -> M.Material:
+    return M.binary("InP")
+
+
+def _kane_energy_meV(m: M.Material) -> float:
+    return 1e3 * sum(f * _EP_EV[b] for b, f in m.composition.items()) / sum(m.composition.values())
+
+
+# ------------------------------------------------------------------ grid
+class _Grid:
+    """z cells (the dot faces fall between two nodes) and a radial Bessel basis with `nb` functions per angular number;
+    the radial quadrature is split at the dot radius."""
+
+    def __init__(self, height, radius, nb, refine=1, pad=_PAD_NM, extra=_EXTRA_NM):
+        cells = max(_MIN_CELLS, int(round(height / _CELL_NM)) | 1) * refine
+        self.h = height / cells
+        margin = int(round(pad / self.h))
+        self.nz = cells + 2 * margin
+        self.z = -height / 2 - margin * self.h + (np.arange(self.nz) + 0.5) * self.h
+        self.height, self.rad, self.Rw, self.nb = height, radius, radius + extra, nb
+        x, w = np.polynomial.legendre.leggauss(60)
+        self.r = np.r_[(x + 1) / 2 * radius, radius + (x + 1) / 2 * (self.Rw - radius)]
+        self.w = np.r_[w / 2 * radius, w / 2 * (self.Rw - radius)] * self.r
+        self.inr = self.r < radius
+        self.disk = (np.abs(self.z) < 0.5 * height).astype(float)      # 1 on the z nodes of the dot
+        self._basis = {}
+
+    def basis(self, m):
+        """(k_n, norm, values on the radial nodes (nb, nr)) of angular number m."""
+        m = int(round(m))
+        if m not in self._basis:
+            a = abs(m)
+            k = jn_zeros(a, self.nb) / self.Rw
+            norm = math.sqrt(2.0) / (self.Rw * np.abs(jv(a + 1, k * self.Rw)))
+            sign = (-1.0) ** a if m < 0 else 1.0
+            self._basis[m] = (k, norm, sign * norm[:, None] * jv(a, np.outer(k, self.r)))
+        return self._basis[m]
+
+    def at(self, m, r):
+        k, norm, _ = self.basis(m)
+        a = abs(int(round(m)))
+        return ((-1.0) ** a if m < 0 else 1.0) * norm[:, None] * jv(a, np.outer(k, r))
+
+    def lower(self, m):
+        """f' + m f / r = k J_(m-1)."""
+        k, norm, _ = self.basis(m)
+        return (norm * k)[:, None] * jv(int(round(m)) - 1, np.outer(k, self.r))
+
+    def raised(self, m):
+        """-(f' - m f / r) = k J_(m+1)."""
+        k, norm, _ = self.basis(m)
+        return (norm * k)[:, None] * jv(int(round(m)) + 1, np.outer(k, self.r))
+
+    def overlap(self, a, b, inside):
+        """Radial integral of a_i b_j over the dot radius (inside) or the whole cylinder."""
+        return (a * (self.w * self.inr if inside else self.w)) @ b.T
+
+
+def _flux_z(grid, a):
+    """kz a kz in flux form, hard walls."""
+    h = grid.h
+    mean = 0.5 * (a[:-1] + a[1:]) / h**2
+    diag = np.zeros(grid.nz)
+    diag[:-1] += mean
+    diag[1:] += mean
+    diag[0] += a[0] / h**2
+    diag[-1] += a[-1] / h**2
+    return sp.diags([diag, -mean, -mean], [0, 1, -1])
+
+
+def _d_dz(grid):
+    off = np.ones(grid.nz - 1) / (2 * grid.h)
+    return sp.diags([off, -off], [1, -1])
+
+
+def _potential(grid, V, m):
+    """Matrix of a potential given on the nodes (nr, nz), order (z, radial function)."""
+    f = grid.basis(m)[2]
+    return sp.block_diag([(f * (grid.w * V[:, i])) @ f.T for i in range(grid.nz)])
+
+
+def _lowest(grid, A, k, sigma):
+    """k eigenstates next to sigma, sorted by energy; the matrix is reordered slice by slice so that its factors stay
+    small."""
+    nc = A.shape[0] // (grid.nz * grid.nb)
+    perm = np.arange(nc * grid.nz * grid.nb).reshape(nc, grid.nz, grid.nb).transpose(1, 0, 2).ravel()
+    Q = A[perm][:, perm].tocsc()
+    n = Q.shape[0]
+    lu = sl.splu(Q - sigma * sp.identity(n, format="csc"), permc_spec="NATURAL", diag_pivot_thresh=0.0,
+                 options=dict(SymmetricMode=True))
+    e, v = sl.eigsh(Q, k=k, sigma=sigma, which="LM", tol=1e-10, OPinv=sl.LinearOperator(Q.shape, lu.solve))
+    order = np.argsort(e)
+    u = np.empty_like(v)
+    u[perm] = v
+    return e[order], u[:, order]
+
+
+def _radii(grid, v, ms):
+    """(rms in-plane radius, rms height) of a state whose components have the angular numbers ms."""
+    c = v.reshape(len(ms), grid.nz, grid.nb)
+    density = sum((c[i] @ grid.basis(m)[2]) ** 2 for i, m in enumerate(ms)) * grid.w      # (nz, nr)
+    total = density.sum()
+    r2 = (density.sum(axis=0) * grid.r**2).sum() / total
+    z2 = (density.sum(axis=1) * grid.z**2).sum() / total
+    return math.sqrt(r2), math.sqrt(z2)
+
+
+# ------------------------------------------------------------------ electrons
+def _remote_part(m, T) -> float:
+    """Remote-band part of the inverse mass that gives the tabulated mass at the unstrained band edge [DR]."""
+    ev, ec = (1e3 * x for x in M.band_edges(m, T))
+    gap, dso = ec - ev, 1e3 * m.p["d_so"]
+    return 1 / m.p["m_e"] - _kane_energy_meV(m) / 3 * (2 / gap + 1 / (gap + dso))
+
+
+class _Edge:
+    """Band edges of the dot (strained, meV, common scale) or of the host, and the inverse mass at an energy
+    [DR, Kane]. shear is the share of the biaxial film's shear strain that the dot keeps; None = unstrained."""
+
+    def __init__(self, m, T, shear):
+        ev, ec = (1e3 * x for x in M.band_edges(m, T))
+        dso = 1e3 * m.p["d_so"]
+        self.ep = _kane_energy_meV(m)
+        gap = ec - ev
+        self.remote = 1 / m.p["m_e"] - self.ep / 3 * (2 / gap + 1 / (gap + dso))
+        if set(m.composition) == {"InAs", "InSb"}:
+            # [DR] the tabulated mass of InAsSb belongs to the older gap bowing (0.67 eV); with the measured gap it
+            # would make the electron far too heavy. The remote-band part is averaged over the pure compounds instead
+            self.remote = sum(f * _remote_part(M.binary(b), T) for b, f in m.composition.items())
+        if shear is None:
+            self.c, self.hh, self.lh, self.so = ec, ev, ev, ev - dso
+        else:
+            sub = _substrate()
+            w = M.offsets(m, sub, sub, T, shear_factor=shear).well
+            self.c, self.hh, self.lh = 1e3 * w.E_c, 1e3 * w.E_hh, 1e3 * w.E_lh
+            self.so = 1e3 * (w.E_hh + w.E_lh) / 2 - dso
+
+    def inverse_z(self, E):
+        return self.remote + self.ep * (2 / 3 / (E - self.lh) + 1 / 3 / (E - self.so))
+
+    def inverse_r(self, E):
+        return self.remote + self.ep * (0.5 / (E - self.hh) + 1 / 6 / (E - self.lh) + 1 / 3 / (E - self.so))
+
+
+def electron_level(host, dot, height_nm, diameter_nm, T, m=0, index=0, *, constant_mass=False, strain=True,
+                   refine=1, pad=_PAD_NM, extra=_EXTRA_NM):
+    """(depth below the host's conduction edge [meV], rms in-plane radius, rms height) of the electron level number
+    `index` with angular number m. constant_mass: the tabulated band edge masses at every energy. strain=False: no
+    strain."""
+    R = 0.5 * diameter_nm
+    hm, dm = host_material(host), dot_material(dot, T)
+    shear = M.eshelby_shear_factor(height_nm / R) if strain else None
+    a, b = _Edge(dm, T, shear), _Edge(hm, T, None)
+    grid = _Grid(height_nm, R, _NB_ELECTRON, refine, pad, extra)
+    f = grid.basis(m)[2]
+    q = m * f / grid.r
+    df = grid.lower(m) - q
+
+    def kinetic(inside):
+        return grid.overlap(df, df, inside) + grid.overlap(q, q, inside)
+
+    dk, one = grid.disk, np.ones(grid.nz)
+    identity, inside_z = sp.identity(grid.nz), sp.diags(dk)
+    step = b.c - a.c
+    if step <= 0.0:
+        raise ValueError("the dot does not bind electrons: its conduction edge is not below the host's")
+    E = a.c + 0.35 * step
+    share, before = 0.8, 0.0                    # damping of the energy iteration, halved when it overshoots
+    for _ in range(60):
+        if constant_mass:
+            iz = ir = 1 / dm.p["m_e"]
+            oz = orr = 1 / hm.p["m_e"]
+        else:
+            iz, ir, oz, orr = a.inverse_z(E), a.inverse_r(E), b.inverse_z(E), b.inverse_r(E)
+        A = _H2M * (orr * sp.kron(identity, kinetic(False)) + (ir - orr) * sp.kron(inside_z, kinetic(True))
+                    + oz * sp.kron(_flux_z(grid, one), grid.overlap(f, f, False))
+                    + sp.kron(_flux_z(grid, np.where(dk > 0, iz, oz)) - _flux_z(grid, oz * one),
+                              grid.overlap(f, f, True))) - step * sp.kron(inside_z, grid.overlap(f, f, True))
+        e, v = _lowest(grid, A.tocsc(), index + 1, -step * 1.05)
+        energy = b.c + e[index]
+        miss = energy - E
+        if abs(miss) < 1e-3:
+            break
+        if miss * before < 0.0 and abs(miss) > 0.5 * abs(before):
+            share *= 0.5
+        E, before = E + share * miss, miss
+    else:
+        raise ValueError("the electron level did not converge in the energy")
+    r, z = _radii(grid, v[:, index], [m])
+    return -float(e[index]), r, z
+
+
+# ------------------------------------------------------------------ holes
+def _shear_of_disk(grid):
+    """(e_zz - e_par) of a disk inclusion over the value of a biaxial film inside, on the nodes (nr, nz), for a
+    stiffness-matched isotropic medium [DR]: film 1, sphere 0, outside on the axis of a sphere -(R/z)^3."""
+    q = (np.arange(6000) + 0.5) * 0.02
+    J = j0(np.outer(grid.r, q)) * jv(1, q * grid.rad) * 0.02 * 0.5 * grid.rad
+    Z, h = np.abs(grid.z), 0.5 * grid.height
+    inside = Z < h
+    P = np.where(inside,
+                 -(J @ (np.exp(-np.outer(q, np.abs(h - Z))) + np.exp(-np.outer(q, h + Z)))),
+                 J @ (np.exp(-np.outer(q, np.abs(Z - h))) - np.exp(-np.outer(q, Z + h))))
+    return -1.5 * P - 0.5 * (inside[None] & (grid.r < grid.rad)[:, None])
+
+
+def _cloud(grid, length, kind, height, eps_r=12.5):
+    """Potential energy (meV) of a unit charge in the field of a unit charge cloud at the dot centre, on the nodes
+    (nr, nz): in-plane density exp(-r^2/l^2) (s) or r^2 exp(-r^2/l^2) (p), cos^2 along z over `height`."""
+    x, w = np.polynomial.legendre.leggauss(80)
+    q, wq = (x + 1) / 2 * 8.0 / length, w / 2 * 8.0 / length
+    u = (np.arange(24) + 0.5) / 24 - 0.5
+    wu = np.cos(np.pi * u) ** 2
+    wu /= wu.sum()
+    a = q * q * length * length / 4
+    form = np.exp(-a) * (1.0 if kind == "s" else 1.0 - a)
+    Z = np.exp(-q[:, None, None] * np.abs(grid.z[None, :, None] - u[None, None] * height)) @ wu
+    return 1439.96448 / eps_r * (j0(np.outer(grid.r, q)) * (wq * form)) @ Z
+
+
+def _hole_edges(grid, dm, hm, T, strain):
+    """Heavy and light hole edge energies (nr, nz), meV, positive = towards the gap of the hole (away from binding);
+    zero at the host's unstrained valence edge."""
+    offset = M.offsets(dm, hm, _substrate(), T).well
+    av0 = 1e3 * (dm.p["vbo"] - hm.p["vbo"])
+    av = av0 + (1e3 * (-dm.p["a_v"]) * offset.tr_eps if strain else 0.0)
+    Df = (offset.eps_perp - offset.eps_par) if strain else 0.0
+    dso_d, dso_h = 1e3 * dm.p["d_so"], 1e3 * hm.p["d_so"]
+    inside = grid.inr[:, None] & (grid.disk > 0)[None]
+    G = _shear_of_disk(grid) if strain else np.zeros((grid.r.size, grid.nz))
+    Qi, Qo = 1e3 * dm.p["b"] * Df * G, 1e3 * hm.p["b"] * Df * G
+
+    def light(Q, d):
+        return -d / 2 + Q / 2 + 0.5 * np.sqrt(d * d + 2 * d * Q + 9 * Q * Q)
+
+    VH = np.where(inside, -(av - Qi), Qo)
+    VL = np.where(inside, -(av + light(Qi, dso_d)), -light(Qo, dso_h))
+    return VH, VL
+
+
+def _hole_matrix(grid, F, dm, hm, edges, V, coupled):
+    """Four-band matrix of the state F, order (component, z, radial function)."""
+    VH, VL = edges
+    dk, D = grid.disk, _d_dz(grid)
+    ms = [int(round(F - J)) for J in _J4]
+    out = tuple(hm.p[k] for k in ("g1", "g2", "g3"))
+    ins = tuple(dm.p[k] for k in ("g1", "g2", "g3"))
+
+    def n_minus(g1, g2, g3):
+        return g1 - 2 * g2 + 1.0
+
+    def n_plus(g1, g2, g3):
+        return 6 * g3 - n_minus(g1, g2, g3)
+
+    def n_diff(*g):
+        return n_plus(*g) - n_minus(*g)
+
+    def g_mean(g1, g2, g3):
+        return 0.5 * (g2 + g3)
+
+    def on_z(x):
+        return sp.diags(np.broadcast_to(x, grid.nz).astype(float))
+
+    B = [[None] * 4 for _ in range(4)]
+    for i, m in enumerate(ms):
+        heavy = i in (0, 3)
+        f, lower = grid.basis(m)[2], grid.lower(m)
+        q = m * f / grid.r
+        df = lower - q
+        in_plane = (lambda g: g[0] + g[1]) if heavy else (lambda g: g[0] - g[1])
+        along_z = (lambda g: g[0] - 2 * g[1]) if heavy else (lambda g: g[0] + 2 * g[1])
+        ko, zo = (np.broadcast_to(x, grid.nz).astype(float) for x in (in_plane(out), along_z(out)))
+        ki, zi = in_plane(ins), along_z(ins)
+
+        def kinetic(inside):
+            return grid.overlap(df, df, inside) + grid.overlap(q, q, inside)
+
+        A = _H2M * (sp.kron(on_z(ko), kinetic(False)) + sp.kron(on_z((ki - ko) * dk), kinetic(True))
+                    + sp.kron(_flux_z(grid, zo), grid.overlap(f, f, False))
+                    + sp.kron(_flux_z(grid, np.where(dk > 0, zi, zo)) - _flux_z(grid, zo), grid.overlap(f, f, True)))
+        if coupled:
+            edge = grid.at(m, np.array([grid.rad]))[:, 0]
+            A = A + _H2M * _SURFACE[i] * m * sp.kron(on_z((n_diff(*out) - n_diff(*ins)) * dk), np.outer(edge, edge))
+        U = VH if heavy else VL
+        B[i][i] = A + _potential(grid, U if V is None else U + V, m)
+    if coupled:
+        c = _H2M
+
+        def l_n_d(fun, i, j):
+            L, R, n = grid.raised(ms[i]), grid.basis(ms[j])[2], fun(*out)
+            return (sp.kron(on_z(n) @ D, grid.overlap(L, R, False))
+                    + sp.kron(on_z((fun(*ins) - n) * dk) @ D, grid.overlap(L, R, True)))
+
+        def d_n_l(fun, i, j):
+            L, R, n = grid.basis(ms[i])[2], grid.lower(ms[j]), fun(*out)
+            return (sp.kron(D @ on_z(n), grid.overlap(L, R, False))
+                    + sp.kron(D @ on_z((fun(*ins) - n) * dk), grid.overlap(L, R, True)))
+
+        B[0][1] = c / math.sqrt(3.0) * (l_n_d(n_plus, 0, 1) + d_n_l(n_minus, 0, 1))
+        B[2][3] = -c / math.sqrt(3.0) * (d_n_l(n_plus, 2, 3) + l_n_d(n_minus, 2, 3))
+        B[1][2] = c / 3.0 * (l_n_d(n_diff, 1, 2) - d_n_l(n_diff, 1, 2))
+        for i, j in ((0, 2), (1, 3)):
+            L, R, n = grid.raised(ms[i]), grid.lower(ms[j]), g_mean(*out)
+            B[i][j] = c * math.sqrt(3.0) * (sp.kron(on_z(n), grid.overlap(L, R, False))
+                                            + sp.kron(on_z((g_mean(*ins) - n) * dk), grid.overlap(L, R, True)))
+        for i, j in ((0, 1), (2, 3), (1, 2), (0, 2), (1, 3)):
+            B[j][i] = B[i][j].T
+    return sp.bmat(B, format="csc")
+
+
+def hole_states(host, dot, height_nm, diameter_nm, T, F, count=_HOLE_STATES_PER_F, *, cloud=None, strain=True,
+                coupled=True, refine=1, pad=_PAD_NM, extra=_EXTRA_NM):
+    """[(depth above the host's valence edge [meV], rms in-plane radius, rms height)] of the `count` deepest hole
+    states of angular momentum F (-F gives the same). cloud = (rms in-plane radius of the electrons, number of stored
+    electrons): their field, s shell of two and, with six, a p shell of four. coupled=False: no coupling between the
+    four bands."""
+    R = 0.5 * diameter_nm
+    hm, dm = host_material(host), dot_material(dot, T)
+    grid = _Grid(height_nm, R, _NB_HOLE, refine, pad, extra)
+    V = None
+    if cloud is not None and cloud[1] > 0:
+        length, stored = cloud
+        V = -2 * _cloud(grid, length, "s", height_nm)
+        if stored == 6:
+            V = V - 4 * _cloud(grid, length, "p", height_nm)
+    edges = _hole_edges(grid, dm, hm, T, strain)
+    A = _hole_matrix(grid, F, dm, hm, edges, V, coupled)
+    floor = min(edges[0].min(), edges[1].min()) + (0.0 if V is None else V.min()) - 10.0     # below every state
+    e, v = _lowest(grid, A, count, floor)
+    ms = [int(round(F - J)) for J in _J4]
+    return [(-float(e[k]), *_radii(grid, v[:, k], ms)) for k in range(count)]
+
+
+def hole_levels(host, dot, height_nm, diameter_nm, T, *, cloud=None, refine=1) -> list:
+    """[(depth [meV], F, rms radius, rms height)] of the deepest hole levels, each once per Kramers pair."""
+    out = []
+    for F in _HOLE_F:
+        out += [(B, F, r, z) for B, r, z in
+                hole_states(host, dot, height_nm, diameter_nm, T, F, cloud=cloud, refine=refine)]
+    out.sort(key=lambda s: -s[0])
+    return out[:_HOLE_LEVELS]
+
+
+# ------------------------------------------------------------------ the dot
+@dataclass(frozen=True)
+class DiskDot:
+    """Levels and line of one disk dot; all energies meV, lengths nm."""
+    host: str
+    stored: int
+    height_nm: float
+    diameter_nm: float
+    B_e_meV: float                  # electron s level below the host's conduction edge (0 = not bound)
+    B_h_meV: float                  # deepest hole level above the host's valence edge, without electrons
+    D_e_meV: float | None           # electron s to p; None = no bound p level
+    D_e2_meV: float | None          # electron p to d; None = no bound d level
+    D_2s_meV: float | None          # electron p to the second s level; None = not bound
+    hole_levels_meV: tuple          # ((gap above the ground level, F), ...), with the stored electrons, ground first
+    U_ee_meV: float
+    U_eh_meV: float
+    U_hh_meV: float
+    r_e_nm: float                   # rms in-plane radius, electron s
+    r_h_nm: float                   # rms in-plane radius, hole ground level
+    z_e_nm: float
+    z_h_nm: float
+    line_nm: float
+    E_X_meV: float                  # photon energy with the stored electrons
+
+    @property
+    def D_h_meV(self) -> float | None:
+        return self.hole_levels_meV[1][0] if len(self.hole_levels_meV) > 1 else None
+
+    @property
+    def D_h2_meV(self) -> float | None:
+        """First to third excited level: the first d-like level above the p-like pair."""
+        lv = self.hole_levels_meV
+        return lv[3][0] - lv[1][0] if len(lv) > 3 else None
+
+    @property
+    def D_h_same_F_meV(self) -> float | None:
+        """Gap to the first excited level with the F of the ground level: the level a hop can reach."""
+        ground = self.hole_levels_meV[0][1]
+        return next((gap for gap, F in self.hole_levels_meV[1:] if F == ground), None)
+
+    @property
+    def l_xy_nm(self) -> float:
+        """Gaussian sizes for the phonon form factor, mapped as in dot_levels.levels."""
+        return math.sqrt(0.5 * (self.r_e_nm**2 + self.r_h_nm**2))
+
+    @property
+    def l_z_nm(self) -> float:
+        return math.sqrt(2.0) * math.sqrt(0.5 * (self.z_e_nm**2 + self.z_h_nm**2))
+
+
+def _coulomb(a, b):
+    return _THICKNESS * _COULOMB * math.sqrt(math.pi / (a * a + b * b))
+
+
+def electron_pair_energy(N: int) -> float:
+    """Electron-electron energy of N electrons in units of U_ee, s filled first, then p."""
+    ns, np_ = min(N, 2), max(N - 2, 0)
+    return _PAIR_SS * ns * (ns - 1) / 2 + _PAIR_SP * ns * np_ + _PAIR_PP * np_ * (np_ - 1) / 2
+
+
+def photon_energy(E_gap, B_e, B_h, U_ee, U_eh, stored) -> float:
+    """Photon energy (formula of the module docstring): an s electron and the s hole recombine."""
+    N = max(int(stored), 1)
+    ns, np_ = min(N, 2), max(N - 2, 0)
+    ee = U_ee * (_PAIR_SS * (ns - 1) + _PAIR_SP * np_)    # E_ee(N) - E_ee(N - 1), an s electron removed
+    return E_gap - B_e - B_h + ee - (ns + _HOLE_P * np_) * U_eh
+
+
+def _rounded(dot):
+    return dot if isinstance(dot, str) else (dot[0], *(None if x is None else round(float(x), 5) for x in dot[1:]))
+
+
+def _check(height_nm, diameter_nm, T, stored):
+    if not (height_nm > 0.0 and diameter_nm > 0.0 and T > 0.0):
+        raise ValueError("the dot needs height, diameter and temperature above 0")
+    if stored not in _STORED:
+        raise ValueError(f"stored must be one of {_STORED}, got {stored}")
+
+
+@lru_cache(maxsize=4096)
+def _electron_s(host, dot, h, D, T):
+    return electron_level(host, dot, h, D, T)
+
+
+@lru_cache(maxsize=4096)
+def _ground_hole(host, dot, h, D, T):
+    """(depth, rms radius, rms height) of the deepest hole level without electrons; F = 1/2 and 3/2 are the
+    candidates."""
+    return max(hole_states(host, dot, h, D, T, F, count=1)[0] for F in (0.5, 1.5))
+
+
+def _line(host, dot, h, D, T, stored):
+    """(photon energy, B_e, electron radii, hole (depth, radii), U_ee, U_eh, U_hh)."""
+    B_e, r_e, z_e = _electron_s(host, dot, h, D, T)
+    B_h, r_h, z_h = _ground_hole(host, dot, h, D, T)
+    U_ee, U_eh, U_hh = _coulomb(r_e, r_e), _coulomb(r_e, r_h), _coulomb(r_h, r_h)
+    E_gap = 1e3 * M.bandgap(host_material(host), T)
+    E = photon_energy(E_gap, max(B_e, 0.0), B_h, U_ee, U_eh, stored)
+    return E, max(B_e, 0.0), r_e, z_e, B_h, r_h, z_h, U_ee, U_eh, U_hh
+
+
+@lru_cache(maxsize=1024)
+def _disk_dot(host, dot, h, D, T, stored) -> DiskDot:
+    E, B_e, r_e, z_e, B_h, r_h, z_h, U_ee, U_eh, U_hh = _line(host, dot, h, D, T, stored)
+    if not B_h > 0.0:
+        raise ValueError("the dot does not bind a hole")
+
+    def depth(m, index):
+        return electron_level(host, dot, h, D, T, m, index)[0]
+
+    p, d, s2 = depth(1, 0), depth(2, 0), depth(0, 1)
+    D_e = B_e - p if p > 0.0 and B_e > 0.0 else None
+    holes = [s for s in hole_levels(host, dot, h, D, T, cloud=(r_e, stored) if stored else None) if s[0] > 0.0]
+    if not holes:
+        raise ValueError("the dot does not bind a hole next to its stored electrons")
+    levels = tuple((holes[0][0] - s[0], s[1]) for s in holes)
+    return DiskDot(host=host, stored=stored, height_nm=h, diameter_nm=D, B_e_meV=B_e, B_h_meV=B_h, D_e_meV=D_e,
+                   D_e2_meV=p - d if D_e is not None and d > 0.0 else None,
+                   D_2s_meV=p - s2 if D_e is not None and s2 > 0.0 else None, hole_levels_meV=levels,
+                   U_ee_meV=U_ee, U_eh_meV=U_eh, U_hh_meV=U_hh, r_e_nm=r_e, r_h_nm=r_h, z_e_nm=z_e, z_h_nm=z_h,
+                   line_nm=HC_MEV_NM / E, E_X_meV=E)
+
+
+def disk_dot(host: str, dot, height_nm: float, diameter_nm: float, T: float, stored: int = 0) -> DiskDot:
+    """Levels and line of a disk dot with `stored` electrons (0, 2 or 6). Cached on rounded inputs."""
+    _check(height_nm, diameter_nm, T, stored)
+    return _disk_dot(host, _rounded(dot), round(float(height_nm), 4), round(float(diameter_nm), 4),
+                     round(float(T), 2), int(stored))
+
+
+@lru_cache(maxsize=1024)
+def _design(host, dot, D, T, target_nm, stored) -> float:
+    def miss(h):
+        return HC_MEV_NM / _line(host, dot, round(h, 4), D, T, stored)[0] - target_nm
+
+    lo, hi = DESIGN_HEIGHT_RANGE_NM
+    f_lo, f_hi = miss(lo), miss(hi)
+    if f_lo > 0.0 or f_hi < 0.0:
+        raise ValueError(f"no design: base {D:g} nm at {T:g} K cannot emit at {target_nm:g} nm (height {lo:g} to "
+                         f"{hi:g} nm covers {f_lo + target_nm:.0f} to {f_hi + target_nm:.0f} nm)")
+    return float(brentq(miss, lo, hi, xtol=2e-3))
+
+
+def design_height(host: str, dot, D: float, T: float, target_nm: float, stored: int = 0) -> float:
+    """Height [nm] at which the disk of diameter D emits at target_nm with `stored` electrons."""
+    _check(1.0, D, T, stored)
+    if not target_nm > 0.0:
+        raise ValueError("target_nm must be above 0")
+    return _design(host, _rounded(dot), round(float(D), 4), round(float(T), 2), float(target_nm), int(stored))
+
+
+@lru_cache(maxsize=1024)
+def _design_arsenic(host, x_ga, h, D, T, target_nm, stored) -> float:
+    def miss(y):
+        return HC_MEV_NM / _line(host, ("InGaAsP", x_ga, round(y, 5)), h, D, T, stored)[0] - target_nm
+
+    lo, hi = COMPOSITION_Y_RANGE
+    f_lo, f_hi = miss(lo), miss(hi)
+    if f_lo > 0.0 or f_hi < 0.0:
+        raise ValueError(f"no design: InGaAsP disk {h:g} x {D:g} nm cannot emit at {target_nm:g} nm (arsenic {lo:g} "
+                         f"to {hi:g} covers {f_lo + target_nm:.0f} to {f_hi + target_nm:.0f} nm)")
+    return float(brentq(miss, lo, hi, xtol=2e-5))
+
+
+def design_arsenic(host: str, x_ga: float, height_nm: float, D: float, T: float, target_nm: float,
+                   stored: int = 0) -> float:
+    """Arsenic content of an InGaAsP disk of the given size that emits at target_nm with `stored` electrons."""
+    _check(height_nm, D, T, stored)
+    if not target_nm > 0.0:
+        raise ValueError("target_nm must be above 0")
+    return _design_arsenic(host, round(float(x_ga), 5), round(float(height_nm), 4), round(float(D), 4),
+                           round(float(T), 2), float(target_nm), int(stored))

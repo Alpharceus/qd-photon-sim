@@ -89,12 +89,15 @@ class StoredDot:
     U_eh_meV: float
     U_hh_meV: float
     d_places: int = 4
+    hole_levels_meV: tuple = ()         # gaps of all higher hole levels, once per Kramers pair (empty: p and d shells)
 
     def __post_init__(self):
         _one_of("stored", self.stored, (2, 6))
         _one_of("d_places", self.d_places, (4, 6))
         for name in ("D_e_meV", "D_e2_meV", "D_h_meV", "D_h2_meV", "U_ee_meV", "U_eh_meV", "U_hh_meV"):
             _positive(name, getattr(self, name))
+        for gap in self.hole_levels_meV:
+            _positive("hole_levels_meV", gap)
 
 
 @dataclass(frozen=True)
@@ -267,7 +270,10 @@ class _Model:
                         continue
                     W[base + j, base + i] += rate
                     W[base + i, base + j] += rate * mult(c) / mult(v) * math.exp(-(E[i] - E[j]) / kT)
-        up = (2 * math.exp(-dot.D_h_meV / kT) + 3 * math.exp(-(dot.D_h_meV + dot.D_h2_meV) / kT)) / contact.hole_relax_ps
+        if dot.hole_levels_meV:                 # the exact sum over the levels, each one Kramers pair like the ground
+            up = sum(math.exp(-gap / kT) for gap in dot.hole_levels_meV) / contact.hole_relax_ps
+        else:
+            up = (2 * math.exp(-dot.D_h_meV / kT) + 3 * math.exp(-(dot.D_h_meV + dot.D_h2_meV) / kT)) / contact.hole_relax_ps
         for i in range(nc):
             W[_X * nc + i, _S * nc + i] += up
             W[_S * nc + i, _X * nc + i] += 1.0 / contact.hole_relax_ps

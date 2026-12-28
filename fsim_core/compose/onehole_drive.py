@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 
 from scipy.optimize import brentq
 
+from .. import disk_levels
 from .. import dot_levels
 from .. import gate_clock as gc
 from .. import injector_reservoir as ir
@@ -32,6 +33,7 @@ from .. import pair_alignment as pa
 from .. import swept_cavity as sc
 from .. import turnstile as ts
 from ..lindblad import HBAR_MEV_NS
+from .. import materials as material_mod
 from . import materials, turnstile_drive
 from .params import ParamSpec
 from .registry import Solver
@@ -69,7 +71,7 @@ _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm",
                 "escape_per_ns", "off_line_life_ns", "layer_sink", "seventh_meV", "wait_depth_meV", "jitter_ps",
                 "open_gain_meV", "open_ps", "close_ps", "removal_gain_meV", "donors_cm2", "dipole_nm",
                 "electron_leak_per_ns", "gate_donors_cm2", "electron_lever",
-                "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2")
+                "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2", "injector_sb")
 _GATE_DEFAULTS = {          # used only with gate = "real"
     "gate": ("ideal", "A", "the gate assumed by the one-hole source model [A]"),
     "fill_ps": (1300.0, "A", "clock found with the cycle calculation at 77 K [A]"),
@@ -108,6 +110,8 @@ def params() -> list:
            "38 nm dot does neither.", lo=10.0, hi=40.0),
         _P("injector_height_nm", "nm", 2.5, r"h_{\mathrm A}", "Height of the injector dot. It must be clearly flatter than the optical dot, or electrons enter it.", lo=1.0,
            hi=6.0),
+        _P("injector_sb", "1", 0.0, r"x_{\mathrm{Sb}}",
+           "Antimony share of the injector dot, InAs(1-x)Sb(x). Used only with calculated levels.", lo=0.0, hi=0.4),
         _P("hop_ps", "ps", 5.0, r"\tau_{\mathrm{hop}}",
            "Time of the hole's hop from the injector in resonance. The barrier thickness that gives it is computed.",
            lo=0.5, hi=200.0, scale="log"),
@@ -207,9 +211,13 @@ def params() -> list:
     ]
 
 
-def plan_inputs(g) -> dict:
-    """Raw one-hole parameters read through the drive's getter `g`."""
-    return {n: g(n) for n in _PARAM_NAMES}
+def plan_inputs(g, vals=None) -> dict:
+    """Raw one-hole parameters read through the drive's getter `g`. injector_sb acts only with calculated levels: at its
+    default 0 it is not read (vals: the drive's values), so that it leaves no mark in the provenance."""
+    sb = getattr(vals, "_d", vals or {}).get("injector_sb", 0.0)
+    out = {n: g(n) for n in _PARAM_NAMES if n != "injector_sb"}
+    out["injector_sb"] = g("injector_sb") if sb else 0.0
+    return out
 
 
 # ------------------------------------------------------------------ geometry
@@ -248,6 +256,8 @@ class Geometry:
     U_eh_injector: float
     injector_margin0_meV: float         # electron margin of the injector before the Fermi offset is taken off
     line: osm.HopRates
+    hop_gap_B_meV: float | None = None  # first hole level of B with the F of its ground level (calculated levels)
+    calculated_line_nm: float | None = None  # B with its stored electrons (calculated levels)
 
 
 def _barrier(t_meV, height, depth, m_dot, m_matrix):
@@ -289,24 +299,61 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
 
     host = solved.host
     h_B, h_A, d_A = float(solved.height_nm), float(p["injector_height_nm"]), float(p["injector_diameter_nm"])
-    try:
-        la = dot_levels.inas_levels(host, h_A, d_A, T)
-        pa = ts.dot_params_from_levels(la)
-        ga = dot_levels.shell_gaps(la)
-    except ValueError as exc:
-        _refuse(f"the levels of the injector dot cannot be solved: {exc}")
+    calculated = solved.calculated is not None
+    stored_B = int(p["stored"])
+    hole_levels, hop_gap_B, line_nm = (), None, None
+    if calculated:
+        # [DR] both dots from the calculated levels: no lens correction, no factor on the hole gaps
+        sb = float(p["injector_sb"])
+        try:
+            dk = disk_levels.disk_dot(host, solved.dot_spec, h_B, float(solved.diameter_nm), T, stored_B)
+            inj = disk_levels.disk_dot(host, ("InAsSb", sb) if sb > 0.0 else "InAs", h_A, d_A, T, 0)
+        except ValueError as exc:
+            _refuse(f"the levels of the two dots cannot be solved: {exc}")
+        if dk.D_h_meV is None or dk.D_h2_meV is None or inj.D_h_meV is None:
+            _refuse("a dot has too few bound hole levels")
+        if dk.D_e_meV is None or dk.D_e2_meV is None:
+            _refuse("the dot has no bound p or d shell for electrons")
+        E = {**E, "B_e": dk.B_e_meV, "B_h": dk.B_h_meV}
+        gaps = {"D_e": dk.D_e_meV, "D_e2": dk.D_e2_meV}
+        U = {"U_ee": dk.U_ee_meV, "U_eh": dk.U_eh_meV, "U_hh": dk.U_hh_meV}
+        U_hh_A, U_eh_A = inj.U_hh_meV, inj.U_eh_meV
+        D_h, D_h2 = dk.D_h_meV, dk.D_h2_meV
+        D_h_A = inj.D_h_meV
+        D_h2_A = inj.D_h2_meV if inj.D_h2_meV is not None else 1.2 * inj.D_h_meV                # [E]
+        hole_levels = tuple(gap for gap, _ in dk.hole_levels_meV[1:])
+        hop_gap_B = dk.D_h_same_F_meV if dk.D_h_same_F_meV is not None else hole_levels[-1]
+        line_nm = dk.line_nm
+        material_A = disk_levels.dot_material(("InAsSb", sb) if sb > 0.0 else "InAs", T)
+        matrix = disk_levels.host_material(host)
+        masses = material_mod.hh_mass_z(material_A), material_mod.hh_mass_z(matrix)
+        B_h_A, B_e_A = inj.B_h_meV, inj.B_e_meV
+        # [DR, A] lateral confinement energy of a Gaussian hole orbital of the calculated rms radius
+        g1_A, g2_A = material_A.p["g1"], material_A.p["g2"]
+        E_h_r = 2.0 * 38.09982 * (g1_A + g2_A) / inj.r_h_nm**2
+    else:
+        try:
+            la = dot_levels.inas_levels(host, h_A, d_A, T)
+            pa = ts.dot_params_from_levels(la)
+            ga = dot_levels.shell_gaps(la)
+        except ValueError as exc:
+            _refuse(f"the levels of the injector dot cannot be solved: {exc}")
 
-    s, f = float(p["lens_share"]), float(p["hole_gap_factor"])
-    U = {n: E[n] * (1.0 + k * s) for n, k in _LENS.items()}
-    U_hh_A = pa.U_hh * (1.0 + _LENS["U_hh"] * s)
-    D_h2_A = ga["D_h2"] if ga["D_h2"] is not None else 1.2 * ga["D_h"]           # [E]
+        s, f = float(p["lens_share"]), float(p["hole_gap_factor"])
+        U = {n: E[n] * (1.0 + k * s) for n, k in _LENS.items()}
+        U_hh_A = pa.U_hh * (1.0 + _LENS["U_hh"] * s)
+        U_eh_A = pa.U_eh * (1.0 + _LENS["U_eh"] * s)
+        D_h, D_h2 = f * gaps["D_h"], f * gaps["D_h2"]
+        D_h_A = f * ga["D_h"]
+        D_h2_A = f * (ga["D_h2"] if ga["D_h2"] is not None else 1.2 * ga["D_h"])                 # [E]
+        masses = la.masses["m_hz_dot"], la.masses["m_hz_matrix"]
+        B_h_A, B_e_A, E_h_r = pa.B_h, pa.B_e, la.E_h_r
     stored, n = int(p["stored"]), 2 if p["holes"] == "two" else 1
     hop_ps = float(p["hop_ps"])
     linewidth_ueV = _HBAR_UEV_NS * float(rt.gamma_star_ns)
 
     height = 0.5 * (h_A + h_B)
-    depth = 0.5 * (pa.B_h + E["B_h"])
-    masses = la.masses["m_hz_dot"], la.masses["m_hz_matrix"]
+    depth = 0.5 * (B_h_A + E["B_h"])
     try:
         b = _B_START_NM
         for _ in range(4):                  # the line depends on the centre distance, which depends on the barrier
@@ -318,13 +365,14 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
                 _refuse(f"no barrier between {_B_RANGE_NM[0]:g} and {_B_RANGE_NM[1]:g} nm gives a hop of "
                         f"{hop_ps:g} ps")
         deep = _barrier(t, height, depth + _DEEPER_MEV, *masses)
-        t_p = (t * osm.tunnel_coupling_meV(height, b, max(depth - f * ga["D_h"], 1.0), *masses)
+        t_p = (t * osm.tunnel_coupling_meV(height, b, max(depth - D_h_A, 1.0), *masses)
                / osm.tunnel_coupling_meV(height, b, depth, *masses))
         monolayer = (osm.tunnel_coupling_meV(height, b, depth, *masses)
                      / osm.tunnel_coupling_meV(height, b + _MONOLAYER_NM, depth, *masses)) ** 2
         width = _half_width(line, 1.0) + _half_width(line, -1.0)
-        dot = oh.StoredDot(stored=stored, D_e_meV=gaps["D_e"], D_e2_meV=gaps["D_e2"], D_h_meV=f * gaps["D_h"],
-                           D_h2_meV=f * gaps["D_h2"], U_ee_meV=U["U_ee"], U_eh_meV=U["U_eh"], U_hh_meV=U["U_hh"])
+        dot = oh.StoredDot(stored=stored, D_e_meV=gaps["D_e"], D_e2_meV=gaps["D_e2"], D_h_meV=D_h,
+                           D_h2_meV=D_h2, U_ee_meV=U["U_ee"], U_eh_meV=U["U_eh"], U_hh_meV=U["U_hh"],
+                           hole_levels_meV=hole_levels)
         V_hh = oh.pair_energy(U_hh_A, U["U_hh"], distance)
         attraction = oh.attraction(dot, distance, U_hh_A)
     except ValueError as exc:
@@ -335,23 +383,23 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
     room = (E["B_e"] - gaps["D_e"] - 25.0 / 8.0 * U["U_ee"]) if stored == 6 else E["B_e"] - U["U_ee"]     # [DR]
     # [DR] the resonance of the hole hop fixes how far the injector is shifted against the dot; an electron entering A
     # feels the last prepared holes and the charge of the dot
-    U_eh_A = pa.U_eh * (1.0 + _LENS["U_eh"] * s)
     if stored == 6:
         V_last, mu_N = attraction[1], gaps["D_e"] + 25.0 / 8.0 * U["U_ee"]
         W = 2.0 * U["U_eh"] + 4.0 * oh._attraction_B(dot)[1]
     else:
         V_last, mu_N = attraction[0], U["U_ee"]
         W = 2.0 * U["U_eh"]
-    margin0 = (E["B_e"] + E["B_h"]) - (pa.B_e + pa.B_h) + (n - 1) * L1 + W - n * (U_eh_A - V_last) - mu_N
+    margin0 = (E["B_e"] + E["B_h"]) - (B_e_A + B_h_A) + (n - 1) * L1 + W - n * (U_eh_A - V_last) - mu_N
     return Geometry(
         host=host, height_nm=h_B, diameter_nm=float(solved.diameter_nm), injector_height_nm=h_A,
         injector_diameter_nm=d_A, barrier_nm=b, barrier_deep_nm=float("nan") if deep is None else deep,
         monolayer_factor=float(monolayer), tunnel_ueV=1000.0 * t, hop_width_meV=width, distance_nm=distance, holes=n,
         tunnel_p_ueV=1000.0 * t_p,
         U_hh_injector=U_hh_A, V_hh=V_hh, L1=L1, L2=L1 + U["U_hh"] - V_hh, attraction=attraction, dot=dot,
-        hole_gaps_injector=(f * ga["D_h"], f * D_h2_A), injector_B_h=float(pa.B_h),
-        injector_lateral_h=float(la.E_h_r), last_electron_room_meV=float(room),
-        U_eh_injector=U_eh_A, injector_margin0_meV=float(margin0), line=line)
+        hole_gaps_injector=(D_h_A, D_h2_A), injector_B_h=float(B_h_A),
+        injector_lateral_h=float(E_h_r), last_electron_room_meV=float(room),
+        U_eh_injector=U_eh_A, injector_margin0_meV=float(margin0), line=line, hop_gap_B_meV=hop_gap_B,
+        calculated_line_nm=line_nm)
 
 
 # ------------------------------------------------------------------ resolve
@@ -403,9 +451,10 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
     sink = gc.sink_density(cloud, height, layers, T, float(p["layer_sink"]))
     density, mass = gc.WELL_HOLES[:2]
     V, pull = g.attraction, oh._attraction_B(dot)
+    gap_B = dot.D_h_meV if g.hop_gap_B_meV is None else g.hop_gap_B_meV
     dots = gc.Dots(
-        carriers=g.holes, U_A_meV=g.U_hh_injector, gap_A_meV=g.hole_gaps_injector[0], gap_B_meV=dot.D_h_meV,
-        dgap_meV=g.hole_gaps_injector[0] - dot.D_h_meV, U_BB_meV=dot.U_hh_meV, V_AB_meV=g.V_hh,
+        carriers=g.holes, U_A_meV=g.U_hh_injector, gap_A_meV=g.hole_gaps_injector[0], gap_B_meV=gap_B,
+        dgap_meV=g.hole_gaps_injector[0] - gap_B, U_BB_meV=dot.U_hh_meV, V_AB_meV=g.V_hh,
         tunnel_meV=g.tunnel_ueV * 1e-3, tunnel_p_meV=g.tunnel_p_ueV * 1e-3,
         line=gc.hole_line(T, width_ueV, float(p["extra_width_meV"]), d, sink),
         optical=osm.hop_rates(em.phonon, T, width_ueV, 0.1, 5.0, phonon_factor=1.0),
@@ -655,6 +704,17 @@ class OneHoleSolver(Solver):
                 how = "there is no removal (removal_ps = 0)"
             notes.append(f"one-hole: real gate: {how}; a hole is left in the dot at the end of the cycle with a chance "
                          f"of {release.hole_left:.2g}")
+        calc = em.solved.calculated
+        if calc is None:
+            notes.append("one-hole: the dot levels are taken from a simple model with a fixed electron mass; choose "
+                         "calculated levels to test this dot")
+        else:
+            notes.append(f"one-hole: the levels of both dots are calculated (electron mass that grows with the energy, "
+                         f"four-band holes); the lens share and the factor on the hole gaps are not used. The line of "
+                         f"the dot with {dot.stored} stored electrons is at {g.calculated_line_nm:.0f} nm")
+            if calc.stored != dot.stored:
+                notes.append(f"one-hole: the emitter's line was calculated with {calc.stored} stored electrons, the "
+                             f"drive keeps {dot.stored}; set the electrons of the line to match")
         if g.host == "InAlAs":
             notes.append("one-hole: the injector must lie under the dot. On InP(001) wafers InAs layers separated by "
                          "InAlAs have grown staggered instead of above each other (Li et al., Appl. Phys. Lett. 80, "
@@ -819,6 +879,9 @@ class OneHoleSolver(Solver):
                 info["gate"]["layer_rc_ps"] = gc.gate_time_ps(open_gain, g.distance_nm, donors, gate_donors)
             info.update(pair_mismatch_meV=align.mismatch_meV, pair_needed_field_kVcm=align.needed_field_kVcm,
                         pair_needed_sheet_cm2=align.needed_sheet_cm2)
+        if calc is not None:
+            info["calculated_line_nm"] = g.calculated_line_nm
+            info["sixth_to_seventh_meV" if dot.stored == 6 else "second_to_third_meV"] = res.window_meV
         extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,
                  "phonon_note": f"phonons: inside the solver they weaken the dot-cavity coupling (factor {z:.2f} on its "
                                 "square) and shape the resonance of the hop; no separate HOM or efficiency factor is "

@@ -46,6 +46,8 @@ class SolvedDot:
     diameter_nm: Optional[float] = None
     shells: dict = field(default_factory=dict)   # D_e, D_e2, D_h, D_h2 [meV] (dot_levels.shell_gaps)
     text: str = ""                   # one sentence for the notes
+    calculated: Any = None           # disk_levels.DiskDot of the calculated level model; None = one-band
+    dot_spec: Any = "InAs"           # dot material as disk_levels takes it (calculated level model)
 
 
 def dot_height_nm(em: "EmitterModel", vals) -> Optional[float]:

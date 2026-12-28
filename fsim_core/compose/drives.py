@@ -810,7 +810,7 @@ ELECTRICAL_ONE_WAY = PlannedDrive(
 def _plan_one_hole(self, vals, em, rt):
     """Only raw parameters: onehole_drive.resolve (engine._prepare) builds the dot pair and the cavity numbers."""
     g = _getter(self, vals)
-    inputs = {"mechanism": onehole_drive.MECHANISM, "onehole": onehole_drive.plan_inputs(g)}
+    inputs = {"mechanism": onehole_drive.MECHANISM, "onehole": onehole_drive.plan_inputs(g, vals)}
     return DrivePlan(family="electrical", timing="pulsed", f_rep_MHz=_positive("f_rep_MHz", g("f_rep_MHz")), target="X",
                      interface=None, inputs=_detector_inputs(g, inputs))
 

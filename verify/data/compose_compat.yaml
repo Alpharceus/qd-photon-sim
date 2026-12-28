@@ -196,8 +196,13 @@ dead_control:
     drive.electrical_one_way.well_density_cm2: {drive.reservoir: one_voltage}
     drive.electrical_one_way.offset_meV: {drive.reservoir: one_voltage}
     # hole excitation in the dot, refill of the injector and the hop of its second hole are frozen out at the matrix's 4.2 K
-    drive.electrical_one_hole.hole_gap_factor: {T_K: 77.0}
-    drive.electrical_one_hole.lens_share: {T_K: 77.0}
+    # the lens share and the hole gap factor act only with one-band levels, the antimony share only with calculated ones
+    drive.electrical_one_hole.hole_gap_factor: {T_K: 77.0, material.level_model: one-band}
+    drive.electrical_one_hole.lens_share: {T_K: 77.0, material.level_model: one-band}
+    drive.electrical_one_hole.injector_sb: {T_K: 77.0, material.level_model: calculated}
+    material.inas_inalas_inp.line_electrons: {material.level_model: calculated}
+    material.inas_inp_solved.line_electrons: {material.level_model: calculated}
+    material.ingaasp_inp.line_electrons: {material.level_model: calculated}
     # both act only once the output has closed again, and by default it stays open until the end of the cycle (open_ps = 0)
     drive.electrical_one_hole.close_ps: {drive.gate: real, drive.open_ps: 100.0}
     drive.electrical_one_hole.removal_gain_meV: {drive.gate: real, drive.open_ps: 100.0}

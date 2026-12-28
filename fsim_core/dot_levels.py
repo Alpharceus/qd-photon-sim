@@ -104,7 +104,8 @@ HC_EV_NM = 1239.84198     # h c [eV nm]
 # InP 12.5, GaAs 12.9, GaP 11.1, InAs 15.15 [DR]; AlAs 10.06, AlP 9.8 [E].
 # Alloys: linear in the binary fractions (Material.composition).
 EPS_R_BINARY = {"InP": 12.5, "GaAs": 12.9, "GaP": 11.1, "InAs": 15.15,
-                "AlAs": 10.06, "AlP": 9.8}
+                "AlAs": 10.06, "AlP": 9.8,
+                "InSb": 16.8, "GaSb": 15.7}      # [E] InSb, GaSb
 
 
 def eps_r_static(m: M.Material) -> float:

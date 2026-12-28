@@ -673,6 +673,7 @@ class OneWaySolver(Solver):
             "the photon g2 is lower",
             f"one-way: hole number probabilities P(5) = {p_h[5]:.3f}, P(6) = {p_h[6]:.3f}, P(7) = {p_h[7]:.3f}",
             f"one-way: photons are counted until {res.cycle_ps:.4g} ps after the start of the clock",
+            "one-way: the gap that keeps a seventh hole out is assumed; four-band levels of such dots show no gap there",
         ] + list(r["notes"]) + [f"one-way: {n}" for n in res.notes]
         if src is not None:
             notes += [f"one-way: {n}" for n in src.notes]
