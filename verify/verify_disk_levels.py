@@ -214,5 +214,49 @@ for name, expected in refs.items():
           f"{len(got)} scalars" + (f"; differ: {', '.join(bad)}" if bad else ""))
 check("9. six electrical example cards are compared", len(refs) == 6)
 
+# ------------------------------------------------------------------ 10. barrier masses, coupling of two dots, line drift
+table = {b: (M.BINARIES[b].g1, M.BINARIES[b].g2, M.BINARIES[b].g3) for b in ("AlAs", "InAs")}
+alloy = M.AlInAs(0.48)
+before = dict(alloy.p)
+host = dl.host_material("InAlAs")
+# by hand: remote parts of AlAs and InAs averaged, plus E_P 21.31 eV over 3 (g1) or 6 (g2, g3) gaps of 1.53 eV
+for name, expected in (("g1", 6.82), ("g2", 2.12), ("g3", 2.77)):
+    near(f"10. barrier mass {name} of In0.52Al0.48As", host.p[name], expected, 0.03 * expected, "")
+check("10. the table of materials.py is unchanged and InP keeps its numbers",
+      table == {b: (M.BINARIES[b].g1, M.BINARIES[b].g2, M.BINARIES[b].g3) for b in table}
+      and dict(M.AlInAs(0.48).p) == before and dict(dl.host_material("InP").p) == dict(M.binary("InP").p))
+check("10. heavy-hole mass along z of the barrier stays within 1 %",
+      abs(M.hh_mass_z(host) / M.hh_mass_z(alloy) - 1.0) <= 0.01, f"{M.hh_mass_z(host):.4f} vs {M.hh_mass_z(alloy):.4f}")
+
+# the two-dot four-band program of the design notes (seventeen_a, both dots in one Hamiltonian): dot A InAsSb 0.209
+# under dot B InAs, six electrons, -51 kV/cm
+pair = ("InAlAs", "InAs", 3.582, 16.0, ("InAsSb", 0.209), 1.4675, 10.0, 77.0)
+for barrier, expected in ((5.9, 0.253), (7.0, 0.106), (8.0, 0.0476), (9.0, 0.0211)):
+    t = time.time()
+    value = dl.hole_coupling(*pair, barrier, 6, -51.0)
+    check(f"10. coupling at a barrier of {barrier:g} nm within a factor 1.35 of {expected:g} meV",
+          expected / 1.35 <= value <= expected * 1.35,
+          f"{value:.4f} meV, factor {expected / value:.2f}, {time.time() - t:.1f} s")
+near_pad = dl.hole_coupling(*pair, 8.0, 6, -51.0)
+wide = dl._coupling(*pair, 8.0, 6, -51.0, 2, 8.0)                  # 8 nm more barrier around both grids
+check("10. a wider padding changes the coupling by less than 2 %", abs(wide / near_pad - 1.0) < 0.02,
+      f"{wide / near_pad - 1.0:.1e}")
+dl._coupling.cache_clear()
+t = time.time()
+barrier, factor = dl.barrier_for_coupling(*pair, 0.045, 6, -51.0)
+seconds = time.time() - t
+check("10. the barrier for 0.045 meV lies between 7.4 and 8.5 nm", 7.4 <= barrier <= 8.5, f"{barrier:.3f} nm")
+check("10. one atomic layer more slows the hop 1.5 to 1.8 times", 1.5 <= factor <= 1.8, f"{factor:.3f}")
+check("10. the direct solution at that barrier is within 3 % of 0.045 meV",
+      abs(dl.hole_coupling(*pair, barrier, 6, -51.0) / 0.045 - 1.0) <= 0.03)
+check("10. a new pair takes at most 6 s", seconds <= 6.0, f"{seconds:.2f} s")
+# the main session's formula with the levels of A and B lined up (its own program, second hole of A left out): 0.0649
+near("10. with one hole in A and the levels lined up the coupling at 8 nm", dl.hole_coupling(*pair, 8.0, 6, -51.0, 1),
+     0.0649, 0.003, "meV")
+check("10. a coupling outside the barriers of 3 to 14 nm gives None",
+      dl.barrier_for_coupling(*pair, 5.0, 6, -51.0) is None and dl.barrier_for_coupling(*pair, 1e-5, 6, -51.0) is None)
+drift = dl.line_drift_meV_per_K("InAlAs", "InAs", 3.582, 16.0, 77.0, 6)
+check("10. the line of the InAs dot moves 0.2 to 0.35 meV per K at 77 K", 0.2 <= drift <= 0.35, f"{drift:.3f}")
+
 print(f"{_N[1]}/{_N[0]} calculated-level checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

@@ -15,6 +15,10 @@ Method [DR]
     [-S+, P-Q, 0, R], [R+, 0, P-Q, S], [0, R+, S+, P+Q]] x hbar^2 / 2 m0, and the strain of a stiffness-matched disk
     in an isotropic medium (nu = 0.3 class [A]). Component J of the state F carries the angular number F - J. Every
     hole level is two-fold (F and -F), so each is listed once, with F > 0. F = 1/2 to 7/2 are solved.
+  * The barrier's Luttinger numbers follow the gap of the alloy (host_material).
+  * Coupling of the hole levels of two stacked dots (hole_coupling): the four-band ground states F = 3/2 of each dot,
+    solved in its own dot in the field of the stored electrons and in the electric field, with the strain of both
+    dots, over the band-edge well of one of them. CALCULATED, not measured.
   * Coulomb energies from the root-mean-square in-plane radii of the states (Gaussian orbitals), with a factor 0.9 for
     the finite thickness [E] and permittivity 12.5 [E].
 
@@ -37,7 +41,7 @@ edges, positive = bound.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
@@ -71,6 +75,14 @@ COMPOSITION_Y_RANGE = (0.2, 1.0)             # [A] arsenic content searched by d
 HOSTS = ("InP", "InAlAs")                    # InAlAs = In0.52Al0.48As
 DESIGN_HEIGHT_RANGE_NM = (1.5, 9.0)          # [A] heights searched by design_height
 _STORED = (0, 2, 6)
+_MONOLAYER_NM = 0.2935                       # nm, one atomic layer
+_COUPLE_PAD_NM = 4.0                         # [A] the grid of dot A reaches this far beyond the far face of dot B
+_COUPLE_PAD_B_NM = 10.0                      # [A] barrier around dot B on its own grid
+_DOWNHILL_NM = 8.0                           # [A] the field's potential stops falling this far from the dot's centre
+_LINED_UP_MEV = 0.5                          # [A] the levels of the two dots meet within this
+_IN_DOT = 0.4                                # [A] least share of a ground hole state inside (and 1 nm around) its dot
+_BARRIER_RANGE_NM = (3.0, 14.0)              # [A] barrier thicknesses of barrier_for_coupling
+_BARRIER_PROBE_NM = (5.0, 9.0)               # [A] its first two solved barriers
 
 
 # ------------------------------------------------------------------ materials
@@ -90,9 +102,27 @@ def dot_material(dot, T: float = 77.0) -> M.Material:
 
 
 def host_material(host: str) -> M.Material:
+    """Material of the host, a new object at every call. For In0.52Al0.48As the Luttinger numbers follow the gap of the
+    alloy [DR]: g1 = r1 + E_P / (3 E_g), g2 = r2 + E_P / (6 E_g), g3 = r3 + E_P / (6 E_g), where r_i is the binary's
+    number less the same Kane part at the binary's gap, averaged over AlAs and InAs with the composition, E_P is
+    averaged in the same way and E_g is the alloy's gap at 0 K. Reason: Vurgaftman, Meyer, Ram-Mohan, JAP 89, 5815
+    (2001), p. 5838, advises against mixing the Luttinger numbers linearly [V, read by a worker]."""
     if host not in HOSTS:
         raise ValueError(f"unknown host {host!r} (allowed: {', '.join(HOSTS)})")
-    return M.binary("InP") if host == "InP" else M.AlInAs(0.48)
+    if host == "InP":
+        return M.binary("InP")
+    m = M.AlInAs(0.48)
+    total = sum(m.composition.values())
+
+    def mean(value):
+        return sum(f * value(b) for b, f in m.composition.items()) / total
+
+    ep, gap = mean(lambda b: _EP_EV[b]), M.bandgap(m, 0.0)
+    p = dict(m.p)
+    for name, k in (("g1", 3), ("g2", 6), ("g3", 6)):
+        remote = mean(lambda b: getattr(M.BINARIES[b], name) - _EP_EV[b] / (k * M.BINARIES[b].Eg_G))
+        p[name] = remote + ep / (k * gap)
+    return replace(m, p=p, tag="DR")
 
 
 def _substrate() -> M.Material:
@@ -288,22 +318,25 @@ def electron_level(host, dot, height_nm, diameter_nm, T, m=0, index=0, *, consta
 
 
 # ------------------------------------------------------------------ holes
-def _shear_of_disk(grid):
+def _shear_of_disk(grid, rad=None, height=None, centre=0.0):
     """(e_zz - e_par) of a disk inclusion over the value of a biaxial film inside, on the nodes (nr, nz), for a
-    stiffness-matched isotropic medium [DR]: film 1, sphere 0, outside on the axis of a sphere -(R/z)^3."""
+    stiffness-matched isotropic medium [DR]: film 1, sphere 0, outside on the axis of a sphere -(R/z)^3. The disk is
+    the grid's own, or one of radius `rad` and `height` on the same axis at z = `centre`."""
+    rad, height = grid.rad if rad is None else rad, grid.height if height is None else height
     q = (np.arange(6000) + 0.5) * 0.02
-    J = j0(np.outer(grid.r, q)) * jv(1, q * grid.rad) * 0.02 * 0.5 * grid.rad
-    Z, h = np.abs(grid.z), 0.5 * grid.height
+    J = j0(np.outer(grid.r, q)) * jv(1, q * rad) * 0.02 * 0.5 * rad
+    Z, h = np.abs(grid.z - centre), 0.5 * height
     inside = Z < h
     P = np.where(inside,
                  -(J @ (np.exp(-np.outer(q, np.abs(h - Z))) + np.exp(-np.outer(q, h + Z)))),
                  J @ (np.exp(-np.outer(q, np.abs(Z - h))) - np.exp(-np.outer(q, Z + h))))
-    return -1.5 * P - 0.5 * (inside[None] & (grid.r < grid.rad)[:, None])
+    return -1.5 * P - 0.5 * (inside[None] & (grid.r < rad)[:, None])
 
 
-def _cloud(grid, length, kind, height, eps_r=12.5):
-    """Potential energy (meV) of a unit charge in the field of a unit charge cloud at the dot centre, on the nodes
-    (nr, nz): in-plane density exp(-r^2/l^2) (s) or r^2 exp(-r^2/l^2) (p), cos^2 along z over `height`."""
+def _cloud(grid, length, kind, height, eps_r=12.5, centre=0.0):
+    """Potential energy (meV) of a unit charge in the field of a unit charge cloud at z = `centre` (0 = the dot centre),
+    on the nodes (nr, nz): in-plane density exp(-r^2/l^2) (s) or r^2 exp(-r^2/l^2) (p), cos^2 along z over
+    `height`."""
     x, w = np.polynomial.legendre.leggauss(80)
     q, wq = (x + 1) / 2 * 8.0 / length, w / 2 * 8.0 / length
     u = (np.arange(24) + 0.5) / 24 - 0.5
@@ -311,13 +344,14 @@ def _cloud(grid, length, kind, height, eps_r=12.5):
     wu /= wu.sum()
     a = q * q * length * length / 4
     form = np.exp(-a) * (1.0 if kind == "s" else 1.0 - a)
-    Z = np.exp(-q[:, None, None] * np.abs(grid.z[None, :, None] - u[None, None] * height)) @ wu
+    Z = np.exp(-q[:, None, None] * np.abs((grid.z - centre)[None, :, None] - u[None, None] * height)) @ wu
     return 1439.96448 / eps_r * (j0(np.outer(grid.r, q)) * (wq * form)) @ Z
 
 
-def _hole_edges(grid, dm, hm, T, strain):
+def _hole_edges(grid, dm, hm, T, strain, partner=None):
     """Heavy and light hole edge energies (nr, nz), meV, positive = towards the gap of the hole (away from binding);
-    zero at the host's unstrained valence edge."""
+    zero at the host's unstrained valence edge. partner = (centre z, height, diameter, material) of a second dot on the
+    same axis: its shear strain is added (with strain only)."""
     offset = M.offsets(dm, hm, _substrate(), T).well
     av0 = 1e3 * (dm.p["vbo"] - hm.p["vbo"])
     av = av0 + (1e3 * (-dm.p["a_v"]) * offset.tr_eps if strain else 0.0)
@@ -326,6 +360,11 @@ def _hole_edges(grid, dm, hm, T, strain):
     inside = grid.inr[:, None] & (grid.disk > 0)[None]
     G = _shear_of_disk(grid) if strain else np.zeros((grid.r.size, grid.nz))
     Qi, Qo = 1e3 * dm.p["b"] * Df * G, 1e3 * hm.p["b"] * Df * G
+    if strain and partner is not None:
+        centre, height, diameter, pm = partner
+        other = M.offsets(pm, hm, _substrate(), T).well
+        S = (other.eps_perp - other.eps_par) * _shear_of_disk(grid, 0.5 * diameter, height, centre)
+        Qi, Qo = Qi + 1e3 * dm.p["b"] * S, Qo + 1e3 * hm.p["b"] * S
 
     def light(Q, d):
         return -d / 2 + Q / 2 + 0.5 * np.sqrt(d * d + 2 * d * Q + 9 * Q * Q)
@@ -436,6 +475,137 @@ def hole_levels(host, dot, height_nm, diameter_nm, T, *, cloud=None, refine=1) -
                 hole_states(host, dot, height_nm, diameter_nm, T, F, cloud=cloud, refine=refine)]
     out.sort(key=lambda s: -s[0])
     return out[:_HOLE_LEVELS]
+
+
+# ------------------------------------------------------------------ coupling of two stacked dots
+def _ground_wave(host, dot, h, D, T, pad, field_kVcm, cloud, partner, hole=None, shift=0.0):
+    """(grid, coefficients (4, nz, nb) in the radial basis, band edges, energy [meV], share of the state in and 1 nm
+    around the dot) of the ground hole state F = 3/2 of a dot whose band edges are moved by `shift` [meV].
+    cloud = None or (centre on this grid's z, rms radius, height, stored electrons): the electrons stored next to or in
+    this dot. partner: the other dot, for its strain (_hole_edges). hole = None or (centre, rms radius, height) of one
+    more hole, which repels this one."""
+    hm, dm = host_material(host), dot_material(dot, T)
+    grid = _Grid(h, 0.5 * D, _NB_HOLE, 1, pad, _EXTRA_NM)
+    V = np.zeros((grid.r.size, grid.nz))
+    if field_kVcm:                  # the hole energy rises by F z / 10; the far side is levelled off (no wall states)
+        side = -math.copysign(1.0, field_kVcm)
+        V = V + 0.1 * field_kVcm * side * np.minimum(side * grid.z, _DOWNHILL_NM)
+    if cloud is not None:
+        centre, length, height, stored = cloud
+        V = V - 2 * _cloud(grid, length, "s", height, centre=centre)
+        if stored == 6:
+            V = V - 4 * _cloud(grid, length, "p", height, centre=centre)
+    if hole is not None:
+        centre, length, height = hole
+        V = V + _cloud(grid, length, "s", height, centre=centre)
+    inside = grid.inr[:, None] & (grid.disk > 0)[None]
+    edges = tuple(np.where(inside, x + shift, x) for x in _hole_edges(grid, dm, hm, T, True, partner))
+    A = _hole_matrix(grid, 1.5, dm, hm, edges, V, True)
+    e, v = _lowest(grid, A, 1, min(edges[0].min(), edges[1].min()) + V.min() - 10.0)
+    c = v[:, 0].reshape(4, grid.nz, grid.nb)
+    near = np.abs(grid.z) < 0.5 * h + 1.0
+    inr = grid.r < 0.5 * D + 1.0
+    share = sum(((c[i][near] @ grid.basis(int(round(1.5 - J)))[2][:, inr]) ** 2 @ grid.w[inr]).sum()
+                for i, J in enumerate(_J4))
+    return grid, c, edges, float(e[0]), float(share)
+
+
+@lru_cache(maxsize=1024)
+def _coupling(host, dot_B, h_B, D_B, dot_A, h_A, D_A, T, barrier_nm, stored, field_kVcm, holes=2, extra_pad=0.0):
+    distance = 0.5 * h_B + barrier_nm + 0.5 * h_A
+    second = hole_states(host, dot_A, h_A, D_A, T, 1.5, 1)[0][1] if holes == 2 else None
+    length = _electron_s(host, dot_B, h_B, D_B, T)[1] if stored else 0.0
+    gb, cb, edges, E_B, share_B = _ground_wave(host, dot_B, h_B, D_B, T, _COUPLE_PAD_B_NM + extra_pad, field_kVcm,
+                                 (0.0, length, h_B, stored) if stored else None,
+                                 (distance, h_A, D_A, dot_material(dot_A, T)),
+                                 None if second is None else (distance, second, h_A))
+
+    def injector(shift):
+        g, c, _, E, share = _ground_wave(host, dot_A, h_A, D_A, T, barrier_nm + h_B + _COUPLE_PAD_NM + extra_pad,
+                                         field_kVcm, (-distance, length, h_B, stored) if stored else None,
+                                         (-distance, h_B, D_B, dot_material(dot_B, T)),
+                                         None if second is None else (0.0, second, h_A), shift)
+        return g, c, share, E + 0.1 * field_kVcm * distance - E_B
+
+    # the coupling counts where the two levels meet: move the edges of A until they do
+    shift, (ga, ca, share_A, miss) = 0.0, injector(0.0)
+    slope = 1.0
+    for _ in range(8):
+        if abs(miss) < _LINED_UP_MEV:
+            break
+        step = -miss / slope
+        ga, ca, share_A, new = injector(shift + step)
+        slope = min(max((new - miss) / step, 0.2), 1.5)
+        shift, miss = shift + step, new
+    else:
+        raise ValueError("the hole levels of the two dots cannot be lined up")
+    if min(share_A, share_B) < _IN_DOT:
+        raise ValueError(f"the field of {field_kVcm:g} kV/cm pulls the hole out of the dot")
+    inz, inr = gb.disk > 0, gb.inr
+    zb = gb.z[inz] - distance                                   # the nodes of B's dot on A's z
+    total = 0.0
+    for i, J in enumerate(_J4):
+        m = int(round(1.5 - J))
+        psi_b = cb[i][inz] @ gb.basis(m)[2][:, inr]                                                 # (nz, nr)
+        on_a = ca[i] @ ga.at(m, gb.r[inr])
+        psi_a = np.stack([np.interp(zb, ga.z, col, left=0.0, right=0.0) for col in on_a.T], axis=1)
+        well = edges[0 if i in (0, 3) else 1][np.ix_(inr, inz)].T        # heavy or light edge of B
+        total += float(((psi_a * psi_b * well) @ gb.w[inr]).sum())
+    return abs(total) * math.sqrt(gb.h / ga.h)
+
+
+def hole_coupling(host, dot_B, h_B, D_B, dot_A, h_A, D_A, T, barrier_nm, stored, field_kVcm=0.0, holes=2) -> float:
+    """Coupling [meV, positive] of the ground hole levels (F = 3/2) of dot B and of the dot A at `barrier_nm` above it
+    [DR]: |<A| band-edge well of B |B>|, heavy edge for the components J = +-3/2 and light edge for J = +-1/2. Each
+    state is solved in its own dot with the field of the `stored` electrons of B (0, 2 or 6: s shell of two, with six
+    also a p shell of four, displaced by the centre distance for A) and in the field (kV/cm, negative: holes are pushed
+    from B towards A). holes: the injector holds one or two holes before the hop; the second one stays in A and repels
+    the one that hops. The edges of A are then moved until both levels meet, as in a pair that is lined up (by a few
+    meV for a pair that is); with A 30 meV too deep the coupling would fall too fast with the barrier. Each state and the well carry the strain of both dots (without it the
+    coupling is about half). The change of the hole masses inside B is left out of the perturbation (it would add about
+    16 %). A program with both dots in one Hamiltonian gives values 1.2 to 1.3 times smaller. Calculated, not measured;
+    cached."""
+    if holes not in (1, 2):
+        raise ValueError("holes must be 1 or 2")
+    _check(h_B, D_B, T, stored)
+    _check(h_A, D_A, T, stored)
+    if not barrier_nm > 0.0:
+        raise ValueError("barrier_nm must be above 0")
+    return _coupling(host, _rounded(dot_B), round(float(h_B), 4), round(float(D_B), 4), _rounded(dot_A),
+                     round(float(h_A), 4), round(float(D_A), 4), round(float(T), 2), round(float(barrier_nm), 4),
+                     int(stored), round(float(field_kVcm), 4), int(holes))
+
+
+def barrier_for_coupling(host, dot_B, h_B, D_B, dot_A, h_A, D_A, T, t_meV, stored, field_kVcm=0.0, holes=2):
+    """(barrier [nm] at which hole_coupling is t_meV, factor by which the hop time (1 / t^2) grows for one atomic layer
+    more), or None outside _BARRIER_RANGE_NM. log(t) is interpolated against the barrier between solved points; the
+    result has a direct solution within 3 % of t_meV, or lies within 0.1 nm of a solved barrier."""
+    if not t_meV > 0.0:
+        return None
+
+    def solve(b):
+        return math.log(hole_coupling(host, dot_B, h_B, D_B, dot_A, h_A, D_A, T, b, stored, field_kVcm, holes))
+
+    lo, hi = _BARRIER_RANGE_NM
+    target = math.log(t_meV)
+    points = {b: solve(b) for b in _BARRIER_PROBE_NM}
+    for _ in range(8):
+        x0, x1 = sorted(points, key=lambda x: abs(points[x] - target))[:2]
+        slope = (points[x1] - points[x0]) / (x1 - x0)
+        if not slope < 0.0:
+            return None
+        raw = x0 + (target - points[x0]) / slope
+        b = round(min(max(raw, lo), hi), 4)
+        factor = math.exp(-2.0 * slope * _MONOLAYER_NM)
+        if abs(b - raw) < 1e-4:                                             # inside the range
+            if min(abs(x - b) for x in points) <= 0.1:
+                return b, factor
+        elif b in points and (points[b] - target) * (raw - b) < 0.0:       # beyond the end of the range
+            return None
+        points[b] = solve(b)
+        if abs(math.expm1(points[b] - target)) < 0.03:
+            return b, factor
+    return None
 
 
 # ------------------------------------------------------------------ the dot
@@ -610,3 +780,10 @@ def design_arsenic(host: str, x_ga: float, height_nm: float, D: float, T: float,
         raise ValueError("target_nm must be above 0")
     return _design_arsenic(host, round(float(x_ga), 5), round(float(height_nm), 4), round(float(D), 4),
                            round(float(T), 2), float(target_nm), int(stored))
+
+
+def line_drift_meV_per_K(host: str, dot, height_nm: float, diameter_nm: float, T: float, stored: int = 0) -> float:
+    """How far the line of the dot falls per kelvin [meV/K]: the levels solved at T and 2 K higher [DR]. Calculated,
+    not measured."""
+    return 0.5 * (disk_dot(host, dot, height_nm, diameter_nm, T, stored).E_X_meV
+                  - disk_dot(host, dot, height_nm, diameter_nm, T + 2.0, stored).E_X_meV)

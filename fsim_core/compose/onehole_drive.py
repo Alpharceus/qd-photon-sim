@@ -51,6 +51,8 @@ _MONOLAYER_NM = 0.2935                         # nm, one atomic layer
 _DEEPER_MEV = 200.0                            # meV, deeper wells of the second barrier figure
 _B_RANGE_NM = (0.5, 15.0)                      # [A] barrier thicknesses searched
 _B_START_NM = 3.3                              # [A] first guess of the barrier
+_B_START_CALC_NM = 8.0                         # [A] first guess of the barrier with calculated levels
+_P_OVER_S = 1.4                                # [DR] coupling of the excited levels of the two dots over the ground one
 _FILL_PS = 200.0                               # [A] fill of the injector in the cycle length
 _WINDOW = 8.0                                  # [A] photons are counted 8 hbar / (open width) past the opening
 _WELL_EDGE_MEV = -60.0                         # [A] first level of the injector relative to the well's band edge
@@ -258,6 +260,7 @@ class Geometry:
     line: osm.HopRates
     hop_gap_B_meV: float | None = None  # first hole level of B with the F of its ground level (calculated levels)
     calculated_line_nm: float | None = None  # B with its stored electrons (calculated levels)
+    line_drift_meV_per_K: float | None = None  # fall of B's line per kelvin (calculated levels)
 
 
 def _barrier(t_meV, height, depth, m_dot, m_matrix):
@@ -301,7 +304,7 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
     h_B, h_A, d_A = float(solved.height_nm), float(p["injector_height_nm"]), float(p["injector_diameter_nm"])
     calculated = solved.calculated is not None
     stored_B = int(p["stored"])
-    hole_levels, hop_gap_B, line_nm = (), None, None
+    hole_levels, hop_gap_B, line_nm, drift = (), None, None, None
     if calculated:
         # [DR] both dots from the calculated levels: no lens correction, no factor on the hole gaps
         sb = float(p["injector_sb"])
@@ -324,9 +327,10 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
         hole_levels = tuple(gap for gap, _ in dk.hole_levels_meV[1:])
         hop_gap_B = dk.D_h_same_F_meV if dk.D_h_same_F_meV is not None else hole_levels[-1]
         line_nm = dk.line_nm
-        material_A = disk_levels.dot_material(("InAsSb", sb) if sb > 0.0 else "InAs", T)
-        matrix = disk_levels.host_material(host)
-        masses = material_mod.hh_mass_z(material_A), material_mod.hh_mass_z(matrix)
+        spec_A = ("InAsSb", sb) if sb > 0.0 else "InAs"
+        material_A = disk_levels.dot_material(spec_A, T)
+        drift = disk_levels.line_drift_meV_per_K(host, solved.dot_spec, h_B, float(solved.diameter_nm), T, stored_B)
+        pull = -float(p["counter_field_kVcm"])           # negative: holes are pushed from B to A (disk_levels)
         B_h_A, B_e_A = inj.B_h_meV, inj.B_e_meV
         # [DR, A] lateral confinement energy of a Gaussian hole orbital of the calculated rms radius
         g1_A, g2_A = material_A.p["g1"], material_A.p["g2"]
@@ -354,21 +358,30 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
 
     height = 0.5 * (h_A + h_B)
     depth = 0.5 * (B_h_A + E["B_h"])
+    b_range = disk_levels._BARRIER_RANGE_NM if calculated else _B_RANGE_NM
     try:
-        b = _B_START_NM
+        b = _B_START_CALC_NM if calculated else _B_START_NM
         for _ in range(4):                  # the line depends on the centre distance, which depends on the barrier
             distance = 0.5 * h_B + b + 0.5 * h_A
             line = oh.hole_line(T, linewidth_ueV, float(p["extra_width_meV"]), distance_nm=distance)
             t = math.sqrt(1.0 / (hop_ps * line.rate(0.0) * n))                   # [DR] either hole can hop
-            b = _barrier(t, height, depth, *masses)
+            if calculated:                                                       # [DR] four-band holes
+                found = disk_levels.barrier_for_coupling(host, solved.dot_spec, h_B, float(solved.diameter_nm), spec_A,
+                                                         h_A, d_A, T, t, stored_B, pull, n)
+                b, monolayer = found if found is not None else (None, None)
+            else:
+                b = _barrier(t, height, depth, *masses)
             if b is None:
-                _refuse(f"no barrier between {_B_RANGE_NM[0]:g} and {_B_RANGE_NM[1]:g} nm gives a hop of "
+                _refuse(f"no barrier between {b_range[0]:g} and {b_range[1]:g} nm gives a hop of "
                         f"{hop_ps:g} ps")
-        deep = _barrier(t, height, depth + _DEEPER_MEV, *masses)
-        t_p = (t * osm.tunnel_coupling_meV(height, b, max(depth - D_h_A, 1.0), *masses)
-               / osm.tunnel_coupling_meV(height, b, depth, *masses))
-        monolayer = (osm.tunnel_coupling_meV(height, b, depth, *masses)
-                     / osm.tunnel_coupling_meV(height, b + _MONOLAYER_NM, depth, *masses)) ** 2
+        if calculated:
+            deep, t_p = None, _P_OVER_S * t                                      # [DR]
+        else:
+            deep = _barrier(t, height, depth + _DEEPER_MEV, *masses)
+            t_p = (t * osm.tunnel_coupling_meV(height, b, max(depth - D_h_A, 1.0), *masses)
+                   / osm.tunnel_coupling_meV(height, b, depth, *masses))
+            monolayer = (osm.tunnel_coupling_meV(height, b, depth, *masses)
+                         / osm.tunnel_coupling_meV(height, b + _MONOLAYER_NM, depth, *masses)) ** 2
         width = _half_width(line, 1.0) + _half_width(line, -1.0)
         dot = oh.StoredDot(stored=stored, D_e_meV=gaps["D_e"], D_e2_meV=gaps["D_e2"], D_h_meV=D_h,
                            D_h2_meV=D_h2, U_ee_meV=U["U_ee"], U_eh_meV=U["U_eh"], U_hh_meV=U["U_hh"],
@@ -399,7 +412,7 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
         hole_gaps_injector=(D_h_A, D_h2_A), injector_B_h=float(B_h_A),
         injector_lateral_h=float(E_h_r), last_electron_room_meV=float(room),
         U_eh_injector=U_eh_A, injector_margin0_meV=float(margin0), line=line, hop_gap_B_meV=hop_gap_B,
-        calculated_line_nm=line_nm)
+        calculated_line_nm=line_nm, line_drift_meV_per_K=drift)
 
 
 # ------------------------------------------------------------------ resolve
@@ -670,10 +683,11 @@ class OneHoleSolver(Solver):
             f"{res.window_meV:.3g} meV up to the next one",
             f"one-hole: a barrier of {g.barrier_nm:.3g} nm between the dots gives the hop of {hop_ps:g} ps",
             f"one-hole: one more atomic layer of barrier slows the hop {g.monolayer_factor:.3g} times",
-            (f"one-hole: with wells 200 meV deeper the barrier would be {g.barrier_deep_nm:.3g} nm; published band "
-             "steps differ by up to 200 meV, so both figures are given") if math.isfinite(g.barrier_deep_nm) else
-            ("one-hole: with wells 200 meV deeper no barrier between 0.5 and 15 nm gives this hop; published band steps "
-             "differ by up to 200 meV"),
+            *([] if g.line_drift_meV_per_K is not None else [       # calculated levels: no figure for deeper wells
+                (f"one-hole: with wells 200 meV deeper the barrier would be {g.barrier_deep_nm:.3g} nm; published band "
+                 "steps differ by up to 200 meV, so both figures are given") if math.isfinite(g.barrier_deep_nm) else
+                ("one-hole: with wells 200 meV deeper no barrier between 0.5 and 15 nm gives this hop; published band "
+                 "steps differ by up to 200 meV")]),
             (f"one-hole: the injector holds exactly {count_word} in {load.chance:.3f} of the cycles after a loading "
              f"time of {load.time_ps:.3g} ps; holes beyond that number leave through the band edge of the emptied well")
             if loaded else
@@ -712,6 +726,13 @@ class OneHoleSolver(Solver):
             notes.append(f"one-hole: the levels of both dots are calculated (electron mass that grows with the energy, "
                          f"four-band holes); the lens share and the factor on the hole gaps are not used. The line of "
                          f"the dot with {dot.stored} stored electrons is at {g.calculated_line_nm:.0f} nm")
+            notes.append("one-hole: the barrier comes from four-band holes; a calculation of this kind with both dots in "
+                         "one Hamiltonian gives 0.35 meV where 0.42 meV was measured for InAs/GaAs pairs with a 6 nm "
+                         "barrier (Bracker et al., Appl. Phys. Lett. 89, 233110 (2006), Fig. 4); plan a growth series "
+                         "from 7 to 10 nm")
+            notes.append("one-hole: this calculation puts the cavity on the line of the dot at the entered temperature; "
+                         f"the line moves by about {g.line_drift_meV_per_K:.2g} meV per K here, so one cavity serves "
+                         "one temperature")
             if calc.stored != dot.stored:
                 notes.append(f"one-hole: the emitter's line was calculated with {calc.stored} stored electrons, the "
                              f"drive keeps {dot.stored}; set the electrons of the line to match")
@@ -881,6 +902,7 @@ class OneHoleSolver(Solver):
                         pair_needed_sheet_cm2=align.needed_sheet_cm2)
         if calc is not None:
             info["calculated_line_nm"] = g.calculated_line_nm
+            info["line_drift_meV_per_K"] = g.line_drift_meV_per_K
             info["sixth_to_seventh_meV" if dot.stored == 6 else "second_to_third_meV"] = res.window_meV
         extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,
                  "phonon_note": f"phonons: inside the solver they weaken the dot-cavity coupling (factor {z:.2f} on its "

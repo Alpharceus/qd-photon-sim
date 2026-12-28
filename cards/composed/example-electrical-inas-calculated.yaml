@@ -4,11 +4,10 @@ meta:
   id: example-electrical-inas-calculated
   role: composed-example
   label: Electrical source, InAs dot with calculated levels
-  summary: 'The electrical InAs source with both dots redesigned from calculated levels. The dot that makes the photon is a flat disk, 16 nm wide and 3.58 nm high, and keeps six electrons. The injector is a flat dot of InAs with 21 % antimony, 10 nm wide and five atomic layers high; with it the hole levels of
-    the two dots line up at the step without acceptors. Behind the output, without a laser, calculated photons per cycle, overlap and g2 with one and the same clock: 0.317, 0.969 and 0.011 at 77 K (4 photons at once on the sampler test, with no margin), 0.280, 0.960 and 0.017 at 90 K (3), 0.227, 0.950 and 0.024 at 100 K (3). At 120 K it passes no
-    row of the test. Holes that are caught in the injector during the cycle would take another 4 to 5 % of the photons and are not in the numbers. The result to rely on is 3 photons at once from 77 to 100 K. It holds at 77 and 90 K if the step level is off by 0.5 meV or the closed cavity loses 30 % more; at 1 meV off only 2 photons are left on one side. The
-    clock must fit the shift of the line with the field - with a dipole length of 0.1 nm instead of 0.4 nm this clock leaves 2 photons at once at 77 K and none at 90 K. The line-up of the two dots is calculated with an error of about 30 meV, a second calculation asks for 17 % antimony, and one atomic layer more or less in the injector moves it by 21 to 31 meV, more than the voltage can
-    repair. No report of such an injector dot was found. A class example: the numbers are calculated, for a device nobody has made.'
+  summary: 'The electrical InAs source with both dots, the barrier between them and the gate stack calculated. The dot that makes the photon is a flat disk, 16 nm wide and 3.52 nm high, and keeps six electrons. The injector is a flat dot of InAs with about 21 % antimony, 10 nm wide and five atomic layers high; with it the hole levels of the two dots line up at the step without
+    acceptors. The barrier between the dots is about 8 nm. Behind the output, without a laser, calculated photons per cycle, overlap and g2 with one clock: 0.208, 0.972 and 0.008 at 77 K, 0.204, 0.965 and 0.010 at 90 K, 0.190, 0.956 and 0.013 at 100 K. Each gives 3 photons at once on the sampler test. At 120 K the same clock gives 0.117, 0.923 and 0.031, 2 photons at once. The simulator puts the cavity on the line of the dot at every temperature. The line moves from 1550 nm at 77 K to 1563 nm at 100 K and 1575 nm at 120 K, so a real cavity is made for one temperature and needs tuning; in an earlier version of this design 3 photons needed line and cavity within about 0.2 meV at 77 K and 0.1 meV at 100 K. At 77 and 90 K 3 photons
+    hold in all 13 variations tried (hop of 14 to 93 ps, settling of 1.1 to 23 ps, shift of the line, slower contact, 30 % more loss in the closed cavity, timing error of 3 ps), at 100 K in 9 of them; 2 photons at 120 K hold in 9 of 13. What the numbers take for granted - the hole layer keeps its holes only with about 12 nm of InP under it, which hangs on the step of the valence band there; the line-up of the two dots has
+    an error of about 30 meV, and one atomic layer more or less in the injector moves it by 21 to 31 meV, more than the voltage can repair. No report of such an injector dot was found. A class example: the numbers are calculated, for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-inas-calculated
@@ -30,7 +29,7 @@ design:
           tag: A
           source: 'levels of a flat disk: electron mass that grows with the energy, four-band holes'
         height_nm:
-          value: 3.582
+          value: 3.518
           unit: nm
           tag: DR
           source: 'height at which the 16 nm wide disk with six electrons emits at 1550 nm at 77 K, calculated'
@@ -48,7 +47,7 @@ design:
           tag: DR
           source: '76.7 ueV / sqrt(0.63), light volume at the dot in an H1 cavity from two field solvers, lifetime 1.7 ns'
         kappa_ueV:
-          value: 32.9
+          value: 33
           unit: ueV
           tag: DR
           source: 'open width: output of 28.2 ueV through two filter cavities in line plus the closed loss'
@@ -61,25 +60,25 @@ design:
       kind: electrical_one_hole
       params:
         Q_closed:
-          value: 207700
+          value: 200900
           unit: '1'
           tag: E
-          source: 'loss budget with untreated hole walls, the output leak and 5e11 electrons in each doped layer; the drive adds the electrons above that. In total 4.66 ueV, a quality factor of 172 000'
+          source: 'loss budget with untreated hole walls, the output leak and 5e11 electrons in each doped layer; the drive adds the electrons above that. In total 4.79 ueV, a quality factor of 167 000'
         contact_ps:
-          value: 13.4
+          value: 12
           unit: ps
           tag: DR
-          source: 'solved gate stack, electron layer 8.8 nm from the dot; range 6.5 to 27 ps, not measured'
+          source: 'solved gate stack for this pair; range 6 to 24 ps, not measured'
         relax_ps:
-          value: 2.06
+          value: 4.06
           unit: ps
           tag: DR
-          source: 'calculated at the step for the older, wider dot; not measured, 1.1 ps was seen in InAs dots in GaAs'
+          source: 'calculated for this dot at the step; range 1.7 to 23 ps, because the gap of the shells lies next to an optical phonon; not measured'
         hop_ps:
           value: 33
           unit: ps
           tag: A
-          source: 'the hop time is the input; the barrier that gives it is computed'
+          source: 'the hop time is the input; the barrier that gives it is computed from four-band holes. Measured pairs of dots in GaAs scatter so much that single devices may lie between 14 and 93 ps'
         f_rep_MHz:
           value: 500
           unit: MHz
@@ -101,12 +100,12 @@ design:
           tag: DR
           source: 'five atomic layers'
         injector_sb:
-          value: 0.209
+          value: 0.2168
           unit: '1'
           tag: DR
-          source: 'antimony share that lines up the two dots at a field of 51 kV/cm in this calculation; a second calculation gives 0.169'
+          source: 'antimony share that lines up the two dots at a field of 46 kV/cm in this calculation; separate balances give 0.204 to 0.208'
         counter_field_kVcm:
-          value: 51
+          value: 46
           unit: kV/cm
           tag: DR
           source: 'field at the dots at the step, solved gate stack'
@@ -116,10 +115,10 @@ design:
           tag: DR
           source: 'solved gate stack'
         electron_lever:
-          value: 1.37
+          value: 1.13
           unit: '1'
           tag: DR
-          source: 'solved gate stack'
+          source: 'solved gate stack, centres of the dots 10.3 nm apart'
         donors_cm2:
           value: 1.2e+12
           unit: cm^-2
@@ -136,50 +135,50 @@ design:
           tag: DR
           source: 'solved gate stack, at most 9.5 ps'
         wait_depth_meV:
-          value: 56
+          value: 72
           unit: meV
           tag: DR
-          source: 'depth of the second hole of the injector in the wait, solved gate stack with a graded hole layer'
+          source: 'depth of the second hole of the injector in the wait, solved gate stack with 12 nm InP and 13.5 nm InAlAs under the graded hole layer'
         fill_ps:
           value: 600
           unit: ps
           tag: DR
           source: 'solved cycle'
         fill_gain_meV:
-          value: 44
+          value: 48
           unit: meV
           tag: DR
-          source: 'gate stack at a fill voltage of about -0.07 V'
+          source: 'solved gate stack, gate at about -0.07 V'
         wait_ps:
           value: 350
           unit: ps
           tag: DR
-          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+          source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
         wait_gain_meV:
-          value: -9
-          unit: meV
-          tag: DR
-          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
-        step_ps:
-          value: 117
-          unit: ps
-          tag: DR
-          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
-        hold_ps:
           value: -12
-          unit: ps
-          tag: DR
-          source: 'the output starts to open 12 ps before the end of the step; one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
-        open_gain_meV:
-          value: -46
           unit: meV
           tag: DR
-          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
-        open_ps:
-          value: 160
+          source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
+        step_ps:
+          value: 190
           unit: ps
           tag: DR
-          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+          source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
+        hold_ps:
+          value: -4
+          unit: ps
+          tag: DR
+          source: 'the output starts to open 4 ps before the end of the step; clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
+        open_gain_meV:
+          value: -58
+          unit: meV
+          tag: DR
+          source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
+        open_ps:
+          value: 60
+          unit: ps
+          tag: DR
+          source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
         open_rise_ps:
           value: 50
           unit: ps
@@ -199,7 +198,7 @@ design:
           value: 4
           unit: meV
           tag: DR
-          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+          source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
         leak_ueV:
           value: 0.03
           unit: ueV
@@ -215,6 +214,11 @@ design:
           unit: 1/ns
           tag: DR
           source: 'electrons that leave the dot during the step, taken over from the solved stack of the earlier design'
+        dipole_nm:
+          value: 0.12
+          unit: nm
+          tag: DR
+          source: 'shift of the line with the field, calculated for this dot in the solved stack; range -0.1 to 0.27 nm with mixing of the materials, not measured'
     setup:
       kind: lens_fibre_det
       params: {}
