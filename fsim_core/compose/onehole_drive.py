@@ -27,6 +27,7 @@ from .. import disk_levels
 from .. import dot_levels
 from .. import gate_clock as gc
 from .. import injector_reservoir as ir
+from .. import mirror_output as mo
 from .. import onehole_source as oh
 from .. import oneway_source as osm
 from .. import pair_alignment as pa
@@ -74,6 +75,11 @@ _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm",
                 "open_gain_meV", "open_ps", "close_ps", "removal_gain_meV", "donors_cm2", "dipole_nm",
                 "electron_leak_per_ns", "gate_donors_cm2", "electron_lever",
                 "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2", "injector_sb")
+_ARM = "mirror arm"
+_ARM_NAMES = ("arm_coupling_ueV", "arm_round_trip_ps", "arm_loss", "arm_swing", "chip_mirror", "chip_phase",
+              "arm_feed_ps")
+_ARM_SOURCE = "design calculation of the output through an arm that ends in a mirror [DR]"
+_ARM_SHOWN = {"output": [_ARM], "gate": ["real"]}
 _GATE_DEFAULTS = {          # used only with gate = "real"
     "gate": ("ideal", "A", "the gate assumed by the one-hole source model [A]"),
     "fill_ps": (1300.0, "A", "clock found with the cycle calculation at 77 K [A]"),
@@ -204,6 +210,28 @@ def params() -> list:
            "Whether the hole levels of the two dots line up at the step: taken for granted (assumed), or the gap that a "
            "simple balance of the charges and the field gives is used in the gate cycle (calculated).",
            choices=("assumed", "calculated"), visible_if={"gate": ["real"]}),
+        _P("output", "", "width", r"\mathrm{out}",
+           "Output of the closed cavity: a width that opens in time (width), or a guide with a mirror at the end of one "
+           "arm whose phase electrons switch and a partial mirror towards the chip (mirror arm, needs the real gate). "
+           "Calculated; nobody has built it.", choices=("width", _ARM), visible_if={"gate": ["real"]}),
+        _P("arm_coupling_ueV", "ueV", 2.754, r"\hbar G_0",
+           "Width of the cavity into the open guide, both directions together.", lo=0.1, hi=50.0, tag="DR",
+           source=_ARM_SOURCE, visible_if=_ARM_SHOWN),
+        _P("arm_round_trip_ps", "ps", 5.2, r"\tau_{\mathrm{arm}}", "Run time of the light to the mirror and back.",
+           lo=0.5, hi=50.0, tag="DR", source=_ARM_SOURCE, visible_if=_ARM_SHOWN),
+        _P("arm_loss", "1", 0.1437, r"A_{\mathrm{arm}}", "Share of the light lost on one round trip in the arm.", lo=0.0,
+           hi=0.9, tag="DR", source=_ARM_SOURCE, visible_if=_ARM_SHOWN),
+        _P("arm_swing", "1", 0.668, r"\Delta\phi/\pi",
+           "Change of the phase of the arm between closed and open, in units of pi.", lo=0.0, hi=2.0, tag="DR",
+           source=_ARM_SOURCE, visible_if=_ARM_SHOWN),
+        _P("chip_mirror", "1", 0.715, r"r_{\mathrm c}",
+           "Amplitude that the partial mirror on the chip side sends back. 0 = no mirror.", lo=0.0, hi=0.98, tag="DR",
+           source=_ARM_SOURCE, visible_if=_ARM_SHOWN),
+        _P("chip_phase", "rad", -1.059, r"\varphi_{\mathrm c}", "Phase of the partial mirror on the chip side.",
+           lo=-math.pi, hi=math.pi, tag="DR", source=_ARM_SOURCE, visible_if=_ARM_SHOWN),
+        _P("arm_feed_ps", "ps", 10.0, r"\tau_{\mathrm{feed}}",
+           "Time constant of the drive that changes the phase; open_rise_ps is the ramp it passes.", lo=0.0, hi=100.0,
+           tag="DR", source=_ARM_SOURCE, visible_if=_ARM_SHOWN),
         _P("counter_field_kVcm", "kV/cm", 7.1, r"F_{\mathrm{c}}",
            "Field at the dots during the step that pulls the hole back to the injector.", lo=0.0, hi=250.0, tag="DR",
            source="field of the solved gate stack at the step [DR]", visible_if={"gate": ["real"]}),
@@ -219,6 +247,8 @@ def plan_inputs(g, vals=None) -> dict:
     sb = getattr(vals, "_d", vals or {}).get("injector_sb", 0.0)
     out = {n: g(n) for n in _PARAM_NAMES if n != "injector_sb"}
     out["injector_sb"] = g("injector_sb") if sb else 0.0
+    if getattr(vals, "_d", vals or {}).get("output", "width") != "width":     # the same: no mark at the default
+        out.update({n: g(n) for n in ("output",) + _ARM_NAMES})
     return out
 
 
@@ -422,6 +452,9 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, gamma_T_mod
     p = plan.inputs.get("onehole")
     if p is None or "onehole_resolved" in plan.inputs:
         return plan
+    mirrored = p.get("output", "width") == _ARM
+    if mirrored and p["gate"] != "real":
+        _refuse("drive.output = \"mirror arm\" is calculated only with the real gate: set drive.gate = \"real\"")
     geometry = pair_of(em, rt, p, T_K, material_kind)
     if not (rt.kappa_ns is not None and rt.kappa_ns > 0.0 and float(rt.g_ns) > 0.0):
         _refuse("the structure has no cavity mode; choose a structure with a coupling g and a width kappa")
@@ -434,13 +467,32 @@ def resolve(plan: DrivePlan, em, rt, T_K: float, material_kind: str, gamma_T_mod
     if p["gate"] == "real":
         loss += gc.donor_loss_ueV(float(p["donors_cm2"]), float(p["gate_donors_cm2"]))
     out = width_open - loss
-    if not out > 0.0:
+    if not mirrored and not out > 0.0:
         _refuse(f"the output is not positive: the open cavity width {width_open:.4g} ueV is not above the closed-cavity "
                 f"loss E_X / Q_closed = {loss:.4g} ueV; raise drive.Q_closed or widen the cavity")
     resolved = {"geometry": geometry, "g_ueV": _HBAR_UEV_NS * float(rt.g_ns), "kappa_out_ueV": out, "loss_ueV": loss,
                 "material_kind": material_kind, "linewidth_ueV": _HBAR_UEV_NS * float(rt.gamma_star_ns),
                 "gamma_T_model": gamma_T_model}
+    if mirrored:
+        resolved.update(_through_arm(p, resolved["g_ueV"], loss))
     return replace(plan, inputs={**plan.inputs, "onehole_resolved": resolved})
+
+
+# ------------------------------------------------------------------ output through the arm
+def _through_arm(p, g_ueV, loss_ueV):
+    """What the output through the mirror arm changes in the resolved numbers: width, leak, loss and coupling."""
+    try:
+        arm = mo.MirrorArm(coupling_ueV=float(p["arm_coupling_ueV"]), round_trip_ps=float(p["arm_round_trip_ps"]),
+                           loss=float(p["arm_loss"]), swing=float(p["arm_swing"]), chip_mirror=float(p["chip_mirror"]),
+                           chip_phase=float(p["chip_phase"]), ramp_ps=float(p["open_rise_ps"]),
+                           feed_ps=float(p["arm_feed_ps"]))
+        shut, open_ = mo.closed(arm, loss_ueV), mo.opened(arm)
+    except ValueError as exc:
+        _refuse(f"the output through the mirror arm cannot be computed: {exc}")
+    added = max(shut.added_loss_ueV, 0.0)
+    return {"arm": arm, "arm_closed": shut, "arm_open": open_, "cavity_g_ueV": g_ueV, "cavity_loss_ueV": loss_ueV,
+            "g_ueV": g_ueV * math.sqrt(shut.share), "kappa_out_ueV": open_.width_ueV, "loss_ueV": loss_ueV + added,
+            "leak_ueV": shut.leak_ueV}
 
 
 # ------------------------------------------------------------------ the real gate
@@ -475,7 +527,7 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
         stored=gc.electron_store(T, _lever(p, g), pull[1] - V[1], pull[2] - V[2], float(p["seventh_meV"]),
                                  0.52 * dot.U_ee_meV),                                                  # [DR]
         six_index=1 if dot.stored == 6 else None,
-        leak_ueV=float(p["leak_ueV"]), out_ueV=r["kappa_out_ueV"],
+        leak_ueV=r.get("leak_ueV", float(p["leak_ueV"])), out_ueV=r["kappa_out_ueV"],
         over_barrier=gc.over_barrier_rates(T, g.injector_B_h, g.injector_lateral_h, g.U_hh_injector,
                                            g.hole_gaps_injector[0]),
         contact=gc.Contact(fill_fermi_meV=ir.fermi_level_meV(density, mass, T),
@@ -512,8 +564,12 @@ class OneHoleSolver(Solver):
         T = float(plan.inputs["T_K"])
         kT = ts.KB_MEV_K * T
         g_ueV, out, loss = r["g_ueV"], r["kappa_out_ueV"], r["loss_ueV"]
-        leak, rise = float(p["leak_ueV"]), float(p["open_rise_ps"])
+        leak, rise = r.get("leak_ueV", float(p["leak_ueV"])), float(p["open_rise_ps"])
+        arm = r.get("arm")
         hold, removal = float(p["hold_ps"]), float(p["removal_ps"])
+        if arm is not None:                      # the store opens later and faster than the drive turns the phase
+            delay, rise = mo.opening(arm)
+            hold += delay
         depletion, hop_ps = float(p["depletion_meV"]), float(p["hop_ps"])
         offset, step_in = float(p["fermi_offset_meV"]), float(p["step_ps"])
         g1, gap2 = g.hole_gaps_injector
@@ -605,7 +661,7 @@ class OneHoleSolver(Solver):
         tail = _WINDOW * sc.HBAR / (out + loss)
         # the removal cannot start before the step has ended, even if a negative hold has the light out earlier
         cycle_ps = _FILL_PS + load_ps + res.step_ps + max(hold, -(rise + tail)) + rise + tail + removal
-        real = release = align = None
+        real = release = align = corr = None
         step_gain = 0.0
         fewer = 0.0
         if real_gate:
@@ -661,6 +717,17 @@ class OneHoleSolver(Solver):
             overlap = release.overlap * (1.0 - real.early - nxt) ** 2 * packet
             if step_gain != 0.0 and g2_sig >= 1.0:       # no single photons: there is no overlap of two of them
                 overlap = 0.0
+            if arm is not None:
+                try:
+                    corr = mo.correction(arm, mo.Source(
+                        hop_ps=hop_ps, g_ueV=r["cavity_g_ueV"] * math.sqrt(z), linewidth_ueV=width_ueV,
+                        refill_ps=float(p["relax_ps"] if dot.stored == 6 else p["contact_ps"]), step_ps=step_real,
+                        start_ps=float(p["hold_ps"]), loss_ueV=r["cavity_loss_ueV"],
+                        lifetime_ps=1000.0 / (em.gamma0_ns + em.k_nr_ns)))
+                except ValueError as exc:
+                    _refuse(f"the light in the mirror arm cannot be followed: {exc}")
+                n_ph *= r["arm_open"].share * corr.photon_ratio
+                overlap *= corr.overlap_ratio
         pause = (f"pause {hold:g} ps" if hold >= 0.0 else
                  f"opening started {-hold:g} ps before the end of the step")
         period_ps = 1e6 / float(plan.f_rep_MHz)
@@ -755,6 +822,13 @@ class OneHoleSolver(Solver):
         if lost > 0.1:
             notes.append(f"one-hole: more than one tenth of the photons are lost in the cavity ({lost:.3f} per cycle); "
                          "raise drive.Q_closed")
+        if arm is not None:
+            notes.append("one-hole: output through a mirror arm: the cavity sits beside a guide; one side of it ends in a "
+                         "mirror after an arm whose phase electrons switch, the other leads to the chip through a partial "
+                         "mirror. The run time of the light in the arm is counted. The phase of the arm has to be set for "
+                         "every device; nobody has built this. All of it is calculated")
+            notes.append(f"one-hole: mirror arm: drive.leak_ueV and the width of the structure's cavity are not used; the "
+                         f"closed arm leaks {leak:.3g} ueV and the open one gives a width of {out:.3g} ueV")
         if bg > 0.0:
             notes.append("one-hole: bg_frac: g2 = 1 - rho^2 (1 - g2_signal), rho = 1 - bg_frac; overlap and n_ph are "
                          "the signal-only values [A]")
@@ -904,6 +978,11 @@ class OneHoleSolver(Solver):
             info["calculated_line_nm"] = g.calculated_line_nm
             info["line_drift_meV_per_K"] = g.line_drift_meV_per_K
             info["sixth_to_seventh_meV" if dot.stored == 6 else "second_to_third_meV"] = res.window_meV
+        if corr is not None:
+            info.update(arm_leak_ueV=leak, arm_added_loss_ueV=r["arm_closed"].added_loss_ueV,
+                        arm_open_width_ueV=out, arm_share_out=r["arm_open"].share, arm_early_share=corr.early,
+                        arm_overlap_ratio=corr.overlap_ratio, arm_photon_ratio=corr.photon_ratio,
+                        arm_opening_delay_ps=delay, arm_opening_rise_ps=rise)
         extra = {"beta": 1.0, "phonons_exact": True, "p_loaded": p1 + p2, "g2_signal": g2_sig,
                  "phonon_note": f"phonons: inside the solver they weaken the dot-cavity coupling (factor {z:.2f} on its "
                                 "square) and shape the resonance of the hop; no separate HOM or efficiency factor is "

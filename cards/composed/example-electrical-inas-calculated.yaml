@@ -4,10 +4,10 @@ meta:
   id: example-electrical-inas-calculated
   role: composed-example
   label: Electrical source, InAs dot with calculated levels
-  summary: 'The electrical InAs source with both dots, the barrier between them and the gate stack calculated. The dot that makes the photon is a flat disk, 16 nm wide and 3.59 nm high, and keeps six electrons. The injector is a flat dot of InAs with about 21 % antimony, 10 nm wide and five atomic layers high; with it the hole levels of the two dots line up at the step without
-    acceptors. The barrier between the dots is about 8 nm. Behind the output, without a laser, calculated photons per cycle, overlap and g2 with one clock: 0.208, 0.972 and 0.008 at 77 K, 0.203, 0.966 and 0.010 at 90 K, 0.188, 0.958 and 0.013 at 100 K. Each gives 3 photons at once on the sampler test. At 120 K the same clock gives 0.117, 0.930 and 0.030, 2 photons at once. The simulator puts the cavity on the line of the dot at every temperature. The line moves from 1550 nm at 77 K to 1558 nm at 100 K and 1565 nm at 120 K, so a real cavity meets the line at one temperature and needs tuning; for 3 photons line and cavity must agree within about 0.2 meV. At 77 and 90 K 3 photons
-    hold in all 13 variations tried (hop of 14 to 93 ps, settling of 1.1 to 23 ps, shift of the line, slower contact, 30 % more loss in the closed cavity, timing error of 3 ps), at 100 K in 11 of them; 2 photons at 120 K hold in 10 of 13. What the numbers take for granted - the hole layer keeps its holes only with about 12 nm of InP under it, which hangs on the step of the valence band there; the line-up of the two dots has
-    an error of about 30 meV, and one atomic layer more or less in the injector moves it by 21 to 31 meV, more than the voltage can repair. No report of such an injector dot was found. A class example: the numbers are calculated, for a device nobody has made.'
+  summary: 'The electrical InAs source with both dots, the barrier between them, the gate stack and the output calculated. The dot that makes the photon is a flat disk, 16 nm wide and 3.59 nm high, and keeps six electrons. The injector is a flat dot of InAs with about 21 % antimony, 10 nm wide and five atomic layers high; with it the hole levels of the two dots line up at the step without
+    acceptors. The barrier between the dots is about 8 nm. The cavity gives its light to a guide that ends in a mirror after an arm of 120 um; electrons turn the phase of the arm and so open the output, without a laser. Calculated photons per cycle, overlap and g2 with one clock: 0.180, 0.963 and 0.005 at 77 K, 0.176, 0.955 and 0.007 at 90 K, 0.164, 0.944 and 0.009 at 100 K. Each gives 3 photons at once on the sampler test. At 120 K the same clock gives 0.102, 0.914 and 0.022, 2 photons at once. At 77 and 90 K 3 photons
+    hold in 11 of 13 variations of the dots and the clock (hop of 14 to 93 ps, settling of 1.1 to 23 ps, shift of the line, slower contact, 30 % more loss in the closed cavity, timing error of 3 ps), at 100 K in only 6 of 13; 2 photons at 120 K hold in 9 of 13. The simulator puts the cavity on the line of the dot at every temperature. The line moves from 1550 nm at 77 K to 1558 nm at 100 K and 1565 nm at 120 K, so a real cavity meets the line at one temperature and needs tuning;
+    for 3 photons line and cavity must agree within about 0.2 meV. What the numbers take for granted - the arm is grown in a second step that leaves the dots unharmed, and its phase is set for every device; the hole layer keeps its holes only with about 12 nm of InP under it; the line-up of the two dots has an error of about 30 meV, and one atomic layer more or less in the injector moves it by 21 to 31 meV, more than the voltage can repair. No report of such an injector dot was found. A class example: the numbers are calculated, for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
   name: example-electrical-inas-calculated
@@ -52,10 +52,10 @@ design:
           tag: DR
           source: 'open width: output of 28.2 ueV through two filter cavities in line plus the closed loss'
         eta_out:
-          value: 0.83
+          value: 0.985
           unit: '1'
           tag: DR
-          source: 'light behind two filter cavities (0.84) and a guide filter for stray light (0.985); later losses are not included'
+          source: 'guide filter for stray light; the loss in the arm and its mirror is counted by the drive; later losses are not included'
     drive:
       kind: electrical_one_hole
       params:
@@ -165,27 +165,27 @@ design:
           tag: DR
           source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
         hold_ps:
-          value: -4
+          value: -40
           unit: ps
           tag: DR
-          source: 'the output starts to open 4 ps before the end of the step; clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
+          source: 'the drive of the arm starts 40 ps before the end of the step; the cavity itself opens about 28 ps later. Output through an arm with a mirror, tuned so that 3 photons at once hold from 77 to 100 K, 28 Dec 2026'
         open_gain_meV:
           value: -58
           unit: meV
           tag: DR
           source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
         open_ps:
-          value: 60
+          value: 90
           unit: ps
           tag: DR
-          source: 'clock for 77 to 120 K, chosen so that 3 photons at once survive an unknown shift of the line and an unknown settling time, 28 Dec 2026'
+          source: 'output through an arm with a mirror, tuned so that 3 photons at once hold from 77 to 100 K, 28 Dec 2026'
         open_rise_ps:
-          value: 50
+          value: 37.6
           unit: ps
-          tag: A
-          source: 'opening time asked of the output'
+          tag: DR
+          source: 'time in which the drive turns the phase of the arm'
         close_ps:
-          value: 50
+          value: 30
           unit: ps
           tag: A
           source: 'closing time asked of the output'
@@ -202,8 +202,48 @@ design:
         leak_ueV:
           value: 0.03
           unit: ueV
+          tag: A
+          source: 'not used with the mirror arm, whose own leak is calculated'
+        output:
+          value: mirror arm
+          unit: ''
+          tag: A
+          source: 'the cavity sits beside a guide; one side of it ends in a mirror after an arm whose phase electrons switch, the other leads to the chip through a partial mirror'
+        arm_coupling_ueV:
+          value: 1.84
+          unit: ueV
           tag: DR
-          source: 'two filter cavities in line detuned by 0.3 meV; a field calculation gives 0.009 to 0.019; not measured'
+          source: 'output through an arm with a mirror, tuned so that 3 photons at once hold from 77 to 100 K, 28 Dec 2026'
+        arm_round_trip_ps:
+          value: 5.425
+          unit: ps
+          tag: DR
+          source: 'arm of 120 um with a group index of 6 and 15 um of plain guide'
+        arm_loss:
+          value: 0.1454
+          unit: '1'
+          tag: E
+          source: 'mirror 0.978, joints 8.5 %, electrons 2.45 ueV and 0.45 dB/mm in the guide, a value of silicon guides; not measured for InP'
+        arm_swing:
+          value: 0.7
+          unit: '1'
+          tag: DR
+          source: 'output through an arm with a mirror, tuned so that 3 photons at once hold from 77 to 100 K, 28 Dec 2026; needs 300 ueV of shift in the arm'
+        chip_mirror:
+          value: 0.745
+          unit: '1'
+          tag: DR
+          source: 'output through an arm with a mirror, tuned so that 3 photons at once hold from 77 to 100 K, 28 Dec 2026'
+        chip_phase:
+          value: -0.96
+          unit: rad
+          tag: DR
+          source: 'output through an arm with a mirror, tuned so that 3 photons at once hold from 77 to 100 K, 28 Dec 2026'
+        arm_feed_ps:
+          value: 10
+          unit: ps
+          tag: E
+          source: 'resistance and capacitance of the contacts of the arm, estimated'
         jitter_ps:
           value: 2
           unit: ps
