@@ -233,9 +233,10 @@ def _radii(grid, v, ms):
 
 
 # ------------------------------------------------------------------ electrons
-def _remote_part(m, T) -> float:
-    """Remote-band part of the inverse mass that gives the tabulated mass at the unstrained band edge [DR]."""
-    ev, ec = (1e3 * x for x in M.band_edges(m, T))
+def _remote_part(m) -> float:
+    """Remote-band part of the inverse mass that gives the tabulated mass at the unstrained band edge [DR]. The table
+    holds for 0 K, so the gap is taken there: the part stays fixed and the mass falls with the gap when it is warmer."""
+    ev, ec = (1e3 * x for x in M.band_edges(m, 0.0))
     gap, dso = ec - ev, 1e3 * m.p["d_so"]
     return 1 / m.p["m_e"] - _kane_energy_meV(m) / 3 * (2 / gap + 1 / (gap + dso))
 
@@ -248,12 +249,11 @@ class _Edge:
         ev, ec = (1e3 * x for x in M.band_edges(m, T))
         dso = 1e3 * m.p["d_so"]
         self.ep = _kane_energy_meV(m)
-        gap = ec - ev
-        self.remote = 1 / m.p["m_e"] - self.ep / 3 * (2 / gap + 1 / (gap + dso))
+        self.remote = _remote_part(m)
         if set(m.composition) == {"InAs", "InSb"}:
             # [DR] the tabulated mass of InAsSb belongs to the older gap bowing (0.67 eV); with the measured gap it
             # would make the electron far too heavy. The remote-band part is averaged over the pure compounds instead
-            self.remote = sum(f * _remote_part(M.binary(b), T) for b, f in m.composition.items())
+            self.remote = sum(f * _remote_part(M.binary(b)) for b, f in m.composition.items())
         if shear is None:
             self.c, self.hh, self.lh, self.so = ec, ev, ev, ev - dso
         else:

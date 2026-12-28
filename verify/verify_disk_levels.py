@@ -256,7 +256,11 @@ near("10. with one hole in A and the levels lined up the coupling at 8 nm", dl.h
 check("10. a coupling outside the barriers of 3 to 14 nm gives None",
       dl.barrier_for_coupling(*pair, 5.0, 6, -51.0) is None and dl.barrier_for_coupling(*pair, 1e-5, 6, -51.0) is None)
 drift = dl.line_drift_meV_per_K("InAlAs", "InAs", 3.582, 16.0, 77.0, 6)
-check("10. the line of the InAs dot moves 0.2 to 0.35 meV per K at 77 K", 0.2 <= drift <= 0.35, f"{drift:.3f}")
+# single InAs dots on InP measured from 10 to 120 K: 0.18 to 0.19 meV per K near 77 K (New J. Phys. 14, 023037, p. 11)
+check("10. the line of the InAs dot moves 0.13 to 0.25 meV per K at 77 K", 0.13 <= drift <= 0.25, f"{drift:.3f}")
+# by hand: the gap of InAs falls by 9.6 meV from 0 to 77 K, which adds 0.92 to the inverse mass 1 / 0.026
+warm = dl._Edge(dl.dot_material("InAs", 77.0), 77.0, None)
+near("10. edge mass of InAs at 77 K", 1.0 / warm.inverse_z(warm.c), 0.02539, 0.0001, "m0")
 
 print(f"{_N[1]}/{_N[0]} calculated-level checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

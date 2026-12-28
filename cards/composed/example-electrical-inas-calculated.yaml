@@ -4,9 +4,9 @@ meta:
   id: example-electrical-inas-calculated
   role: composed-example
   label: Electrical source, InAs dot with calculated levels
-  summary: 'The electrical InAs source with both dots, the barrier between them and the gate stack calculated. The dot that makes the photon is a flat disk, 16 nm wide and 3.52 nm high, and keeps six electrons. The injector is a flat dot of InAs with about 21 % antimony, 10 nm wide and five atomic layers high; with it the hole levels of the two dots line up at the step without
-    acceptors. The barrier between the dots is about 8 nm. Behind the output, without a laser, calculated photons per cycle, overlap and g2 with one clock: 0.208, 0.972 and 0.008 at 77 K, 0.204, 0.965 and 0.010 at 90 K, 0.190, 0.956 and 0.013 at 100 K. Each gives 3 photons at once on the sampler test. At 120 K the same clock gives 0.117, 0.923 and 0.031, 2 photons at once. The simulator puts the cavity on the line of the dot at every temperature. The line moves from 1550 nm at 77 K to 1563 nm at 100 K and 1575 nm at 120 K, so a real cavity is made for one temperature and needs tuning; in an earlier version of this design 3 photons needed line and cavity within about 0.2 meV at 77 K and 0.1 meV at 100 K. At 77 and 90 K 3 photons
-    hold in all 13 variations tried (hop of 14 to 93 ps, settling of 1.1 to 23 ps, shift of the line, slower contact, 30 % more loss in the closed cavity, timing error of 3 ps), at 100 K in 9 of them; 2 photons at 120 K hold in 9 of 13. What the numbers take for granted - the hole layer keeps its holes only with about 12 nm of InP under it, which hangs on the step of the valence band there; the line-up of the two dots has
+  summary: 'The electrical InAs source with both dots, the barrier between them and the gate stack calculated. The dot that makes the photon is a flat disk, 16 nm wide and 3.59 nm high, and keeps six electrons. The injector is a flat dot of InAs with about 21 % antimony, 10 nm wide and five atomic layers high; with it the hole levels of the two dots line up at the step without
+    acceptors. The barrier between the dots is about 8 nm. Behind the output, without a laser, calculated photons per cycle, overlap and g2 with one clock: 0.208, 0.972 and 0.008 at 77 K, 0.203, 0.966 and 0.010 at 90 K, 0.188, 0.958 and 0.013 at 100 K. Each gives 3 photons at once on the sampler test. At 120 K the same clock gives 0.117, 0.930 and 0.030, 2 photons at once. The simulator puts the cavity on the line of the dot at every temperature. The line moves from 1550 nm at 77 K to 1558 nm at 100 K and 1565 nm at 120 K, so a real cavity meets the line at one temperature and needs tuning; for 3 photons line and cavity must agree within about 0.2 meV. At 77 and 90 K 3 photons
+    hold in all 13 variations tried (hop of 14 to 93 ps, settling of 1.1 to 23 ps, shift of the line, slower contact, 30 % more loss in the closed cavity, timing error of 3 ps), at 100 K in 11 of them; 2 photons at 120 K hold in 10 of 13. What the numbers take for granted - the hole layer keeps its holes only with about 12 nm of InP under it, which hangs on the step of the valence band there; the line-up of the two dots has
     an error of about 30 meV, and one atomic layer more or less in the injector moves it by 21 to 31 meV, more than the voltage can repair. No report of such an injector dot was found. A class example: the numbers are calculated, for a device nobody has made.'
   note: class example built from registry kinds; not a paper reproduction
 design:
@@ -29,7 +29,7 @@ design:
           tag: A
           source: 'levels of a flat disk: electron mass that grows with the energy, four-band holes'
         height_nm:
-          value: 3.518
+          value: 3.591
           unit: nm
           tag: DR
           source: 'height at which the 16 nm wide disk with six electrons emits at 1550 nm at 77 K, calculated'
@@ -100,7 +100,7 @@ design:
           tag: DR
           source: 'five atomic layers'
         injector_sb:
-          value: 0.2168
+          value: 0.2166
           unit: '1'
           tag: DR
           source: 'antimony share that lines up the two dots at a field of 46 kV/cm in this calculation; separate balances give 0.204 to 0.208'
