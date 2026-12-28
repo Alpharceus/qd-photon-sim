@@ -1,0 +1,220 @@
+# Electrical one-hole-per-cycle source: InAs dot in InAlAs keeping six electrons, 16 nm wide, with an injector dot of InAsSb. Shells, charging energies and line of both dots are calculated from their size. 77 K, no laser. A class example with calculated numbers, not a device that has been made.
+# Every leaf below carries a provenance tag and a source; unspecified parameters take the registry defaults.
+meta:
+  id: example-electrical-inas-calculated
+  role: composed-example
+  label: Electrical source, InAs dot with calculated levels
+  summary: 'The electrical InAs source with both dots redesigned from calculated levels. The dot that makes the photon is a flat disk, 16 nm wide and 3.58 nm high, and keeps six electrons. The injector is a flat dot of InAs with 21 % antimony, 10 nm wide and five atomic layers high; with it the hole levels of
+    the two dots line up at the step without acceptors. Behind the output, without a laser, calculated photons per cycle, overlap and g2 with one and the same clock: 0.317, 0.969 and 0.011 at 77 K (4 photons at once on the sampler test, with no margin), 0.280, 0.960 and 0.017 at 90 K (3), 0.227, 0.950 and 0.024 at 100 K (3). At 120 K it passes no
+    row of the test. Holes that are caught in the injector during the cycle would take another 4 to 5 % of the photons and are not in the numbers. The result to rely on is 3 photons at once from 77 to 100 K. It holds at 77 and 90 K if the step level is off by 0.5 meV or the closed cavity loses 30 % more; at 1 meV off only 2 photons are left on one side. The
+    clock must fit the shift of the line with the field - with a dipole length of 0.1 nm instead of 0.4 nm this clock leaves 2 photons at once at 77 K and none at 90 K. The line-up of the two dots is calculated with an error of about 30 meV, a second calculation asks for 17 % antimony, and one atomic layer more or less in the injector moves it by 21 to 31 meV, more than the voltage can
+    repair. No report of such an injector dot was found. A class example: the numbers are calculated, for a device nobody has made.'
+  note: class example built from registry kinds; not a paper reproduction
+design:
+  name: example-electrical-inas-calculated
+  platform: composed
+  composed:
+    schema: fsim-composed/1
+    solver: auto
+    T_K:
+      value: 77
+      unit: K
+      tag: A
+      source: operating temperature of the class example
+    material:
+      kind: inas_inalas_inp
+      params:
+        level_model:
+          value: calculated
+          unit: ''
+          tag: A
+          source: 'levels of a flat disk: electron mass that grows with the energy, four-band holes'
+        height_nm:
+          value: 3.582
+          unit: nm
+          tag: DR
+          source: 'height at which the 16 nm wide disk with six electrons emits at 1550 nm at 77 K, calculated'
+        diameter_nm:
+          value: 16
+          unit: nm
+          tag: DR
+          source: 'narrow enough to keep exactly six electrons, about the same shells as a lens with a 25 nm base'
+    structure:
+      kind: open_cavity
+      params:
+        g_ueV:
+          value: 96.6
+          unit: ueV
+          tag: DR
+          source: '76.7 ueV / sqrt(0.63), light volume at the dot in an H1 cavity from two field solvers, lifetime 1.7 ns'
+        kappa_ueV:
+          value: 32.9
+          unit: ueV
+          tag: DR
+          source: 'open width: output of 28.2 ueV through two filter cavities in line plus the closed loss'
+        eta_out:
+          value: 0.83
+          unit: '1'
+          tag: DR
+          source: 'light behind two filter cavities (0.84) and a guide filter for stray light (0.985); later losses are not included'
+    drive:
+      kind: electrical_one_hole
+      params:
+        Q_closed:
+          value: 207700
+          unit: '1'
+          tag: E
+          source: 'loss budget with untreated hole walls, the output leak and 5e11 electrons in each doped layer; the drive adds the electrons above that. In total 4.66 ueV, a quality factor of 172 000'
+        contact_ps:
+          value: 13.4
+          unit: ps
+          tag: DR
+          source: 'solved gate stack, electron layer 8.8 nm from the dot; range 6.5 to 27 ps, not measured'
+        relax_ps:
+          value: 2.06
+          unit: ps
+          tag: DR
+          source: 'calculated at the step for the older, wider dot; not measured, 1.1 ps was seen in InAs dots in GaAs'
+        hop_ps:
+          value: 33
+          unit: ps
+          tag: A
+          source: 'the hop time is the input; the barrier that gives it is computed'
+        f_rep_MHz:
+          value: 500
+          unit: MHz
+          tag: A
+          source: 'fill, wait, step, opening and removal of this clock take about 1.5 ns'
+        gate:
+          value: real
+          unit: ''
+          tag: A
+          source: 'the gate voltage is followed in time'
+        injector_diameter_nm:
+          value: 10
+          unit: nm
+          tag: DR
+          source: 'a wider injector has hole levels so close that it does not hold exactly two holes'
+        injector_height_nm:
+          value: 1.4675
+          unit: nm
+          tag: DR
+          source: 'five atomic layers'
+        injector_sb:
+          value: 0.209
+          unit: '1'
+          tag: DR
+          source: 'antimony share that lines up the two dots at a field of 51 kV/cm in this calculation; a second calculation gives 0.169'
+        counter_field_kVcm:
+          value: 51
+          unit: kV/cm
+          tag: DR
+          source: 'field at the dots at the step, solved gate stack'
+        fermi_offset_meV:
+          value: 22
+          unit: meV
+          tag: DR
+          source: 'solved gate stack'
+        electron_lever:
+          value: 1.37
+          unit: '1'
+          tag: DR
+          source: 'solved gate stack'
+        donors_cm2:
+          value: 1.2e+12
+          unit: cm^-2
+          tag: DR
+          source: 'solved gate stack; the layer keeps 5e11 electrons at the open level'
+        gate_donors_cm2:
+          value: 7.5e+11
+          unit: cm^-2
+          tag: DR
+          source: 'solved gate stack'
+        gate_rc_ps:
+          value: 10
+          unit: ps
+          tag: DR
+          source: 'solved gate stack, at most 9.5 ps'
+        wait_depth_meV:
+          value: 56
+          unit: meV
+          tag: DR
+          source: 'depth of the second hole of the injector in the wait, solved gate stack with a graded hole layer'
+        fill_ps:
+          value: 600
+          unit: ps
+          tag: DR
+          source: 'solved cycle'
+        fill_gain_meV:
+          value: 44
+          unit: meV
+          tag: DR
+          source: 'gate stack at a fill voltage of about -0.07 V'
+        wait_ps:
+          value: 350
+          unit: ps
+          tag: DR
+          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+        wait_gain_meV:
+          value: -9
+          unit: meV
+          tag: DR
+          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+        step_ps:
+          value: 117
+          unit: ps
+          tag: DR
+          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+        hold_ps:
+          value: -12
+          unit: ps
+          tag: DR
+          source: 'the output starts to open 12 ps before the end of the step; one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+        open_gain_meV:
+          value: -46
+          unit: meV
+          tag: DR
+          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+        open_ps:
+          value: 160
+          unit: ps
+          tag: DR
+          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+        open_rise_ps:
+          value: 50
+          unit: ps
+          tag: A
+          source: 'opening time asked of the output'
+        close_ps:
+          value: 50
+          unit: ps
+          tag: A
+          source: 'closing time asked of the output'
+        removal_ps:
+          value: 150
+          unit: ps
+          tag: DR
+          source: 'solved cycle'
+        removal_gain_meV:
+          value: 4
+          unit: meV
+          tag: DR
+          source: 'one clock for 77 to 100 K, searched with this simulator and calculated levels, 28 Dec 2026'
+        leak_ueV:
+          value: 0.03
+          unit: ueV
+          tag: DR
+          source: 'two filter cavities in line detuned by 0.3 meV; a field calculation gives 0.009 to 0.019; not measured'
+        jitter_ps:
+          value: 2
+          unit: ps
+          tag: A
+          source: 'design value of the timing error of the opening'
+        electron_leak_per_ns:
+          value: 0.41
+          unit: 1/ns
+          tag: DR
+          source: 'electrons that leave the dot during the step, taken over from the solved stack of the earlier design'
+    setup:
+      kind: lens_fibre_det
+      params: {}
