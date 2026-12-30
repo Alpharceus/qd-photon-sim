@@ -77,6 +77,11 @@ near("3. 3.57 x 16 nm with six electrons, first hole gap", d.D_h_meV, 38.0, 4.0)
 check("3. F of the ground state is 3/2", d.hole_levels_meV[0] == (0.0, 1.5), str(d.hole_levels_meV[:3]))
 inj = dl.disk_dot("InAlAs", ("InAsSb", 0.24, 0.67, 0.0), 1.4675, 10.0, 77.0, 0)
 near("3. injector InAs0.76Sb0.24 1.4675 x 10 nm, first hole gap", inj.D_h_meV, 44.0, 4.0)
+# from a separate script that builds the alloy itself from the published bowings
+inj = dl.disk_dot("InAlAs", ("InGaAsSb", 0.4, 0.164), 8 * 0.2935, 9.0, 77.0, 0)
+near("3. injector In0.6Ga0.4As0.84Sb0.16 2.348 x 9 nm, electron depth", inj.B_e_meV, 145.1, 0.5)
+near("3. the same injector, first hole gap", inj.hole_levels_meV[1][0], 37.6, 0.3)
+near("3. the same injector, second hole gap", inj.hole_levels_meV[2][0], 57.0, 0.3)
 
 # ------------------------------------------------------------------ 4. strain off, bands apart, very wide disk
 T, h, D = 77.0, 4.0, 400.0

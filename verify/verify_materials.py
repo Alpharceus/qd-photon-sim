@@ -10,6 +10,7 @@ constants, binary gaps) and loose where the literature itself spreads
 """
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -243,6 +244,44 @@ bool_check("n((Al0.70Ga0.30)0.51In0.49P,800nm) < n((Al0.50Ga0.50)0.51In0.49P,800
            < M.refractive_index("(Al0.50Ga0.50)0.51In0.49P", 800.0),
            "more Al -> lower n; x=0.70 interpolates between the (now tabulated) "
            "x=0.5 and x=1.0 (AlInP) anchors")
+
+print("== InGaAsSb: the four-binary rule by hand, and its two limits ==")
+# Vurgaftman, Meyer, Ram-Mohan, JAP 89, 5815 (2001), Tables I, III, VII, IX (binaries: Eg(0) eV, alpha eV/K, beta K,
+# unstrained valence edge eV, spin-orbit eV, electron mass) and XIII, XVIII, XXI, XXII (bowing); InAsSb gap 0.938 and
+# valence -0.380 eV from Webster et al., J. Appl. Phys. 118, 245706 (2015)
+_B = {"InAs": (0.417, 0.276e-3, 93.0, -0.59, 0.39, 0.026), "GaAs": (1.519, 0.5405e-3, 204.0, -0.80, 0.341, 0.067),
+      "InSb": (0.235, 0.32e-3, 170.0, 0.0, 0.81, 0.0135), "GaSb": (0.812, 0.417e-3, 140.0, -0.03, 0.76, 0.039)}
+for g, x in ((0.3, 0.285), (0.4, 0.164)):
+    f = {"InAs": (1 - g) * (1 - x), "InSb": (1 - g) * x, "GaAs": g * (1 - x), "GaSb": g * x}
+    gap = {b: v[0] - v[1] * 77.0 ** 2 / (77.0 + v[2]) for b, v in _B.items()}
+    v_w, iii_w = x * (1 - x), g * (1 - g)
+    lin = lambda i: sum(f[b] * _B[b][i] for b in f)
+    hand = {
+        "gap": sum(f[b] * gap[b] for b in f) - v_w * ((1 - g) * 0.938 + g * 1.43)
+        - iii_w * ((1 - x) * 0.477 + x * 0.415),
+        "vbo": lin(3) - v_w * ((1 - g) * -0.380 + g * -1.06) - iii_w * (1 - x) * -0.38,
+        "d_so": lin(4) - v_w * ((1 - g) * 1.2 + g * 0.6) - iii_w * ((1 - x) * 0.15 + x * 0.1),
+        "m_e": lin(5) - v_w * (1 - g) * 0.035 - iii_w * ((1 - x) * 0.0091 + x * 0.0092),
+    }
+    m = M.InGaAsSb(g, x, 77.0)
+    got = {"gap": M.bandgap(m, 77.0), "vbo": m.p["vbo"], "d_so": m.p["d_so"], "m_e": m.p["m_e"]}
+    for k in hand:
+        check(f"InGaAsSb g={g}, x={x}, 77 K: {k}", got[k], hand[k], 1e-9, "the rule by hand")
+
+
+def _same(a, b, keys, T):
+    pairs = [(M.bandgap(a, T, v), M.bandgap(b, T, v)) for v in ("G", "X", "L")] + [(a.p[k], b.p[k]) for k in keys]
+    return all(math.isclose(u, v, rel_tol=1e-12, abs_tol=0.0) for u, v in pairs)
+
+
+for T in (77.0, 300.0):
+    for x in (0.0, 0.164, 0.7):
+        bool_check(f"InGaAsSb without Ga is InAsSb({x}) at {T:g} K",
+                   _same(M.InGaAsSb(0.0, x, T), M.InAsSb(x, T), ("vbo", "d_so", "m_e", "g1", "g2", "g3"), T))
+    for g in (0.3, 0.6):
+        bool_check(f"InGaAsSb without Sb is InGaAs({1 - g:g}) at {T:g} K",
+                   _same(M.InGaAsSb(g, 0.0, T), M.InGaAs(1 - g),
+                         ("vbo", "d_so", "m_e", "g1", "g2", "g3", "a300", "a_c"), T))
 
 n_pass = sum(RESULTS)
 print(f"\n{n_pass}/{len(RESULTS)} materials checks passed")

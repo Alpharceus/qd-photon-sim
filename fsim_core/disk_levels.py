@@ -87,8 +87,8 @@ _BARRIER_PROBE_NM = (5.0, 9.0)               # [A] its first two solved barriers
 
 # ------------------------------------------------------------------ materials
 def dot_material(dot, T: float = 77.0) -> M.Material:
-    """Material of a dot given as "InAs", ("InAsP", x_as), ("InGaAsP", x_ga, y_as) or
-    ("InAsSb", x_sb[, gap_bowing_eV, valence_bowing_eV])."""
+    """Material of a dot given as "InAs", ("InAsP", x_as), ("InGaAsP", x_ga, y_as),
+    ("InAsSb", x_sb[, gap_bowing_eV, valence_bowing_eV]) or ("InGaAsSb", x_ga, x_sb)."""
     if dot == "InAs" or dot == ("InAs",):
         return M.binary("InAs")
     kind, *x = dot
@@ -98,6 +98,8 @@ def dot_material(dot, T: float = 77.0) -> M.Material:
         return M.InGaAsP(*x)
     if kind == "InAsSb":
         return M.InAsSb(x[0], T, *x[1:])
+    if kind == "InGaAsSb":
+        return M.InGaAsSb(x[0], x[1], T)
     raise ValueError(f"unknown dot material {dot!r}")
 
 
@@ -250,9 +252,10 @@ class _Edge:
         dso = 1e3 * m.p["d_so"]
         self.ep = _kane_energy_meV(m)
         self.remote = _remote_part(m)
-        if set(m.composition) == {"InAs", "InSb"}:
+        if any(b.endswith("Sb") for b in m.composition):
             # [DR] the tabulated mass of InAsSb belongs to the older gap bowing (0.67 eV); with the measured gap it
-            # would make the electron far too heavy. The remote-band part is averaged over the pure compounds instead
+            # would make the electron far too heavy. The remote-band part is averaged over the pure compounds instead,
+            # in InGaAsSb too
             self.remote = sum(f * _remote_part(M.binary(b)) for b, f in m.composition.items())
         if shear is None:
             self.c, self.hh, self.lh, self.so = ec, ev, ev, ev - dso

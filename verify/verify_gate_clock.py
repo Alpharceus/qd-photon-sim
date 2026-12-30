@@ -554,5 +554,21 @@ check("12. InGaAsP 77 K without a wait: the loss changes the photons by less tha
 check("12. the note about the loss is there with the long wait and not without a wait or without the loss",
       noted(lossy) and not noted(short) and not noted(lossless))
 
+# ------------------------------------------------------------------ 13. the level of the injector in the fill
+CALC = "example-electrical-inas-calculated"
+scalars(example(CALC))
+d, gate = _LAST["dots"], _LAST["gate"]
+found = gc.fill_first_meV(_LAST["T"], d.contact.fill_fermi_meV, d.U_A_meV, d.gap_A_meV, gate.fill_contact_ps,
+                          d.contact.mass_ratio, d.carriers)
+given = replace(d, contact=replace(d.contact, fill_first_meV=found))
+plain_run, set_run = (_RUN(x, gate, _LAST["T"], _LAST["step"], _LAST["open"], **_LAST["kw"]) for x in (d, given))
+check("13. the first level that the search returns, given by hand, gives the identical run",
+      d.contact.fill_first_meV is None and plain_run == set_run, f"{found:.2f} meV")
+# from a separate program
+s = scalars(example(CALC, drive={"fill_depth_meV": 87.0}))
+check("13. the second hole 87 meV below the Fermi level: photons 0.207, overlap 0.970, g2 0.003 at 77 K",
+      abs(s["B_first_lens"] - 0.207) <= 0.003 and abs(s["hom_I"] - 0.970) <= 0.001 and abs(s["g2_0"] - 0.003) <= 0.002,
+      f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.4f}")
+
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

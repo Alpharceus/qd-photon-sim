@@ -200,6 +200,9 @@ dead_control:
     drive.electrical_one_hole.hole_gap_factor: {T_K: 77.0, material.level_model: one-band}
     drive.electrical_one_hole.lens_share: {T_K: 77.0, material.level_model: one-band}
     drive.electrical_one_hole.injector_sb: {T_K: 77.0, material.level_model: calculated}
+    drive.electrical_one_hole.injector_ga: {T_K: 77.0, material.level_model: calculated}
+    # the level of the injector in the fill acts only with the real gate
+    drive.electrical_one_hole.fill_depth_meV: {drive.gate: real}
     material.inas_inalas_inp.line_electrons: {material.level_model: calculated}
     material.inas_inp_solved.line_electrons: {material.level_model: calculated}
     material.ingaasp_inp.line_electrons: {material.level_model: calculated}

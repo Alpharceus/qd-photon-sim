@@ -74,7 +74,7 @@ _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm",
                 "escape_per_ns", "off_line_life_ns", "layer_sink", "seventh_meV", "wait_depth_meV", "jitter_ps",
                 "open_gain_meV", "open_ps", "close_ps", "removal_gain_meV", "donors_cm2", "dipole_nm",
                 "electron_leak_per_ns", "gate_donors_cm2", "electron_lever",
-                "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2", "injector_sb")
+                "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2", "injector_sb", "injector_ga", "fill_depth_meV")
 _ARM = "mirror arm"
 _ARM_NAMES = ("arm_coupling_ueV", "arm_round_trip_ps", "arm_loss", "arm_swing", "chip_mirror", "chip_phase",
               "arm_feed_ps")
@@ -120,6 +120,9 @@ def params() -> list:
            hi=6.0),
         _P("injector_sb", "1", 0.0, r"x_{\mathrm{Sb}}",
            "Antimony share of the injector dot, InAs(1-x)Sb(x). Used only with calculated levels.", lo=0.0, hi=0.4),
+        _P("injector_ga", "1", 0.0, r"y_{\mathrm{Ga}}",
+           "Gallium share of the injector dot, In(1-y)Ga(y)As(1-x)Sb(x). Used only with calculated levels.", lo=0.0,
+           hi=0.6),
         _P("hop_ps", "ps", 5.0, r"\tau_{\mathrm{hop}}",
            "Time of the hole's hop from the injector in resonance. The barrier thickness that gives it is computed.",
            lo=0.5, hi=200.0, scale="log"),
@@ -238,15 +241,20 @@ def params() -> list:
         _P("barrier_sheet_cm2", "cm^-2", 0.0, r"N_{\mathrm s}",
            "Ionised dopants in the thin barrier between the injector and the layer that fills it; their field adds to "
            "the counter field.", lo=0.0, hi=2e12, visible_if={"gate": ["real"]}),
+        _P("fill_depth_meV", "meV", 0.0, r"E_{\mathrm{fill}}",
+           "How deep the second hole of the injector lies below the Fermi level of the hole layer in the fill. 0 = the "
+           "depth that loads best.", lo=0.0, hi=200.0, tag="DR", source="solved gate stack [DR]",
+           visible_if={"gate": ["real"]}),
     ]
 
 
 def plan_inputs(g, vals=None) -> dict:
-    """Raw one-hole parameters read through the drive's getter `g`. injector_sb acts only with calculated levels: at its
-    default 0 it is not read (vals: the drive's values), so that it leaves no mark in the provenance."""
-    sb = getattr(vals, "_d", vals or {}).get("injector_sb", 0.0)
-    out = {n: g(n) for n in _PARAM_NAMES if n != "injector_sb"}
-    out["injector_sb"] = g("injector_sb") if sb else 0.0
+    """Raw one-hole parameters read through the drive's getter `g`. injector_sb and injector_ga act only with calculated
+    levels and fill_depth_meV only above 0: at its default 0 none of them is read (vals: the drive's values), so that
+    it leaves no mark in the provenance."""
+    at_zero = ("injector_sb", "injector_ga", "fill_depth_meV")
+    out = {n: g(n) for n in _PARAM_NAMES if n not in at_zero}
+    out.update({n: g(n) if getattr(vals, "_d", vals or {}).get(n, 0.0) else 0.0 for n in at_zero})
     if getattr(vals, "_d", vals or {}).get("output", "width") != "width":     # the same: no mark at the default
         out.update({n: g(n) for n in ("output",) + _ARM_NAMES})
     return out
@@ -337,10 +345,11 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
     hole_levels, hop_gap_B, line_nm, drift = (), None, None, None
     if calculated:
         # [DR] both dots from the calculated levels: no lens correction, no factor on the hole gaps
-        sb = float(p["injector_sb"])
+        sb, ga = float(p["injector_sb"]), float(p["injector_ga"])
+        spec_A = ("InGaAsSb", ga, sb) if ga > 0.0 else ("InAsSb", sb) if sb > 0.0 else "InAs"
         try:
             dk = disk_levels.disk_dot(host, solved.dot_spec, h_B, float(solved.diameter_nm), T, stored_B)
-            inj = disk_levels.disk_dot(host, ("InAsSb", sb) if sb > 0.0 else "InAs", h_A, d_A, T, 0)
+            inj = disk_levels.disk_dot(host, spec_A, h_A, d_A, T, 0)
         except ValueError as exc:
             _refuse(f"the levels of the two dots cannot be solved: {exc}")
         if dk.D_h_meV is None or dk.D_h2_meV is None or inj.D_h_meV is None:
@@ -357,7 +366,6 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
         hole_levels = tuple(gap for gap, _ in dk.hole_levels_meV[1:])
         hop_gap_B = dk.D_h_same_F_meV if dk.D_h_same_F_meV is not None else hole_levels[-1]
         line_nm = dk.line_nm
-        spec_A = ("InAsSb", sb) if sb > 0.0 else "InAs"
         material_A = disk_levels.dot_material(spec_A, T)
         drift = disk_levels.line_drift_meV_per_K(host, solved.dot_spec, h_B, float(solved.diameter_nm), T, stored_B)
         pull = -float(p["counter_field_kVcm"])           # negative: holes are pushed from B to A (disk_levels)
@@ -515,6 +523,7 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
               (gc.layer(gc.WELL_HOLES, eps), gc.WELL_HOLES_NM, gc.WELL_HOLES_NM + d))
     sink = gc.sink_density(cloud, height, layers, T, float(p["layer_sink"]))
     density, mass = gc.WELL_HOLES[:2]
+    depth = float(p["fill_depth_meV"])                  # 0: the gate cycle puts the level where it loads best
     V, pull = g.attraction, oh._attraction_B(dot)
     gap_B = dot.D_h_meV if g.hop_gap_B_meV is None else g.hop_gap_B_meV
     dots = gc.Dots(
@@ -533,7 +542,8 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
         contact=gc.Contact(fill_fermi_meV=ir.fermi_level_meV(density, mass, T),
                            rest_fermi_meV=-float(p["depletion_meV"]),
                            rest_first_meV=min(_WELL_EDGE_MEV, -float(p["wait_depth_meV"]) - g.U_hh_injector),
-                           mass_ratio=_WELL_MASS_RATIO),
+                           mass_ratio=_WELL_MASS_RATIO,
+                           fill_first_meV=-depth - g.U_hh_injector if depth > 0.0 else None),
         lifetime_ns=1.0 / (em.gamma0_ns + em.k_nr_ns))
     gate = gc.Gate(fill_ps=float(p["fill_ps"]), wait_ps=float(p["wait_ps"]), rc_ps=float(p["gate_rc_ps"]),
                    fill_gain_meV=float(p["fill_gain_meV"]), wait_gain_meV=float(p["wait_gain_meV"]),

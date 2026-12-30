@@ -188,6 +188,11 @@ BOWING = {
     ("InSb", "InAs"): {"Eg_G": 0.67, "Eg_X": 0.6, "Eg_L": 0.6, "d_so": 1.2, "m_e": 0.035},
     # [DR] unit Gamma bowing: InAsSb() adds (its gap bowing - 0.67) times this
     ("InSb", "InAs", "gap"): {"Eg_G": 1.0},
+    # [V] Vurgaftman, Meyer & Ram-Mohan, JAP 89, 5815 (2001), Table XXI; the valence bowing is in the sense of
+    # ("InAs", "GaAs"): negative raises the valence edge of the alloy
+    ("GaSb", "GaAs"): {"Eg_G": 1.43, "Eg_X": 1.2, "Eg_L": 1.2, "d_so": 0.6, "vbo": -1.06},
+    # [V] V01 Table XVIII (its interband F bowing is not a field here)
+    ("GaSb", "InSb"): {"Eg_G": 0.415, "Eg_X": 0.33, "Eg_L": 0.4, "d_so": 0.1, "m_e": 0.0092},
 }
 
 _BOWABLE = ("Eg_G", "Eg_X", "Eg_L", "d_so", "m_e", "vbo", "a_c")
@@ -342,6 +347,31 @@ def InAsSb(x_sb: float, T: float = 77.0, gap_bowing: float | None = None,
     m.bow_terms.append((("InSb", "InAs", "gap"), x_sb, Cg - BOWING[("InSb", "InAs")]["Eg_G"]))
     m.p["vbo"] -= Cv * x_sb * (1.0 - x_sb)
     return m
+
+
+def InGaAsSb(x_ga: float, x_sb: float, T: float = 77.0) -> Material:
+    """In_1-g Ga_g As_1-x Sb_x (g = x_ga, x = x_sb) [DR]: the four binaries mixed linearly, less the bowing of the two
+    group-V pairs weighted with the group-III shares, less the bowing of the two group-III pairs weighted with the
+    group-V shares. The InAsSb pair has the gap and valence bowing of InAsSb(x_sb, T), so x_ga = 0 gives that alloy
+    and x_sb = 0 gives InGaAs(1 - x_ga)."""
+    g, x = float(x_ga), float(x_sb)
+    if not (0.0 <= g <= 1.0 and 0.0 <= x <= 1.0):
+        raise ValueError("compositions x_ga and x_sb must be in [0,1]")
+    shares = {"InSb": (1.0 - g) * x, "InAs": (1.0 - g) * (1.0 - x), "GaAs": g * (1.0 - x), "GaSb": g * x}
+    iii = InAsSb(x, T)
+    cg = iii.bow_terms[-1]                      # the InAsSb gap correction, weighted with the In share below
+    # (pair, share of the first binary in the pair, weight)
+    terms = [(("InSb", "InAs"), x, 1.0 - g), (cg[0], cg[1], cg[2] * (1.0 - g)), (("GaSb", "GaAs"), x, g),
+             (("InAs", "GaAs"), 1.0 - g, 1.0 - x), (("GaSb", "InSb"), g, x)]
+    pure = {b: _bin_dict(BINARIES[b]) for b in shares}
+    out = {k: sum(f * pure[b][k] for b, f in shares.items()) for k in _BOWABLE + _LINEAR}
+    for pair, xa, wt in terms:
+        for k in _BOWABLE:
+            out[k] -= wt * xa * (1.0 - xa) * _bow(k, pair, xa)
+    # InAsSb() changes the valence edge of its ternary directly; the same change, weighted with the In share
+    out["vbo"] += (1.0 - g) * (iii.p["vbo"] - ternary("InSb", "InAs", x).p["vbo"])
+    return Material(f"In{1 - g:.3f}Ga{g:.3f}As{1 - x:.3f}Sb{x:.3f}", out,
+                    {b: f for b, f in shares.items() if f > 0.0}, "DR", bow_terms=terms)
 
 
 def AlInAs(x_al: float = 0.48) -> Material:

@@ -382,15 +382,17 @@ def donor_loss_ueV(donors_cm2, gate_donors_cm2=0.0):
 @dataclass(frozen=True)
 class Contact:
     """The reservoir of A. fill / rest = the Fermi level above the well's band edge during the fill and otherwise. In the
-    fill A's level is put where it loads best. Outside the fill its first level lies rest_first above that edge, or,
-    with rest_first = None, it follows the gate: first level of the fill + offset + lever x (fill gain - gain of the
-    phase). offset = lowest level of the supplying layer in the fill above its band edge, which it loses afterwards."""
+    fill A's first level is fill_first or, with fill_first = None, it is put where it loads best. Outside the fill its
+    first level lies rest_first above that edge, or, with rest_first = None, it follows the gate: first level of the
+    fill + offset + lever x (fill gain - gain of the phase). offset = lowest level of the supplying layer in the fill
+    above its band edge, which it loses afterwards."""
     fill_fermi_meV: float
     rest_fermi_meV: float
     rest_first_meV: float = None
     lever: float = 0.0
     offset_meV: float = 0.0
     mass_ratio: float = 1.0
+    fill_first_meV: float = None
 
 
 @dataclass(frozen=True)
@@ -497,8 +499,8 @@ class _Cycle:
         self.d, self.g, self.T, self.early = dots, gate, T_K, early_hops
         self.dipole_nm, self.line = dipole_nm, line
         d, c = dots, dots.contact
-        first = fill_first_meV(T_K, c.fill_fermi_meV, d.U_A_meV, d.gap_A_meV, gate.fill_contact_ps, c.mass_ratio,
-                               d.carriers)
+        first = c.fill_first_meV if c.fill_first_meV is not None else fill_first_meV(
+            T_K, c.fill_fermi_meV, d.U_A_meV, d.gap_A_meV, gate.fill_contact_ps, c.mass_ratio, d.carriers)
         args = (d.U_A_meV, d.gap_A_meV, gate.fill_contact_ps, c.mass_ratio)
         self.fill_con = _contact_rates(T_K, c.fill_fermi_meV, first, *args)
 
