@@ -195,7 +195,8 @@ def hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm, extra=None, leng
                          lo_modes=(osm.LOMode(43.0, 0.077), osm.LOMode(30.0, 0.028)))
 
 
-def electron_store(T_K, lever, pull_p_meV, pull_d_meV, seventh_meV, eighth_meV, places=None, hole_pull=(0.0, 0.0)):
+def electron_store(T_K, lever, pull_p_meV, pull_d_meV, seventh_meV, eighth_meV, places=None, hole_pull=(0.0, 0.0),
+                   above_meV=_B_ABOVE):
     """stored(level) of the InAs stack: (shifts, weights) over 5, 6, 7, 8 electrons in B [DR, E]. lever = distance of
     the supplying layer from B over the distance from A to B: the electron level of B moves by -lever x level.
 
@@ -206,10 +207,10 @@ def electron_store(T_K, lever, pull_p_meV, pull_d_meV, seventh_meV, eighth_meV, 
     places = (p places, d places) counts the ways to fill the shells: the numbers 5, 6, 7, 8 then weigh p : 1 : d :
     d (d - 1) / 2 times their Boltzmann factors. None: one way each. hole_pull = (V_p, V_d), the attraction of one hole
     in A to a p and to a d electron of B: it lowers the energy of the 6th electron by V_p and of the 7th and 8th by
-    V_d."""
+    V_d. above_meV = Fermi level above the 6th electron at level 0."""
     kT = KB * T_K
     shifts = np.array([-pull_p_meV, 0.0, pull_d_meV, 2.0 * pull_d_meV])
-    seventh = seventh_meV - _B_ABOVE
+    seventh = seventh_meV - above_meV
     pull = np.array([hole_pull[0], hole_pull[1], hole_pull[1]])
     ways = None
     if places is not None:
@@ -217,7 +218,7 @@ def electron_store(T_K, lever, pull_p_meV, pull_d_meV, seventh_meV, eighth_meV, 
         ways = np.log([p, 1.0, d, 0.5 * d * (d - 1)])
 
     def stored(level):
-        E = np.array([-_B_ABOVE, seventh, seventh + eighth_meV]) - lever * level - pull
+        E = np.array([-above_meV, seventh, seventh + eighth_meV]) - lever * level - pull
         # log weights: the ratios of neighbouring numbers, exp(-E / kT), overflow at a few kelvin
         log_w = np.concatenate([[0.0], np.cumsum(-E / kT)])
         if ways is not None:

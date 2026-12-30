@@ -541,7 +541,8 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
         last, full, nxt = ((2, 3, 0), (2, 4, 0), (2, 4, 1)) if six else ((1, 0, 0), (2, 0, 0), (2, 1, 0))
         seventh = sum(k * oh._energy(dot, None, c, oh._G) for k, c in ((1, nxt), (-2, full), (1, last)))
         eighth = (f.dd if six else f.pp) * dot.U_ee_meV
-        counted = {"places": (4 if six else 2, 4), "hole_pull": (V[pulls[0]], V[pulls[1]])}
+        counted = {"places": (4 if six else 2, 4), "hole_pull": (V[pulls[0]], V[pulls[1]]),
+                   "above_meV": float(p["fermi_offset_meV"])}
     gap_B = dot.D_h_meV if g.hop_gap_B_meV is None else g.hop_gap_B_meV
     dots = gc.Dots(
         carriers=g.holes, U_A_meV=g.U_hh_injector, gap_A_meV=g.hole_gaps_injector[0], gap_B_meV=gap_B,
