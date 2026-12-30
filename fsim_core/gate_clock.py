@@ -120,7 +120,8 @@ def params(defaults):
                       "How fast electrons of the injector leak out through the tilted, emptied layer: 1 = as calculated, "
                       "0 = switched off."),
         "seventh_meV": ("meV", r"E_{76}", 40.0, 80.0,
-                        "Energy of the seventh electron of the dot above the sixth: the gap between the p and d shells."),
+                        "Energy of the seventh electron of the dot above the sixth: the gap between the p and d shells. "
+                        "With calculated levels the solved distance is used instead."),
         "wait_depth_meV": ("meV", r"E_{\mathrm{depth}}", 20.0, 90.0,
                            "How far the second hole of the injector lies below the band edge of the emptied layer between "
                            "fills. The first level is never put less than 60 meV below that edge, so small values give "
@@ -194,21 +195,33 @@ def hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm, extra=None, leng
                          lo_modes=(osm.LOMode(43.0, 0.077), osm.LOMode(30.0, 0.028)))
 
 
-def electron_store(T_K, lever, pull_p_meV, pull_d_meV, seventh_meV, eighth_meV):
+def electron_store(T_K, lever, pull_p_meV, pull_d_meV, seventh_meV, eighth_meV, places=None, hole_pull=(0.0, 0.0)):
     """stored(level) of the InAs stack: (shifts, weights) over 5, 6, 7, 8 electrons in B [DR, E]. lever = distance of
     the supplying layer from B over the distance from A to B: the electron level of B moves by -lever x level.
 
     pull_p_meV, pull_d_meV = attraction of the hole in B to a p and to a d electron minus that of the same hole still in
     A: the hop gains pull_p less with five electrons and pull_d more with each electron above six [DR]. seventh_meV =
-    seventh electron above the sixth, eighth_meV = eighth above the seventh."""
+    seventh electron above the sixth, eighth_meV = eighth above the seventh.
+
+    places = (p places, d places) counts the ways to fill the shells: the numbers 5, 6, 7, 8 then weigh p : 1 : d :
+    d (d - 1) / 2 times their Boltzmann factors. None: one way each. hole_pull = (V_p, V_d), the attraction of one hole
+    in A to a p and to a d electron of B: it lowers the energy of the 6th electron by V_p and of the 7th and 8th by
+    V_d."""
     kT = KB * T_K
     shifts = np.array([-pull_p_meV, 0.0, pull_d_meV, 2.0 * pull_d_meV])
     seventh = seventh_meV - _B_ABOVE
+    pull = np.array([hole_pull[0], hole_pull[1], hole_pull[1]])
+    ways = None
+    if places is not None:
+        p, d = places
+        ways = np.log([p, 1.0, d, 0.5 * d * (d - 1)])
 
     def stored(level):
-        E = np.array([-_B_ABOVE, seventh, seventh + eighth_meV]) - lever * level
+        E = np.array([-_B_ABOVE, seventh, seventh + eighth_meV]) - lever * level - pull
         # log weights: the ratios of neighbouring numbers, exp(-E / kT), overflow at a few kelvin
         log_w = np.concatenate([[0.0], np.cumsum(-E / kT)])
+        if ways is not None:
+            log_w = log_w + ways
         w = np.exp(log_w - log_w.max())
         return shifts, w / w.sum()
 

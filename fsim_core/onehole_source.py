@@ -35,6 +35,7 @@ from fsim_core import injector_reservoir as ir
 from fsim_core import oneway_cavity as ow
 from fsim_core import oneway_source as os1
 from fsim_core import swept_cavity as sc
+from fsim_core.disk_levels import ShellFactors
 
 HBAR = 0.6582119569                          # meV ps
 KB = 0.08617333262                           # meV / K
@@ -90,10 +91,15 @@ class StoredDot:
     U_hh_meV: float
     d_places: int = 4
     hole_levels_meV: tuple = ()         # gaps of all higher hole levels, once per Kramers pair (empty: p and d shells)
+    factors: ShellFactors | None = None     # calculated shell factors; None = the oscillator values (_PAIR, _attraction_B)
 
     def __post_init__(self):
         _one_of("stored", self.stored, (2, 6))
         _one_of("d_places", self.d_places, (4, 6))
+        if self.factors is not None:
+            if not isinstance(self.factors, ShellFactors):
+                raise ValueError(f"factors must be a ShellFactors or None, got {type(self.factors).__name__}")
+            _one_of("d_places with factors", self.d_places, (4,))     # no factors are calculated for the 2s level
         for name in ("D_e_meV", "D_e2_meV", "D_h_meV", "D_h2_meV", "U_ee_meV", "U_eh_meV", "U_hh_meV"):
             _positive(name, getattr(self, name))
         for gap in self.hole_levels_meV:
@@ -192,6 +198,9 @@ class StepResult:
 
 def _attraction_B(dot):
     """(a_s, a_p, a_d, a_d+-) of a hole in B [meV]."""
+    if dot.factors is not None:
+        a_d = dot.factors.hole_d * dot.U_eh_meV
+        return dot.U_eh_meV, dot.factors.hole_p * dot.U_eh_meV, a_d, a_d
     q = dot.U_ee_meV**-2 / (dot.U_ee_meV**-2 + dot.U_hh_meV**-2)
     a_d = dot.U_eh_meV * (1 - q + 3 * q**2 / 8)
     a_2s = dot.U_eh_meV * (1 - q + 3 * q**2 / 4)
@@ -202,7 +211,11 @@ def _attraction_B(dot):
 def _energy(dot, step, c, place):
     ns, np_, nd = c
     sd, pd, dd = _PAIR[dot.d_places]
-    ee = (_SS * ns * (ns - 1) / 2 + _SP * ns * np_ + _PP * np_ * (np_ - 1) / 2
+    s_p, p_p = _SP, _PP
+    f = dot.factors
+    if f is not None:
+        s_p, p_p, sd, pd, dd = f.sp, f.pp, f.sd, f.pd, f.dd
+    ee = (_SS * ns * (ns - 1) / 2 + s_p * ns * np_ + p_p * np_ * (np_ - 1) / 2
           + sd * ns * nd + pd * np_ * nd + dd * nd * (nd - 1) / 2)
     e = np_ * dot.D_e_meV + nd * (dot.D_e_meV + dot.D_e2_meV) + dot.U_ee_meV * ee
     if place == _G:
@@ -298,6 +311,9 @@ class _Model:
         # with an s electron other than c0; with n_s = 1 only among all_states
         a_s, a_p, _, a_d = _attraction_B(dot)
         U, n0 = dot.U_ee_meV, self.c0[1]
+        f = dot.factors
+        sp_d, sp_x, sd_d, sd_x = ((0.75, 0.25, 19 / 32, 3 / 32) if f is None else
+                                  (f.sp_direct, f.sp_exchange, f.sd_direct, f.sd_exchange))
         self.lines = []
         for i, c in enumerate(self.configs):
             ns, np_, nd = c
@@ -309,8 +325,8 @@ class _Model:
                 p = comb(2, kp) * comb(2, np_ - kp) / comb(4, np_) if kp <= np_ else 0.0
                 q = comb(2, kd) * comb(2, nd - kd) / comb(4, nd) if kd <= nd else 0.0
                 if p * q > 0:
-                    delta.append((np_ - n0) * (0.75 * U - a_p) - 0.25 * U * (kp - n0 / 2)
-                                 + nd * (19 / 32 * U - a_d) - 3 / 32 * U * kd + alone)
+                    delta.append((np_ - n0) * (sp_d * U - a_p) - sp_x * U * (kp - n0 / 2)
+                                 + nd * (sd_d * U - a_d) - sd_x * U * kd + alone)
                     prob.append(p * q)
             self.lines.append((_S * nc + i, _G * nc + self.index[(ns - 1, np_, nd)], np.array(delta), np.array(prob),
                                _ONE_S if ns == 1 else (1.0, 1.0)))

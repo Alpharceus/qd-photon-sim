@@ -570,5 +570,21 @@ check("13. the second hole 87 meV below the Fermi level: photons 0.207, overlap 
       abs(s["B_first_lens"] - 0.207) <= 0.003 and abs(s["hom_I"] - 0.970) <= 0.001 and abs(s["g2_0"] - 0.003) <= 0.002,
       f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.4f}")
 
+# ------------------------------------------------------------------ 14. ways to fill the shells and the pull of a hole in A
+# by hand: numbers 5, 6, 7, 8 weigh 4 : 1 : 4 : 6 times exp(-E / kT); the pull of one hole in A lowers the 6th electron
+# by V_p = 9.9 meV, the 7th and 8th by V_d = 9.4 meV
+old = gc.electron_store(77.0, 0.9, 4.5, 3.0, 55.0, 9.0)
+new = gc.electron_store(77.0, 0.9, 4.5, 3.0, 55.0, 9.0, places=(4, 4), hole_pull=(9.9, 9.4))
+worst = 0.0
+for level in np.linspace(-100.0, 100.0, 41):
+    E = np.array([-23.0 - 9.9, 32.0 - 9.4, 41.0 - 9.4]) - 0.9 * level
+    w = np.array([4.0, 1.0, 4.0, 6.0]) * np.exp(-np.r_[0.0, np.cumsum(E)] / (gc.KB * 77.0))
+    worst = max(worst, float(np.max(np.abs(new(level)[1] / (w / w.sum()) - 1.0))))
+check("14. places (4, 4) and the pull of one hole: thermal numbers to 1e-12", worst <= 1e-12, f"worst {worst:.2g}")
+check("14. the line shifts are unchanged, and places None with no pull is the old store",
+      np.array_equal(new(0.0)[0], old(0.0)[0])
+      and np.array_equal(gc.electron_store(77.0, 0.9, 4.5, 3.0, 55.0, 9.0, places=None, hole_pull=(0.0, 0.0))(7.0)[1],
+                         old(7.0)[1]))
+
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

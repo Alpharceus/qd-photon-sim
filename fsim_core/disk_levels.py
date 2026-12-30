@@ -19,21 +19,26 @@ Method [DR]
   * Coupling of the hole levels of two stacked dots (hole_coupling): the four-band ground states F = 3/2 of each dot,
     solved in its own dot in the field of the stored electrons and in the electric field, with the strain of both
     dots, over the band-edge well of one of them. CALCULATED, not measured.
-  * Coulomb energies from the root-mean-square in-plane radii of the states (Gaussian orbitals), with a factor 0.9 for
-    the finite thickness [E] and permittivity 12.5 [E].
+  * Coulomb energies from the solved wave functions [DR], permittivity 12.5 [E]: the density of each state on the grid
+    (r, z), electrons s, p (m = 1), d (m = 2) and the four-component hole ground state,
+        U_ab = C integral dq sum_zz' F_a(q,z) F_b(q,z') exp(-q |z - z' - d|),   F(q,z) = integral r dr rho(r,z) J0(q r),
+    C = e^2 / (4 pi eps0 eps_r). Exchange of two electron states: the same with f_a f_b and J_M, M = |m_a - m_b| (both
+    signs of m). ShellFactors holds the shell means over spin and shell; a shell that is not bound keeps the oscillator
+    value. No correlation and no image charges.
 
 Photon energy with N electrons present before the recombination of one s electron with the s hole (N = 1 for the
 neutral pair, stored = 0; N = stored for 2 or 6):
 
     E = E_gap(host) - B_e - B_h + [E_ee(N) - E_ee(N - 1)] - (N_s + 3/4 N_p) U_eh
 
-E_ee(N) is the electron-electron energy of N electrons (s filled first, then p), with the pair factors of the source
-model (s-s 1, s-p 5/8, p-p 5/8, exchange included) and the removed electron taken from the s shell; the final state
-holds no hole, so it has no attraction [DR]. Therefore
+E_ee(N) is the electron-electron energy of N electrons (s filled first, then p), with the pair factors of ShellFactors
+(s-s 1, s-p and p-p means, exchange included) and the removed electron taken from the s shell; the final state holds no
+hole, so it has no attraction [DR]. With the oscillator values (s-p 5/8, p-p 5/8, hole_p 3/4) therefore
     N = 1:  - U_eh
     N = 2:  + U_ee - 2 U_eh
     N = 6:  + 3.5 U_ee - 5 U_eh
 (1 + 4 x 5/8 = 3.5; 2 + 4 x 3/4 = 5: a p electron attracts the s hole with 3/4 of U_eh, equal oscillator orbitals).
+The calculated factors of the solved dot replace 5/8 and 3/4.
 
 Units: energies meV, lengths nm, T kelvin. B_e, B_h are depths below (electrons) and above (holes) the host's band
 edges, positive = bound.
@@ -55,7 +60,6 @@ from . import materials as M
 HC_MEV_NM = 1239841.98                       # h c [meV nm]
 _H2M = 38.09982                              # hbar^2 / 2 m0 [meV nm^2]
 _COULOMB = 1439.96448 / 12.5                 # [E] e^2 / (4 pi eps0 eps_r) [meV nm], eps_r = 12.5
-_THICKNESS = 0.9                             # [E] Coulomb energy of a disk of finite thickness over that of a flat one
 _CELL_NM = 0.22                              # [A] z cell aimed at inside the dot: halving it moves a level < 1 meV
 _MIN_CELLS = 9                               # [A] least number of cells across the dot
 _PAD_NM = 6.0                                # [A] barrier kept above and below the dot before the hard wall
@@ -66,8 +70,9 @@ _HOLE_STATES_PER_F = 3
 _HOLE_LEVELS = 8                             # levels kept
 _J4 = (1.5, 0.5, -0.5, -1.5)
 _SURFACE = (0.5, 1.0 / 6, -1.0 / 6, -0.5)    # [DR] weight of the interface term of the operator order, per J
-_PAIR_SS, _PAIR_SP, _PAIR_PP = 1.0, 5 / 8, 5 / 8      # [DR] electron pair factors, as onehole_source
-_HOLE_P = 3 / 4                              # [DR] attraction of the s hole by a p electron over U_eh, equal orbitals
+_NR = 60                                     # [A: numerical] Gauss points of the radius inside and outside the dot
+_NQ, _QMAX = 64, 5.0                         # [A: numerical] Gauss points and end (1/nm) of the Coulomb q integral
+_COULOMB_MIN_CELLS = 17                      # [A: numerical] thin dots: with 9 cells U_hh still moved by 0.24 meV
 # E_P, Kane matrix element [eV]; InSb 23.3 and GaSb 27.0 [V] Vurgaftman, Meyer, Ram-Mohan, JAP 89, 5815 (2001); the
 # others are the same compilation's values as used by the source calculation, not re-read [A]
 _EP_EV = {"InAs": 21.5, "InSb": 23.3, "InP": 20.7, "AlAs": 21.1, "GaAs": 28.8, "GaSb": 27.0, "GaP": 31.4}
@@ -140,14 +145,15 @@ class _Grid:
     """z cells (the dot faces fall between two nodes) and a radial Bessel basis with `nb` functions per angular number;
     the radial quadrature is split at the dot radius."""
 
-    def __init__(self, height, radius, nb, refine=1, pad=_PAD_NM, extra=_EXTRA_NM):
-        cells = max(_MIN_CELLS, int(round(height / _CELL_NM)) | 1) * refine
+    def __init__(self, height, radius, nb, refine=1, pad=_PAD_NM, extra=_EXTRA_NM, nr=_NR,
+                 min_cells=_MIN_CELLS):
+        cells = max(min_cells, int(round(height / _CELL_NM)) | 1) * refine
         self.h = height / cells
         margin = int(round(pad / self.h))
         self.nz = cells + 2 * margin
         self.z = -height / 2 - margin * self.h + (np.arange(self.nz) + 0.5) * self.h
         self.height, self.rad, self.Rw, self.nb = height, radius, radius + extra, nb
-        x, w = np.polynomial.legendre.leggauss(60)
+        x, w = np.polynomial.legendre.leggauss(nr)
         self.r = np.r_[(x + 1) / 2 * radius, radius + (x + 1) / 2 * (self.Rw - radius)]
         self.w = np.r_[w / 2 * radius, w / 2 * (self.Rw - radius)] * self.r
         self.inr = self.r < radius
@@ -277,11 +283,19 @@ def electron_level(host, dot, height_nm, diameter_nm, T, m=0, index=0, *, consta
     """(depth below the host's conduction edge [meV], rms in-plane radius, rms height) of the electron level number
     `index` with angular number m. constant_mass: the tabulated band edge masses at every energy. strain=False: no
     strain."""
+    depth, grid, v = _electron_solve(host, dot, height_nm, diameter_nm, T, m, index, constant_mass=constant_mass,
+                                     strain=strain, refine=refine, pad=pad, extra=extra)
+    return (depth, *_radii(grid, v, [m]))
+
+
+def _electron_solve(host, dot, height_nm, diameter_nm, T, m=0, index=0, *, constant_mass=False, strain=True, refine=1,
+                    pad=_PAD_NM, extra=_EXTRA_NM, nr=_NR, min_cells=_MIN_CELLS):
+    """(depth, grid, coefficients in the radial basis, order (z, radial function)) of electron_level's state."""
     R = 0.5 * diameter_nm
     hm, dm = host_material(host), dot_material(dot, T)
     shear = M.eshelby_shear_factor(height_nm / R) if strain else None
     a, b = _Edge(dm, T, shear), _Edge(hm, T, None)
-    grid = _Grid(height_nm, R, _NB_ELECTRON, refine, pad, extra)
+    grid = _Grid(height_nm, R, _NB_ELECTRON, refine, pad, extra, nr, min_cells)
     f = grid.basis(m)[2]
     q = m * f / grid.r
     df = grid.lower(m) - q
@@ -316,8 +330,7 @@ def electron_level(host, dot, height_nm, diameter_nm, T, m=0, index=0, *, consta
         E, before = E + share * miss, miss
     else:
         raise ValueError("the electron level did not converge in the energy")
-    r, z = _radii(grid, v[:, index], [m])
-    return -float(e[index]), r, z
+    return -float(e[index]), grid, v[:, index]
 
 
 # ------------------------------------------------------------------ holes
@@ -453,9 +466,18 @@ def hole_states(host, dot, height_nm, diameter_nm, T, F, count=_HOLE_STATES_PER_
     states of angular momentum F (-F gives the same). cloud = (rms in-plane radius of the electrons, number of stored
     electrons): their field, s shell of two and, with six, a p shell of four. coupled=False: no coupling between the
     four bands."""
+    e, v, grid = _hole_solve(host, dot, height_nm, diameter_nm, T, F, count, cloud=cloud, strain=strain,
+                             coupled=coupled, refine=refine, pad=pad, extra=extra)
+    ms = [int(round(F - J)) for J in _J4]
+    return [(-float(e[k]), *_radii(grid, v[:, k], ms)) for k in range(count)]
+
+
+def _hole_solve(host, dot, height_nm, diameter_nm, T, F, count, *, cloud=None, strain=True, coupled=True, refine=1,
+                pad=_PAD_NM, extra=_EXTRA_NM, nr=_NR, min_cells=_MIN_CELLS):
+    """(energies, coefficients (component, z, radial function) per column, grid) of hole_states' states."""
     R = 0.5 * diameter_nm
     hm, dm = host_material(host), dot_material(dot, T)
-    grid = _Grid(height_nm, R, _NB_HOLE, refine, pad, extra)
+    grid = _Grid(height_nm, R, _NB_HOLE, refine, pad, extra, nr, min_cells)
     V = None
     if cloud is not None and cloud[1] > 0:
         length, stored = cloud
@@ -466,8 +488,7 @@ def hole_states(host, dot, height_nm, diameter_nm, T, F, count=_HOLE_STATES_PER_
     A = _hole_matrix(grid, F, dm, hm, edges, V, coupled)
     floor = min(edges[0].min(), edges[1].min()) + (0.0 if V is None else V.min()) - 10.0     # below every state
     e, v = _lowest(grid, A, count, floor)
-    ms = [int(round(F - J)) for J in _J4]
-    return [(-float(e[k]), *_radii(grid, v[:, k], ms)) for k in range(count)]
+    return e, v, grid
 
 
 def hole_levels(host, dot, height_nm, diameter_nm, T, *, cloud=None, refine=1) -> list:
@@ -611,6 +632,162 @@ def barrier_for_coupling(host, dot_B, h_B, D_B, dot_A, h_A, D_A, T, t_meV, store
     return None
 
 
+# ------------------------------------------------------------------ Coulomb energies of the solved states
+@dataclass(frozen=True)
+class ShellFactors:
+    """Shell means of the Coulomb energies over U_ee (electron pairs) and U_eh (hole with electron) [DR]. The defaults
+    are the values of equal oscillator orbitals. Means over spin and shell: s-p = direct - exchange / 2 and the same
+    for s-d; pp, pd, dd hold their exchange already."""
+    sp_direct: float = 3 / 4
+    sp_exchange: float = 1 / 4
+    pp: float = 5 / 8
+    sd_direct: float = 19 / 32
+    sd_exchange: float = 3 / 32
+    pd: float = 77 / 128 - 23 / 256
+    dd: float = 0.5712890625 - 0.1025390625 / 3
+    hole_p: float = 3 / 4           # attraction of the s hole by a p electron over U_eh
+    hole_d: float = 19 / 32         # the same by a d electron
+
+    @property
+    def sp(self) -> float:
+        return self.sp_direct - self.sp_exchange / 2
+
+    @property
+    def sd(self) -> float:
+        return self.sd_direct - self.sd_exchange / 2
+
+
+_OSCILLATOR = ShellFactors()
+
+
+def _q_nodes(nq=_NQ, qmax=_QMAX):
+    x, w = np.polynomial.legendre.leggauss(nq)
+    return 0.5 * qmax * (x + 1), 0.5 * qmax * w
+
+
+def _form(q, r, wrho, M=0):
+    """F(q, z), shape (nq, nz): wrho (nr, nz) = density (or transition density) times the radial weights r dr."""
+    return jv(M, np.outer(q, r)) @ wrho
+
+
+def _kernel(q, z_a, h_a, z_b, h_b, distance=0.0):
+    """exp(-q |z - z' - distance|) averaged over the z cell of z (width h_a) and of z' (width h_b), (nq, na, nb). Exact
+    for a density that is constant in each cell, through the second antiderivative of the exponential [DR]."""
+    x = z_a[:, None] - z_b[None, :] - distance
+    q = q[:, None, None]
+
+    def second(u):
+        a = q * np.abs(u)
+        return (np.expm1(-a) + a) / q**2
+
+    p, m = 0.5 * (h_a + h_b), 0.5 * (h_a - h_b)
+    return (second(x + p) - second(x + m) - second(x - m) + second(x - p)) / (h_a * h_b)
+
+
+def _coulomb_energy(wq, F_a, F_b, kernel) -> float:
+    """C integral dq sum_zz' F_a(q,z) F_b(q,z') kernel(q,z,z') [meV]."""
+    return _COULOMB * float(np.sum(wq[:, None] * F_a * np.einsum("qij,qj->qi", kernel, F_b)))
+
+
+def _coulomb_cells(h) -> int:
+    """Least number of z cells of a wave function that goes into a Coulomb energy. A dot that has that many anyway
+    shares its solved states with the level calculation (the same cache key)."""
+    return _MIN_CELLS if (int(round(h / _CELL_NM)) | 1) >= _COULOMB_MIN_CELLS else _COULOMB_MIN_CELLS
+
+
+@lru_cache(maxsize=1024)
+def _electron_wave(host, dot, h, D, T, m=0, refine=1, nr=_NR, min_cells=_MIN_CELLS):
+    """(depth, rms in-plane radius, rms height, grid, f (nr, nz)) of the lowest electron level of angular number m; f is
+    the radial wave function with sum of w f^2 = 1."""
+    depth, grid, v = _electron_solve(host, dot, h, D, T, m, refine=refine, nr=nr, min_cells=min_cells)
+    f = (v.reshape(grid.nz, grid.nb) @ grid.basis(m)[2]).T
+    f = f / math.sqrt(float(grid.w @ (f**2).sum(axis=1)))
+    return (depth, *_radii(grid, v, [m]), grid, f)
+
+
+@lru_cache(maxsize=1024)
+def _hole_wave(host, dot, h, D, T, refine=1, nr=_NR, min_cells=_MIN_CELLS):
+    """(depth, rms radius, rms height, grid, density (nr, nz)) of the deepest hole level without electrons; F = 1/2 and
+    3/2 are the candidates. The density is the sum over the four components, normalised to 1 with the part outside."""
+    found = []
+    for F in (0.5, 1.5):
+        e, v, grid = _hole_solve(host, dot, h, D, T, F, 1, refine=refine, nr=nr, min_cells=min_cells)
+        ms = [int(round(F - J)) for J in _J4]
+        found.append(((-float(e[0]), *_radii(grid, v[:, 0], ms)), grid, v[:, 0], ms))
+    level, grid, v, ms = max(found, key=lambda s: s[0])
+    c = v.reshape(4, grid.nz, grid.nb)
+    rho = sum((c[i] @ grid.basis(m)[2]) ** 2 for i, m in enumerate(ms)).T
+    return (*level, grid, rho / float(grid.w @ rho.sum(axis=1)))
+
+
+@lru_cache(maxsize=1024)
+def _coulomb_set(host, dot, h, D, T, shells=2, refine=1, nr=_NR, nq=_NQ, qmax=_QMAX):
+    """(U_ee, U_eh, U_hh, ShellFactors) of one dot. shells = highest electron shell whose factors are calculated (0 s,
+    1 p, 2 d); the others, and shells that are not bound, keep the oscillator value."""
+    q, wq = _q_nodes(nq, qmax)
+    cells = _coulomb_cells(h)
+    s = _electron_wave(host, dot, h, D, T, 0, refine, nr, cells)
+    hole = _hole_wave(host, dot, h, D, T, refine, nr, cells)
+    grid = s[3]                                 # electrons and holes of one dot share the nodes in r and z
+    kernel = _kernel(q, grid.z, grid.h, grid.z, grid.h)
+    w = grid.w[:, None]
+
+    def U(a, b):
+        return _coulomb_energy(wq, a, b, kernel)
+
+    def density(wave):
+        return _form(q, grid.r, w * wave[4] ** 2)
+
+    def exchange(a, b, M):
+        F = _form(q, grid.r, w * a[4] * b[4], M)
+        return U(F, F)
+
+    F_h = _form(q, grid.r, w * hole[4])
+    F_s = density(s)
+    U_ee, U_eh, U_hh = U(F_s, F_s), U(F_s, F_h), U(F_h, F_h)
+    found = {}
+    p = _electron_wave(host, dot, h, D, T, 1, refine, nr, cells) if shells >= 1 and s[0] > 0.0 else None
+    if p is not None and p[0] > 0.0:
+        F_p = density(p)
+        found.update(sp_direct=U(F_s, F_p) / U_ee, sp_exchange=exchange(s, p, 1) / U_ee,
+                     pp=(U(F_p, F_p) - exchange(p, p, 2) / 3) / U_ee, hole_p=U(F_p, F_h) / U_eh)
+    d = _electron_wave(host, dot, h, D, T, 2, refine, nr, cells) if shells >= 2 and s[0] > 0.0 else None
+    if d is not None and d[0] > 0.0:
+        F_d = density(d)
+        found.update(sd_direct=U(F_s, F_d) / U_ee, sd_exchange=exchange(s, d, 2) / U_ee,
+                     dd=(U(F_d, F_d) - exchange(d, d, 4) / 3) / U_ee, hole_d=U(F_d, F_h) / U_eh)
+        if "pp" in found:
+            found["pd"] = (U(F_p, F_d) - (exchange(p, d, 1) + exchange(p, d, 3)) / 4) / U_ee
+    return U_ee, U_eh, U_hh, ShellFactors(**found)
+
+
+@lru_cache(maxsize=1024)
+def _pair(host, dot_B, h_B, D_B, dot_A, h_A, D_A, T, distance_nm, refine=1, nr=_NR, nq=_NQ, qmax=_QMAX):
+    q, wq = _q_nodes(nq, qmax)
+    a = _hole_wave(host, dot_A, h_A, D_A, T, refine, nr, _coulomb_cells(h_A))
+    b = _hole_wave(host, dot_B, h_B, D_B, T, refine, nr, _coulomb_cells(h_B))
+    g_A, g_B = a[3], b[3]
+    kernel = _kernel(q, g_B.z, g_B.h, g_A.z, g_A.h, distance_nm)      # A's centre lies distance_nm above B's
+    F_A = _form(q, g_A.r, g_A.w[:, None] * a[4])
+    on_B = [_form(q, g_B.r, g_B.w[:, None] * b[4])]
+    for m in (0, 1, 2):
+        e = _electron_wave(host, dot_B, h_B, D_B, T, m, refine, nr, _coulomb_cells(h_B))
+        on_B.append(_form(q, e[3].r, e[3].w[:, None] * e[4] ** 2))
+    return tuple(_coulomb_energy(wq, F, F_A, kernel) for F in on_B)
+
+
+def pair_energies(host, dot_B, h_B, D_B, dot_A, h_A, D_A, T, distance_nm) -> tuple:
+    """(V_hh, V_s, V_p, V_d) [meV] between the hole ground state of dot A and, in dot B at the centre distance
+    distance_nm below it, the hole ground state and the s, p (m = 1) and d (m = 2) electrons [DR]. Each state is solved
+    in its own dot without the other charges. Cached on rounded inputs."""
+    _check(h_B, D_B, T, 0)
+    _check(h_A, D_A, T, 0)
+    if not distance_nm >= 0.0:
+        raise ValueError("distance_nm must not be negative")
+    return _pair(host, _rounded(dot_B), round(float(h_B), 4), round(float(D_B), 4), _rounded(dot_A),
+                 round(float(h_A), 4), round(float(D_A), 4), round(float(T), 2), round(float(distance_nm), 4))
+
+
 # ------------------------------------------------------------------ the dot
 @dataclass(frozen=True)
 class DiskDot:
@@ -634,6 +811,7 @@ class DiskDot:
     z_h_nm: float
     line_nm: float
     E_X_meV: float                  # photon energy with the stored electrons
+    factors: ShellFactors           # shell means relative to U_ee and U_eh
 
     @property
     def D_h_meV(self) -> float | None:
@@ -661,22 +839,18 @@ class DiskDot:
         return math.sqrt(2.0) * math.sqrt(0.5 * (self.z_e_nm**2 + self.z_h_nm**2))
 
 
-def _coulomb(a, b):
-    return _THICKNESS * _COULOMB * math.sqrt(math.pi / (a * a + b * b))
-
-
-def electron_pair_energy(N: int) -> float:
+def electron_pair_energy(N: int, factors: ShellFactors = _OSCILLATOR) -> float:
     """Electron-electron energy of N electrons in units of U_ee, s filled first, then p."""
     ns, np_ = min(N, 2), max(N - 2, 0)
-    return _PAIR_SS * ns * (ns - 1) / 2 + _PAIR_SP * ns * np_ + _PAIR_PP * np_ * (np_ - 1) / 2
+    return ns * (ns - 1) / 2 + factors.sp * ns * np_ + factors.pp * np_ * (np_ - 1) / 2
 
 
-def photon_energy(E_gap, B_e, B_h, U_ee, U_eh, stored) -> float:
+def photon_energy(E_gap, B_e, B_h, U_ee, U_eh, stored, factors: ShellFactors = _OSCILLATOR) -> float:
     """Photon energy (formula of the module docstring): an s electron and the s hole recombine."""
     N = max(int(stored), 1)
     ns, np_ = min(N, 2), max(N - 2, 0)
-    ee = U_ee * (_PAIR_SS * (ns - 1) + _PAIR_SP * np_)    # E_ee(N) - E_ee(N - 1), an s electron removed
-    return E_gap - B_e - B_h + ee - (ns + _HOLE_P * np_) * U_eh
+    ee = U_ee * ((ns - 1) + factors.sp * np_)             # E_ee(N) - E_ee(N - 1), an s electron removed
+    return E_gap - B_e - B_h + ee - (ns + factors.hole_p * np_) * U_eh
 
 
 def _rounded(dot):
@@ -690,25 +864,22 @@ def _check(height_nm, diameter_nm, T, stored):
         raise ValueError(f"stored must be one of {_STORED}, got {stored}")
 
 
-@lru_cache(maxsize=4096)
 def _electron_s(host, dot, h, D, T):
-    return electron_level(host, dot, h, D, T)
+    return _electron_wave(host, dot, h, D, T, 0, 1, _NR, _MIN_CELLS)[:3]
 
 
-@lru_cache(maxsize=4096)
 def _ground_hole(host, dot, h, D, T):
-    """(depth, rms radius, rms height) of the deepest hole level without electrons; F = 1/2 and 3/2 are the
-    candidates."""
-    return max(hole_states(host, dot, h, D, T, F, count=1)[0] for F in (0.5, 1.5))
+    """(depth, rms radius, rms height) of the deepest hole level without electrons."""
+    return _hole_wave(host, dot, h, D, T, 1, _NR, _MIN_CELLS)[:3]
 
 
 def _line(host, dot, h, D, T, stored):
     """(photon energy, B_e, electron radii, hole (depth, radii), U_ee, U_eh, U_hh)."""
     B_e, r_e, z_e = _electron_s(host, dot, h, D, T)
     B_h, r_h, z_h = _ground_hole(host, dot, h, D, T)
-    U_ee, U_eh, U_hh = _coulomb(r_e, r_e), _coulomb(r_e, r_h), _coulomb(r_h, r_h)
+    U_ee, U_eh, U_hh, factors = _coulomb_set(host, dot, h, D, T, 1 if stored == 6 else 0)    # the line needs no d shell
     E_gap = 1e3 * M.bandgap(host_material(host), T)
-    E = photon_energy(E_gap, max(B_e, 0.0), B_h, U_ee, U_eh, stored)
+    E = photon_energy(E_gap, max(B_e, 0.0), B_h, U_ee, U_eh, stored, factors)
     return E, max(B_e, 0.0), r_e, z_e, B_h, r_h, z_h, U_ee, U_eh, U_hh
 
 
@@ -718,10 +889,8 @@ def _disk_dot(host, dot, h, D, T, stored) -> DiskDot:
     if not B_h > 0.0:
         raise ValueError("the dot does not bind a hole")
 
-    def depth(m, index):
-        return electron_level(host, dot, h, D, T, m, index)[0]
-
-    p, d, s2 = depth(1, 0), depth(2, 0), depth(0, 1)
+    p, d = (_electron_wave(host, dot, h, D, T, m, 1, _NR, _MIN_CELLS)[0] for m in (1, 2))
+    s2 = electron_level(host, dot, h, D, T, 0, 1)[0]
     D_e = B_e - p if p > 0.0 and B_e > 0.0 else None
     holes = [s for s in hole_levels(host, dot, h, D, T, cloud=(r_e, stored) if stored else None) if s[0] > 0.0]
     if not holes:
@@ -731,7 +900,7 @@ def _disk_dot(host, dot, h, D, T, stored) -> DiskDot:
                    D_e2_meV=p - d if D_e is not None and d > 0.0 else None,
                    D_2s_meV=p - s2 if D_e is not None and s2 > 0.0 else None, hole_levels_meV=levels,
                    U_ee_meV=U_ee, U_eh_meV=U_eh, U_hh_meV=U_hh, r_e_nm=r_e, r_h_nm=r_h, z_e_nm=z_e, z_h_nm=z_h,
-                   line_nm=HC_MEV_NM / E, E_X_meV=E)
+                   line_nm=HC_MEV_NM / E, E_X_meV=E, factors=_coulomb_set(host, dot, h, D, T, 2)[3])
 
 
 def disk_dot(host: str, dot, height_nm: float, diameter_nm: float, T: float, stored: int = 0) -> DiskDot:

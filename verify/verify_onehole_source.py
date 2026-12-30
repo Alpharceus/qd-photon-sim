@@ -24,6 +24,7 @@ import numpy as np                                             # noqa: E402
 from scipy.linalg import expm                                  # noqa: E402
 
 from fsim_core import onehole_source as oh                     # noqa: E402
+from fsim_core.disk_levels import ShellFactors                 # noqa: E402
 from fsim_core.compose import registry                         # noqa: E402
 
 _N = [0, 0]
@@ -603,6 +604,30 @@ check("14. at 6.75 nm spacing 5e11 donors cannot reach -44 meV, 1e12 can; the lo
 check("14. donor loss: none up to 5e11, 0.415 ueV at 1e12, 0.456 more for each further 5e11",
       gc.donor_loss_ueV(0.0) == 0.0 and gc.donor_loss_ueV(5e11) == 0.0 and math.isclose(gc.donor_loss_ueV(1e12), 0.41496)
       and math.isclose(gc.donor_loss_ueV(1.5e12), 0.87096))
+
+# 15. calculated shell factors: None and the oscillator values are the same model
+case = photon_case(REFS["photon"][0])
+dot0, contact0, step0, storage0 = case
+dot0 = replace(dot0, stored=6)
+equal = replace(dot0, U_hh_meV=dot0.U_ee_meV)          # equal orbitals: the defaults of ShellFactors
+a = oh._attraction_B(dot0)
+own = replace(ShellFactors(), hole_p=a[1] / a[0], hole_d=a[2] / a[0])
+for name, d, factors in (("equal orbitals, default factors", equal, ShellFactors()),
+                         ("unequal orbitals, its own hole factors", dot0, own)):
+    x, y = (oh._Model(k, contact0, step0, storage0, 77.0, True) for k in (d, replace(d, factors=factors)))
+    gaps = [np.abs(x.W - y.W).max(), np.abs(x.H - y.H).max(), abs(x.window - y.window),
+            *(np.abs(l[2] - m[2]).max() for l, m in zip(x.lines, y.lines)),
+            *(np.abs(l[3] - m[3]).max() for l, m in zip(x.lines, y.lines)),
+            np.abs(x.matrix(5.0, True)[0] - y.matrix(5.0, True)[0]).max()]
+    check(f"15. {name}: rates and lines of factors = None to 1e-12", max(gaps) <= 1e-12 and len(x.lines) == len(y.lines),
+          f"{max(gaps):.1e}")
+calc = replace(dot0, factors=ShellFactors(sp_direct=0.88, sp_exchange=0.25, pp=0.78, hole_p=0.87))
+E = [oh._energy(calc, step0, (2, n, 0), oh._G) for n in (3, 4)]
+check("15. the last p electron of six costs D_e + U_ee (2 sp + 3 pp)",
+      abs(E[1] - E[0] - calc.D_e_meV - calc.U_ee_meV * (2 * (0.88 - 0.125) + 3 * 0.78)) <= 1e-9, f"{E[1] - E[0]:.4f}")
+check("15. the same is D_e + 25/8 U_ee with the oscillator values", 2 * ShellFactors().sp + 3 * ShellFactors().pp == 25 / 8)
+check("15. a p electron attracts the hole in B with hole_p U_eh",
+      oh._attraction_B(calc)[1] == 0.87 * calc.U_eh_meV and oh._attraction_B(calc)[2] == 19 / 32 * calc.U_eh_meV)
 
 print(f"\n{_N[1]}/{_N[0]} onehole_source checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

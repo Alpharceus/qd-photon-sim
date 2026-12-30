@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 os.environ.setdefault("OMP_NUM_THREADS", "2")
@@ -266,6 +267,73 @@ check("10. the line of the InAs dot moves 0.13 to 0.25 meV per K at 77 K", 0.13 
 # by hand: the gap of InAs falls by 9.6 meV from 0 to 77 K, which adds 0.92 to the inverse mass 1 / 0.026
 warm = dl._Edge(dl.dot_material("InAs", 77.0), 77.0, None)
 near("10. edge mass of InAs at 77 K", 1.0 / warm.inverse_z(warm.c), 0.02539, 0.0001, "m0")
+
+# ------------------------------------------------------------------ 11. Coulomb energies from the solved states
+# Gaussian orbitals of length l in a flat sheet through the integrator: closed forms s-s = C sqrt(pi / 2) / l, and as
+# shares of it s-p 3/4 and 1/4 (exchange), p-p 11/16 and 3/16, s-d 19/32 and 3/32
+C = 1439.96448 / 12.5
+x, w = np.polynomial.legendre.leggauss(200)
+r, w = 20.0 * (x + 1.0), 20.0 * w * 20.0 * (x + 1.0)          # nodes to 40 nm, weights of r dr
+l = 4.0
+f = {0: math.sqrt(2.0) / l * np.exp(-r**2 / (2 * l**2)), 1: math.sqrt(2.0) * r / l**2 * np.exp(-r**2 / (2 * l**2)),
+     2: r**2 / l**3 * np.exp(-r**2 / (2 * l**2))}
+q, wq = dl._q_nodes()
+kernel = dl._kernel(q, np.zeros(1), 1e-3, np.zeros(1), 1e-3)
+
+
+def U(a, b, M=0, c=None, d=None):
+    """Direct energy of the orbitals a and b; with c, d: of the transition densities a c and b d, angular number M."""
+    F_a, F_b = (dl._form(q, r, (w * f[i] * f[i if j is None else j])[:, None], M) for i, j in ((a, c), (b, d)))
+    return dl._coulomb_energy(wq, F_a, F_b, kernel)
+
+
+def X(a, b, M):
+    return U(a, a, M, b, b)
+
+
+ss = U(0, 0)
+for name, value, expected in (
+        ("s-s over C sqrt(pi / 2) / l", ss / (C * math.sqrt(math.pi / 2) / l), 1.0),
+        ("s-p direct", U(0, 1) / ss, 3 / 4), ("s-p exchange", X(0, 1, 1) / ss, 1 / 4),
+        ("p-p direct", U(1, 1) / ss, 11 / 16), ("p+ p- exchange", X(1, 1, 2) / ss, 3 / 16),
+        ("s-d direct", U(0, 2) / ss, 19 / 32), ("s-d exchange", X(0, 2, 2) / ss, 3 / 32),
+        ("p-d mean", (U(1, 2) - (X(1, 2, 1) + X(1, 2, 3)) / 4) / ss, dl.ShellFactors().pd),
+        ("d-d mean", (U(2, 2) - X(2, 2, 4) / 3) / ss, dl.ShellFactors().dd)):
+    check(f"11. Gaussian orbitals, {name} = {expected:.4f} within 0.5 %", abs(value / expected - 1.0) <= 0.005,
+          f"{value:.5f}")
+
+DOT = ("InAlAs", "InAs", 3.591, 16.0)
+INJ = ("InAlAs", ("InAsSb", 0.21), 5 * 0.2935, 10.0)
+far = dl.pair_energies(*DOT, *INJ[1:], 77.0, 100.0)
+check("11. two charges 100 nm apart attract as C / d within 1 %", all(abs(v / (C / 100.0) - 1.0) <= 0.01 for v in far),
+      ", ".join(f"{v:.4f}" for v in far) + f" vs {C / 100.0:.4f}")
+
+# U_ee, U_eh of the example dot: an own calculation of another program
+d = dl.disk_dot(*DOT, 77.0, 6)
+for name, value, expected, tol, unit in (("U_ee", d.U_ee_meV, 27.2, 0.04 * 27.2, "meV"),
+                                         ("U_eh", d.U_eh_meV, 27.7, 0.04 * 27.7, "meV"),
+                                         ("s-p mean", d.factors.sp, 0.75, 0.02, ""),
+                                         ("p-p mean", d.factors.pp, 0.78, 0.02, ""),
+                                         ("p electron with s hole", d.factors.hole_p, 0.875, 0.02, "")):
+    near(f"11. example dot, {name}", value, expected, tol, unit, f"{value:.4f}")
+
+
+def energies(refine=1, nr=dl._NR, nq=dl._NQ):
+    """Every Coulomb energy of the example dot, its injector and the pair, meV."""
+    out = []
+    for host, dot, h, D in (DOT, INJ):
+        U_ee, U_eh, U_hh, k = dl._coulomb_set(host, dl._rounded(dot), h, D, 77.0, 2, refine, nr, nq)
+        out += [U_ee, U_eh, U_hh, *(U_ee * v for v in (k.sp_direct, k.sp_exchange, k.pp, k.sd_direct, k.sd_exchange,
+                                                       k.pd, k.dd)), U_eh * k.hole_p, U_eh * k.hole_d]
+    out += dl._pair(DOT[0], DOT[1], DOT[2], DOT[3], INJ[1], INJ[2], INJ[3], 77.0, 11.0, refine, nr, nq)
+    return np.array(out)
+
+
+base = energies()
+moved = {name: float(np.abs(energies(**kw) - base).max())
+         for name, kw in (("z cells", {"refine": 2}), ("r points", {"nr": 2 * dl._NR}), ("q points", {"nq": 2 * dl._NQ}))}
+check("11. z cells, r points and q points halved: every energy moves less than 0.1 meV", max(moved.values()) < 0.1,
+      ", ".join(f"{k} {v:.2g}" for k, v in moved.items()))
 
 print(f"{_N[1]}/{_N[0]} calculated-level checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

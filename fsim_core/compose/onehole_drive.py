@@ -342,7 +342,7 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
     h_B, h_A, d_A = float(solved.height_nm), float(p["injector_height_nm"]), float(p["injector_diameter_nm"])
     calculated = solved.calculated is not None
     stored_B = int(p["stored"])
-    hole_levels, hop_gap_B, line_nm, drift = (), None, None, None
+    hole_levels, hop_gap_B, line_nm, drift, factors = (), None, None, None, None
     if calculated:
         # [DR] both dots from the calculated levels: no lens correction, no factor on the hole gaps
         sb, ga = float(p["injector_sb"]), float(p["injector_ga"])
@@ -359,6 +359,7 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
         E = {**E, "B_e": dk.B_e_meV, "B_h": dk.B_h_meV}
         gaps = {"D_e": dk.D_e_meV, "D_e2": dk.D_e2_meV}
         U = {"U_ee": dk.U_ee_meV, "U_eh": dk.U_eh_meV, "U_hh": dk.U_hh_meV}
+        factors = dk.factors
         U_hh_A, U_eh_A = inj.U_hh_meV, inj.U_eh_meV
         D_h, D_h2 = dk.D_h_meV, dk.D_h2_meV
         D_h_A = inj.D_h_meV
@@ -423,19 +424,27 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
         width = _half_width(line, 1.0) + _half_width(line, -1.0)
         dot = oh.StoredDot(stored=stored, D_e_meV=gaps["D_e"], D_e2_meV=gaps["D_e2"], D_h_meV=D_h,
                            D_h2_meV=D_h2, U_ee_meV=U["U_ee"], U_eh_meV=U["U_eh"], U_hh_meV=U["U_hh"],
-                           hole_levels_meV=hole_levels)
-        V_hh = oh.pair_energy(U_hh_A, U["U_hh"], distance)
-        attraction = oh.attraction(dot, distance, U_hh_A)
+                           hole_levels_meV=hole_levels, factors=factors)
+        if calculated:                  # [DR] from the solved states of the two dots
+            V_hh, *attraction = disk_levels.pair_energies(host, solved.dot_spec, h_B, float(solved.diameter_nm), spec_A,
+                                                          h_A, d_A, T, distance)
+            attraction = tuple(attraction)
+        else:
+            V_hh = oh.pair_energy(U_hh_A, U["U_hh"], distance)
+            attraction = oh.attraction(dot, distance, U_hh_A)
     except ValueError as exc:
         if str(exc).startswith("one-hole source:"):
             raise
         _refuse(f"the dot pair cannot be built: {exc}")
     L1 = U_hh_A - V_hh
-    room = (E["B_e"] - gaps["D_e"] - 25.0 / 8.0 * U["U_ee"]) if stored == 6 else E["B_e"] - U["U_ee"]     # [DR]
+    # [DR] the energy of the last p electron of six is D_e + U_ee (2 sp + 3 pp): two s and three p electrons before it;
+    # 25/8 with the oscillator values
+    last_p = 25.0 / 8.0 if factors is None else 2.0 * factors.sp + 3.0 * factors.pp
+    room = (E["B_e"] - gaps["D_e"] - last_p * U["U_ee"]) if stored == 6 else E["B_e"] - U["U_ee"]     # [DR]
     # [DR] the resonance of the hole hop fixes how far the injector is shifted against the dot; an electron entering A
     # feels the last prepared holes and the charge of the dot
     if stored == 6:
-        V_last, mu_N = attraction[1], gaps["D_e"] + 25.0 / 8.0 * U["U_ee"]
+        V_last, mu_N = attraction[1], gaps["D_e"] + last_p * U["U_ee"]
         W = 2.0 * U["U_eh"] + 4.0 * oh._attraction_B(dot)[1]
     else:
         V_last, mu_N = attraction[0], U["U_ee"]
@@ -525,6 +534,14 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
     density, mass = gc.WELL_HOLES[:2]
     depth = float(p["fill_depth_meV"])                  # 0: the gate cycle puts the level where it loads best
     V, pull = g.attraction, oh._attraction_B(dot)
+    pulls, seventh, eighth, counted = (1, 2), float(p["seventh_meV"]), 0.52 * dot.U_ee_meV, {}                # [DR]
+    if dot.factors is not None:         # calculated levels: distances, places and the pull of one hole in A [DR]
+        six, f = dot.stored == 6, dot.factors
+        pulls = (1, 2) if six else (0, 1)               # shell of the last and of the next electron: p, d or s, p
+        last, full, nxt = ((2, 3, 0), (2, 4, 0), (2, 4, 1)) if six else ((1, 0, 0), (2, 0, 0), (2, 1, 0))
+        seventh = sum(k * oh._energy(dot, None, c, oh._G) for k, c in ((1, nxt), (-2, full), (1, last)))
+        eighth = (f.dd if six else f.pp) * dot.U_ee_meV
+        counted = {"places": (4 if six else 2, 4), "hole_pull": (V[pulls[0]], V[pulls[1]])}
     gap_B = dot.D_h_meV if g.hop_gap_B_meV is None else g.hop_gap_B_meV
     dots = gc.Dots(
         carriers=g.holes, U_A_meV=g.U_hh_injector, gap_A_meV=g.hole_gaps_injector[0], gap_B_meV=gap_B,
@@ -533,8 +550,7 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
         line=gc.hole_line(T, width_ueV, float(p["extra_width_meV"]), d, sink),
         optical=osm.hop_rates(em.phonon, T, width_ueV, 0.1, 5.0, phonon_factor=1.0),
         g_ueV=r["g_ueV"], line_weight=z, loss_ueV=r["loss_ueV"], distance_nm=d,
-        stored=gc.electron_store(T, _lever(p, g), pull[1] - V[1], pull[2] - V[2], float(p["seventh_meV"]),
-                                 0.52 * dot.U_ee_meV),                                                  # [DR]
+        stored=gc.electron_store(T, _lever(p, g), *(pull[k] - V[k] for k in pulls), seventh, eighth, **counted),
         six_index=1 if dot.stored == 6 else None,
         leak_ueV=r.get("leak_ueV", float(p["leak_ueV"])), out_ueV=r["kappa_out_ueV"],
         over_barrier=gc.over_barrier_rates(T, g.injector_B_h, g.injector_lateral_h, g.U_hh_injector,
