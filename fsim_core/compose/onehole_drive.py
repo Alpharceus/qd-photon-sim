@@ -74,7 +74,8 @@ _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm",
                 "escape_per_ns", "off_line_life_ns", "layer_sink", "seventh_meV", "wait_depth_meV", "jitter_ps",
                 "open_gain_meV", "open_ps", "close_ps", "removal_gain_meV", "donors_cm2", "dipole_nm",
                 "electron_leak_per_ns", "gate_donors_cm2", "electron_lever",
-                "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2", "injector_sb", "injector_ga", "fill_depth_meV")
+                "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2", "injector_sb", "injector_ga", "fill_depth_meV",
+                "fill_share")
 _ARM = "mirror arm"
 _ARM_NAMES = ("arm_coupling_ueV", "arm_round_trip_ps", "arm_loss", "arm_swing", "chip_mirror", "chip_phase",
               "arm_feed_ps")
@@ -243,19 +244,23 @@ def params() -> list:
            "Ionised dopants in the thin barrier between the injector and the layer that fills it; their field adds to "
            "the counter field.", lo=0.0, hi=2e12, visible_if={"gate": ["real"]}),
         _P("fill_depth_meV", "meV", 0.0, r"E_{\mathrm{fill}}",
-           "How deep the second hole of the injector lies below the Fermi level of the hole layer in the fill. 0 = the "
+           "How deep the second hole of the injector lies below the upper edge of the hole layer in the fill. 0 = the "
            "depth that loads best.", lo=0.0, hi=200.0, tag="DR", source="solved gate stack [DR]",
            visible_if={"gate": ["real"]}),
+        _P("fill_share", "1", 1.0, r"s_{\mathrm{fill}}",
+           "Share of the layer's holes that stand next to the injector in the fill. A fill level that is too low pushes "
+           "them to the far side of the layer. 1 = all of them.", lo=0.01, hi=1.0, tag="DR",
+           source="solved gate stack [DR]", visible_if={"gate": ["real"]}),
     ]
 
 
 def plan_inputs(g, vals=None) -> dict:
     """Raw one-hole parameters read through the drive's getter `g`. injector_sb and injector_ga act only with calculated
-    levels and fill_depth_meV only above 0: at its default 0 none of them is read (vals: the drive's values), so that
-    it leaves no mark in the provenance."""
-    at_zero = ("injector_sb", "injector_ga", "fill_depth_meV")
-    out = {n: g(n) for n in _PARAM_NAMES if n not in at_zero}
-    out.update({n: g(n) if getattr(vals, "_d", vals or {}).get(n, 0.0) else 0.0 for n in at_zero})
+    levels, fill_depth_meV only above 0 and fill_share only below 1: at its default none of them is read (vals: the
+    drive's values), so that it leaves no mark in the provenance."""
+    idle = {"injector_sb": 0.0, "injector_ga": 0.0, "fill_depth_meV": 0.0, "fill_share": 1.0}
+    out = {n: g(n) for n in _PARAM_NAMES if n not in idle}
+    out.update({n: g(n) if (getattr(vals, "_d", vals or {}).get(n) or v) != v else v for n, v in idle.items()})
     if getattr(vals, "_d", vals or {}).get("output", "width") != "width":     # the same: no mark at the default
         out.update({n: g(n) for n in ("output",) + _ARM_NAMES})
     return out
@@ -557,7 +562,7 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
         leak_ueV=r.get("leak_ueV", float(p["leak_ueV"])), out_ueV=r["kappa_out_ueV"],
         over_barrier=gc.over_barrier_rates(T, g.injector_B_h, g.injector_lateral_h, g.U_hh_injector,
                                            g.hole_gaps_injector[0]),
-        contact=gc.Contact(fill_fermi_meV=ir.fermi_level_meV(density, mass, T),
+        contact=gc.Contact(fill_fermi_meV=ir.fermi_level_meV(density * float(p["fill_share"]), mass, T),
                            rest_fermi_meV=-float(p["depletion_meV"]),
                            rest_first_meV=min(_WELL_EDGE_MEV, -float(p["wait_depth_meV"]) - g.U_hh_injector),
                            mass_ratio=_WELL_MASS_RATIO,

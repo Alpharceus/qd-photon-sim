@@ -566,9 +566,22 @@ check("13. the first level that the search returns, given by hand, gives the ide
       d.contact.fill_first_meV is None and plain_run == set_run, f"{found:.2f} meV")
 # the numbers in the text of the card
 s = scalars(example(CALC))
-check("13. the card, second hole 76 meV below the Fermi level: photons 0.231, overlap 0.972, g2 0.003 at 77 K",
-      abs(s["B_first_lens"] - 0.231) <= 0.003 and abs(s["hom_I"] - 0.9715) <= 0.001 and abs(s["g2_0"] - 0.003) <= 0.002,
+check("13. the card, second hole 82 meV below the edge of the hole layer: photons 0.216, overlap 0.971, g2 0.004 at 77 K",
+      abs(s["B_first_lens"] - 0.216) <= 0.003 and abs(s["hom_I"] - 0.9713) <= 0.001 and abs(s["g2_0"] - 0.004) <= 0.002,
       f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.4f}")
+
+# ------------------------------------------------------------------ 15. holes that stand at the injector in the fill
+# by hand: 0.86e11 holes per cm2 of mass 0.1 at 77 K: density of states 4.177e10 per meV and cm2, n / (D kT) = 0.3103,
+# level kT ln(exp(0.3103) - 1) = -6.7 meV; all of them, 1e11: 0.3608, -5.5 meV
+level = _LAST["dots"].contact.fill_fermi_meV
+check("15. fill_share 0.86: Fermi level of the hole layer -6.7 meV by hand", abs(level + 6.7) <= 0.1, f"{level:.3f}")
+whole = scalars(example(CALC, drive={"fill_share": 1.0}))
+level = _LAST["dots"].contact.fill_fermi_meV
+check("15. all holes at the injector: -5.5 meV by hand", abs(level + 5.5) <= 0.1, f"{level:.3f}")
+# own stack solution: at a fill level of +28 meV only 6 % of the holes stand at the injector; it then fills too rarely
+few = scalars(example(CALC, drive={"fill_share": 0.06}))
+check("15. 6 % of the holes at the injector: fewer than 0.15 photons at 77 K, 3 photons at once are lost",
+      few["B_first_lens"] < 0.15 < whole["B_first_lens"], f"{few['B_first_lens']:.4f}, {whole['B_first_lens']:.4f}")
 
 # ------------------------------------------------------------------ 14. ways to fill the shells and the pull of a hole in A
 # by hand: numbers 5, 6, 7, 8 weigh 4 : 1 : 4 : 6 times exp(-E / kT); the pull of one hole in A lowers the 6th electron

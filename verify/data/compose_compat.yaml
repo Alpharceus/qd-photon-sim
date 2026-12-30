@@ -203,6 +203,7 @@ dead_control:
     drive.electrical_one_hole.injector_ga: {T_K: 77.0, material.level_model: calculated}
     # the level of the injector in the fill acts only with the real gate
     drive.electrical_one_hole.fill_depth_meV: {drive.gate: real}
+    drive.electrical_one_hole.fill_share: {T_K: 77.0, drive.gate: real}
     material.inas_inalas_inp.line_electrons: {material.level_model: calculated}
     material.inas_inp_solved.line_electrons: {material.level_model: calculated}
     material.ingaasp_inp.line_electrons: {material.level_model: calculated}
