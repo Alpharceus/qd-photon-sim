@@ -121,7 +121,8 @@ def params() -> list:
         _P("injector_sb", "1", 0.0, r"x_{\mathrm{Sb}}",
            "Antimony share of the injector dot, InAs(1-x)Sb(x). Used only with calculated levels.", lo=0.0, hi=0.4),
         _P("injector_ga", "1", 0.0, r"y_{\mathrm{Ga}}",
-           "Gallium share of the injector dot, In(1-y)Ga(y)As(1-x)Sb(x). Used only with calculated levels.", lo=0.0,
+           "Gallium share of the injector dot, In(1-y)Ga(y)As(1-x)Sb(x). Used only with calculated levels. The levels of "
+           "this alloy are uncertain by about 80 meV.", lo=0.0,
            hi=0.6),
         _P("hop_ps", "ps", 5.0, r"\tau_{\mathrm{hop}}",
            "Time of the hole's hop from the injector in resonance. The barrier thickness that gives it is computed.",

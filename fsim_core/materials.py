@@ -353,7 +353,12 @@ def InGaAsSb(x_ga: float, x_sb: float, T: float = 77.0) -> Material:
     """In_1-g Ga_g As_1-x Sb_x (g = x_ga, x = x_sb) [DR]: the four binaries mixed linearly, less the bowing of the two
     group-V pairs weighted with the group-III shares, less the bowing of the two group-III pairs weighted with the
     group-V shares. The InAsSb pair has the gap and valence bowing of InAsSb(x_sb, T), so x_ga = 0 gives that alloy
-    and x_sb = 0 gives InGaAs(1 - x_ga)."""
+    and x_sb = 0 gives InGaAs(1 - x_ga).
+
+    Uncertain: Vurgaftman et al. (2001) prefer a weighted mean of the four ternaries (Glisson), which bows less [V].
+    Against their recommended gap of the alloy matched to InAs (Sb = 0.92 Ga) this rule is 4 and 34 meV too low at Ga
+    0.10 and 0.25, the weighted mean 49 and 86 meV too high; above Ga 0.5 the weighted mean is the better one [DR].
+    The valence edges of the two rules differ by about 80 meV at Ga 0.4, Sb 0.15, and no measurement decides."""
     g, x = float(x_ga), float(x_sb)
     if not (0.0 <= g <= 1.0 and 0.0 <= x <= 1.0):
         raise ValueError("compositions x_ga and x_sb must be in [0,1]")

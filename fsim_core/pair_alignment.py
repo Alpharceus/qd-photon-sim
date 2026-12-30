@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from . import onehole_source as oh
 from . import oneway_source as osm
 
-ERROR_MEV = 30.0                     # [E] published levels, strain and cloud shapes
+ERROR_MEV = 75.0                     # [E] band offsets and bowing of the injector 50, strain 45, dot size 20, Coulomb 10
 _SHEET = 1809.51                     # [DR] e / eps0 as kV/cm per 1e12 charges per cm^2
 EPS_R = 12.5                         # [E] permittivity of the barrier
 

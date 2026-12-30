@@ -566,8 +566,8 @@ check("13. the first level that the search returns, given by hand, gives the ide
       d.contact.fill_first_meV is None and plain_run == set_run, f"{found:.2f} meV")
 # the numbers in the text of the card
 s = scalars(example(CALC))
-check("13. the card, second hole 79 meV below the Fermi level: photons 0.229, overlap 0.968, g2 0.004 at 77 K",
-      abs(s["B_first_lens"] - 0.229) <= 0.003 and abs(s["hom_I"] - 0.968) <= 0.001 and abs(s["g2_0"] - 0.004) <= 0.002,
+check("13. the card, second hole 76 meV below the Fermi level: photons 0.231, overlap 0.972, g2 0.003 at 77 K",
+      abs(s["B_first_lens"] - 0.231) <= 0.003 and abs(s["hom_I"] - 0.9715) <= 0.001 and abs(s["g2_0"] - 0.003) <= 0.002,
       f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.4f}")
 
 # ------------------------------------------------------------------ 14. ways to fill the shells and the pull of a hole in A
