@@ -24,6 +24,10 @@ the dot, the store and the guide; its overlap is that of two photons of independ
 The time step is the one nearest to dt that divides the round trip. The run to the partial mirror is rounded to
 whole steps.
 
+Source.line_move_ueV moves the line of the dot off the store after the step, as the gate does when it goes to its
+open level: from the end of the step on it lies line_move_ueV (1 - exp(-(t - step_ps) / move_ps)) from the store [DR].
+A line that has moved takes the light in the store back less.
+
 Units: ueV, ps; couplings and widths in ueV.
 """
 from __future__ import annotations
@@ -109,7 +113,9 @@ class PlainOutput:
 class Source:
     """The dot and the clock. g_ueV: coupling of the dot to the store (the line used has g / sqrt 2). refill_ps: time
     in which the electron place is filled again, after which the light cannot return. start_ps: start of the opening
-    relative to the end of the step, negative before it. loss_ueV: loss of the store. lifetime_ps: 0 = no decay."""
+    relative to the end of the step, negative before it. loss_ueV: loss of the store. lifetime_ps: 0 = no decay.
+    line_move_ueV: line of the dot minus the store long after the step, reached with the time constant move_ps after the
+    end of the step (0: at once)."""
     hop_ps: float
     g_ueV: float
     linewidth_ueV: float
@@ -118,13 +124,16 @@ class Source:
     start_ps: float
     loss_ueV: float
     lifetime_ps: float = 0.0
+    line_move_ueV: float = 0.0
+    move_ps: float = 0.0
 
     def __post_init__(self):
         for name in ("hop_ps", "g_ueV", "refill_ps", "step_ps"):
             _positive(name, getattr(self, name))
-        for name in ("linewidth_ueV", "loss_ueV", "lifetime_ps"):
+        for name in ("linewidth_ueV", "loss_ueV", "lifetime_ps", "move_ps"):
             _nonneg(name, getattr(self, name))
-        _finite("start_ps", self.start_ps)
+        for name in ("start_ps", "line_move_ueV"):
+            _finite(name, getattr(self, name))
 
 
 @dataclass(frozen=True)
@@ -318,6 +327,31 @@ def _half_dot(source, dt):
     return expm(np.array([[-0.5 * decay, -1j * g], [-1j * g, -0.5 * source.loss_ueV]]) * dt / 2.0 / HBAR)
 
 
+def _half_dot_moved(source, dt, t):
+    """_half_dot at each of the times t, shape (len(t), 2, 2), with the line of the dot moved off the store after the
+    step: exp of [[-decay/2 - i d(t), -i g'], [-i g', -loss/2]] dt/2 / hbar with g' = g / sqrt 2, in closed form:
+    exp(m) (cosh q + (M - m) sinh(q) / q), m the mean of the diagonal of M and q^2 = half its difference squared plus
+    the coupling squared [DR]."""
+    after = np.maximum(t - source.step_ps, 0.0)
+    if source.move_ps > 0.0:
+        d = -source.line_move_ueV * np.expm1(-after / source.move_ps)
+    else:
+        d = np.where(after > 0.0, source.line_move_ueV, 0.0)
+    decay = HBAR / source.lifetime_ps if source.lifetime_ps > 0.0 else 0.0
+    tau = dt / 2.0 / HBAR
+    a = (-0.5 * decay - 1j * d) * tau
+    c = -0.5 * source.loss_ueV * tau
+    b = -1j * source.g_ueV / math.sqrt(2.0) * tau
+    m, half = 0.5 * (a + c), 0.5 * (a - c)
+    q = np.sqrt(half**2 + b**2)
+    sinc = np.where(np.abs(q) < 1e-12, 1.0, np.sinh(q) / np.where(q == 0.0, 1.0, q))
+    A = np.empty((len(t), 2, 2), complex)
+    A[:, 0, 0] = np.cosh(q) + half * sinc
+    A[:, 1, 1] = np.cosh(q) - half * sinc
+    A[:, 0, 1] = A[:, 1, 0] = b * sinc
+    return np.exp(m)[:, None, None] * A
+
+
 def _photon(source, t, U, Um, o0, o1, dt):
     """(photons, overlap, early share). Per step i: U[i] acts on (hole in the dot, guide) while the electron place is
     empty, Um[i] on the guide once it is filled; o0[i], o1[i] give the amplitude that reaches the chip."""
@@ -394,15 +428,20 @@ def emission(output, source: Source, dt: float = _DT_PS, end_ps: float = None) -
     N = int(round(end_ps / dt))
     t = (np.arange(N) + 0.5) * dt
     y = _closed_part(t - source.step_ps - source.start_ps, output.ramp_ps, output.feed_ps)
-    A2 = _half_dot(source, dt)
+    moved = source.line_move_ueV != 0.0
+    A2 = _half_dot_moved(source, dt, t) if moved else _half_dot(source, dt)       # moved: one per time step
     es = math.exp(-source.loss_ueV * dt / 4.0 / HBAR)
     if plain:
         kappa = output.width_ueV + (output.leak_ueV - output.width_ueV) * y
         d = np.exp(-kappa * dt / 2.0 / HBAR)
         amp = np.sqrt(-np.expm1(-kappa * dt / HBAR))
-        U = np.outer(A2[:, 0], A2[0]) + d[:, None, None] * np.outer(A2[:, 1], A2[1])
+        if moved:
+            U = A2[:, :, :1] * A2[:, :1, :] + d[:, None, None] * (A2[:, :, 1:] * A2[:, 1:, :])
+            o0 = amp[:, None] * A2[:, 1]
+        else:
+            U = np.outer(A2[:, 0], A2[0]) + d[:, None, None] * np.outer(A2[:, 1], A2[1])
+            o0 = amp[:, None] * A2[1]
         Um = (es**2 * d)[:, None, None].astype(complex)
-        o0 = amp[:, None] * A2[1]
         o1 = (es * amp)[:, None].astype(complex)
         e = _photon(source, t, U, Um, o0, o1, dt)
         return replace(e, photons=e.photons * output.share)
@@ -412,17 +451,27 @@ def emission(output, source: Source, dt: float = _DT_PS, end_ps: float = None) -
     phi = math.pi * (1.0 - output.swing * (1.0 - y)) + math.radians(output.phase_error_deg) + bias
     d = np.ones((N, n), complex)
     d[:, 1] = _arm_factor(output, phi)
-    half = np.eye(n + 1, dtype=complex)
-    half[:2, :2] = A2
     whole = np.eye(n + 1, dtype=complex)
     whole[1:, 1:] = M
     h = np.ones(n)
     h[0] = es
     # the returning wave is not touched by the half steps of the dot and the store, so its factor can be applied last
     d1 = np.concatenate([np.ones((N, 1)), d], axis=1)
-    U = (half @ whole @ half)[None] * d1[:, None, :]
+    out = np.concatenate([[0.0], o])
+    if moved:                                       # the half steps act on the first two rows and columns only
+        U = np.tile(whole, (N, 1, 1))
+        U[:, :, :2] = U[:, :, :2] @ A2
+        U[:, :2, :] = A2 @ U[:, :2, :]
+        U *= d1[:, None, :]
+        o0 = np.tile(out, (N, 1))
+        o0[:, :2] = out[:2] @ A2
+        o0 *= d1
+    else:
+        half = np.eye(n + 1, dtype=complex)
+        half[:2, :2] = A2
+        U = (half @ whole @ half)[None] * d1[:, None, :]
+        o0 = (out @ half) * d1
     Um = (h[:, None] * M * h[None, :])[None] * d[:, None, :]
-    o0 = (np.concatenate([[0.0], o]) @ half) * d1
     o1 = (o * h) * d
     return _photon(source, t, U, Um, o0, o1, dt)
 
@@ -448,7 +497,9 @@ def _correction(arm, source, dt):
 
 def correction(arm: MirrorArm, source: Source, dt: float = _DT_PS) -> Correction:
     """What the run time of the light in the arm and the shape of the opening change against a plain output with the
-    width, leak, loss and the straight ramp of opening()."""
+    width, leak, loss and the straight ramp of opening(). Both runs have the same move of the line of the dot
+    (Source.line_move_ueV), so that the ratio does not count light that the dot takes back only because its line stays
+    on the store."""
     if not isinstance(arm, MirrorArm):
         raise ValueError(f"arm must be a MirrorArm, got {type(arm).__name__}")
     if not isinstance(source, Source):

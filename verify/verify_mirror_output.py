@@ -166,5 +166,64 @@ check("8. drive: the overlap ratio is below 1 and the note says that nobody has 
       f"ratio {info.get('arm_overlap_ratio', math.nan):.4f}; whole run {time.time() - t0:.1f} s, one evaluation of the "
       f"light {one:.2f} s")
 
+
+# ------------------------------------------------------------------ 9. the line of the dot moves after the step
+# Separate programs of the main session (opus_t42.py): density matrix of seven states for the plain output, delay equations
+# for the arm (no refill, no dephasing). Inputs: the card at 77 K, written out.
+PLAIN = mo.PlainOutput(width_ueV=11.705056098740132, leak_ueV=0.0004956249017932802, share=0.7925116444635559,
+                       ramp_ps=24.854833333333332)
+PSOURCE = mo.Source(hop_ps=33.0, g_ueV=63.9982806076118, linewidth_ueV=62.91417, refill_ps=5.1, step_ps=178.8,
+                    start_ps=-5.194310727504188, loss_ueV=4.8841239034113855, lifetime_ps=1700.0, move_ps=10.7)
+PEND = 178.8 + 24.854833333333332 + 200.0
+ARMOUT = mo.MirrorArm(coupling_ueV=1.61, round_trip_ps=5.646, loss=0.1471, swing=0.732, chip_mirror=0.74,
+                      chip_phase=-0.9, ramp_ps=37.6, feed_ps=10.0)
+ASOURCE = mo.Source(hop_ps=33.0, g_ueV=64.23424, linewidth_ueV=0.0, refill_ps=1e7, step_ps=178.8, start_ps=-33.5,
+                    loss_ueV=4.79086, lifetime_ps=1700.0, move_ps=10.7)
+AEND = 178.8 + 37.6 + 5.0 * 10.0 + 400.0
+REF = [dict(output=out, source=replace(src, line_move_ueV=move, refill_ps=refill), dt=0.25, end_ps=end,
+            photons=photons, overlap=overlap)
+       for out, src, end, refill, move, photons, overlap in (
+           (PLAIN, PSOURCE, PEND, 5.1, -800.0, 0.2102, 0.9969),
+           (PLAIN, PSOURCE, PEND, 30.0, -800.0, 0.2133, 0.9850),
+           (PLAIN, PSOURCE, PEND, 92.0, 0.0, 0.2612, 0.4518),
+           (PLAIN, PSOURCE, PEND, 92.0, -800.0, 0.1973, 0.9461),
+           (ARMOUT, ASOURCE, AEND, 1e7, -800.0, 0.1607, 0.9255),
+           (ARMOUT, ASOURCE, AEND, 1e7, 800.0, 0.1621, 0.9625))]
+for output in (CHOSEN, mo.PlainOutput(width_ueV=30.0, leak_ueV=0.01, share=0.9, ramp_ps=40.0)):
+    name = type(output).__name__
+    check(f"9. {name}: line_move_ueV = 0 gives exactly the same as a source without the field",
+          mo.emission(output, replace(TRAJ, line_move_ueV=0.0, move_ps=10.7)) == mo.emission(output, TRAJ))
+plain_out = mo.PlainOutput(width_ueV=30.0, ramp_ps=40.0)
+slow = replace(TRAJ, refill_ps=92.0)
+still = mo.emission(plain_out, slow).overlap
+moved = mo.emission(plain_out, replace(slow, line_move_ueV=800.0, move_ps=10.7)).overlap
+check("9. plain output, refill of 92 ps: the overlap rises when the line moves by 800 ueV", moved > still,
+      f"{still:.4f} -> {moved:.4f}")
+for i, ref in enumerate(REF):
+    got = mo.emission(ref["output"], ref["source"], ref["dt"], ref["end_ps"])
+    check(f"9. reference {i + 1} of the separate program: photons and overlap within 0.002",
+          abs(got.photons - ref["photons"]) <= 0.002 and abs(got.overlap - ref["overlap"]) <= 0.002,
+          f"{got.photons:.4f}, {got.overlap:.4f} against {ref['photons']:.4f}, {ref['overlap']:.4f}")
+
+# the card as it is, against a separate copy of the drive of the main session (opus_t41.py, mode 3)
+FULL = yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-inas-calculated.yaml")
+                      .read_text(encoding="utf-8"))["design"]["composed"]
+for T, relax, photons, overlap in ((77.0, 92.0, 0.1645, 0.924), (77.0, 5.1, 0.2158, 0.9713), (100.0, 5.1, 0.1855, 0.9548)):
+    sp = copy.deepcopy(FULL)
+    sp["T_K"]["value"] = T
+    sp["drive"]["params"]["relax_ps"]["value"] = relax
+    s = engine.evaluate_spec(sp)["scalars"]
+    check(f"9. card at {T:g} K, relax_ps {relax:g}: photons {photons:g} +- 0.0005, overlap {overlap:g} +- 0.002",
+          abs(s["B_first_lens"] - photons) <= 0.0005 and abs(s["hom_I"] - overlap) <= 0.002,
+          f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}")
+
+two = copy.deepcopy(FULL)
+two["drive"]["params"].update(stored="2", electron_leak_per_ns=0.0)
+try:
+    why = "; ".join(engine.evaluate_spec(two)["scalars"].get("invalid_reasons", ()))
+except (SolverUnavailable, ValueError) as exc:
+    why = str(exc)
+check("9. drive: two stored electrons with s_fill_share 0 are refused", "s_fill_share" in why, why[:160])
+
 print(f"\n{sum(RESULTS)}/{len(RESULTS)} mirror_output checks passed")
 sys.exit(0 if all(RESULTS) else 1)

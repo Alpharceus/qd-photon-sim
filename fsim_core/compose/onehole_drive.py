@@ -75,7 +75,7 @@ _PARAM_NAMES = ("stored", "holes", "injector_diameter_nm", "injector_height_nm",
                 "open_gain_meV", "open_ps", "close_ps", "removal_gain_meV", "donors_cm2", "dipole_nm",
                 "electron_leak_per_ns", "gate_donors_cm2", "electron_lever",
                 "pair_levels", "counter_field_kVcm", "barrier_sheet_cm2", "injector_sb", "injector_ga", "fill_depth_meV",
-                "fill_share")
+                "fill_share", "s_fill_share")
 _ARM = "mirror arm"
 _ARM_NAMES = ("arm_coupling_ueV", "arm_round_trip_ps", "arm_loss", "arm_swing", "chip_mirror", "chip_phase",
               "arm_feed_ps")
@@ -251,17 +251,22 @@ def params() -> list:
            "Share of the layer's holes that stand next to the injector in the fill. A fill level that is too low pushes "
            "them to the far side of the layer. 1 = all of them.", lo=0.01, hi=1.0, tag="DR",
            source="solved gate stack [DR]", visible_if={"gate": ["real"]}),
+        _P("s_fill_share", "1", 1.0, r"s_{\mathrm s}",
+           "Rate at which the electron layer fills an empty s place directly, as a share of the contact rate. With six "
+           "stored electrons the s level lies below the band of the layer, and 0 is right; 1 is the older assumption.",
+           lo=0.0, hi=1.0),
     ]
 
 
 def plan_inputs(g, vals=None) -> dict:
     """Raw one-hole parameters read through the drive's getter `g`. injector_sb and injector_ga act only with calculated
-    levels, fill_depth_meV only above 0 and fill_share only below 1: at its default none of them is read (vals: the
-    drive's values), so that it leaves no mark in the provenance."""
-    idle = {"injector_sb": 0.0, "injector_ga": 0.0, "fill_depth_meV": 0.0, "fill_share": 1.0}
+    levels, fill_depth_meV only above 0, fill_share and s_fill_share only below 1: at its default none of them is read
+    (vals: the drive's values), so that it leaves no mark in the provenance."""
+    idle = {"injector_sb": 0.0, "injector_ga": 0.0, "fill_depth_meV": 0.0, "fill_share": 1.0, "s_fill_share": 1.0}
+    given = getattr(vals, "_d", vals or {})
     out = {n: g(n) for n in _PARAM_NAMES if n not in idle}
-    out.update({n: g(n) if (getattr(vals, "_d", vals or {}).get(n) or v) != v else v for n, v in idle.items()})
-    if getattr(vals, "_d", vals or {}).get("output", "width") != "width":     # the same: no mark at the default
+    out.update({n: g(n) if given.get(n) is not None and given.get(n) != v else v for n, v in idle.items()})
+    if given.get("output", "width") != "width":                                 # the same: no mark at the default
         out.update({n: g(n) for n in ("output",) + _ARM_NAMES})
     return out
 
@@ -649,8 +654,12 @@ class OneHoleSolver(Solver):
                                  leak_ueV=leak, open_rise_ps=rise, lifetime_ns=1.0 / (em.gamma0_ns + em.k_nr_ns),
                                  auger_ps=float(p["auger_ps"]), phonon_factor=z, detuning_meV=detuning * 1e-3)
             t_c = float(p["contact_ps"])
-            contact = oh.ElectronContact(fermi_offset_meV=offset, s_ps=t_c, p_ps=t_c, d_ps=t_c,
-                                         relax_ps=float(p["relax_ps"]))
+            s_share = float(p["s_fill_share"])
+            if s_share < 1.0 and dot.stored == 2:
+                _refuse(f"drive.s_fill_share = {s_share:g}: with two stored electrons the s shell is the one the layer "
+                        "fills, so it must be 1")
+            contact = oh.ElectronContact(fermi_offset_meV=offset, s_ps=t_c / s_share if s_share > 0.0 else 1e9,
+                                         p_ps=t_c, d_ps=t_c, relax_ps=float(p["relax_ps"]))
             step = oh.HoleStep(hop_ps=hop_ps, width_meV=g.hop_width_meV, holes=n, attraction_meV=g.attraction,
                                hold_ps=hold, removal_ps=removal)
             step_ps = None if step_in == 0.0 else step_in
@@ -756,11 +765,16 @@ class OneHoleSolver(Solver):
                         hop_ps=hop_ps, g_ueV=r["cavity_g_ueV"] * math.sqrt(z), linewidth_ueV=width_ueV,
                         refill_ps=float(p["relax_ps"] if dot.stored == 6 else p["contact_ps"]), step_ps=step_real,
                         start_ps=float(p["hold_ps"]), loss_ueV=r["cavity_loss_ueV"],
-                        lifetime_ps=1000.0 / (em.gamma0_ns + em.k_nr_ns)))
+                        lifetime_ps=1000.0 / (em.gamma0_ns + em.k_nr_ns),
+                        line_move_ueV=1000.0 * float(p["dipole_nm"]) * open_gain / g.distance_nm,
+                        move_ps=float(p["gate_rc_ps"])))
                 except ValueError as exc:
                     _refuse(f"the light in the mirror arm cannot be followed: {exc}")
                 n_ph *= r["arm_open"].share * corr.photon_ratio
                 overlap *= corr.overlap_ratio
+                if overlap > 1.0 + 1e-6:
+                    _refuse(f"the correction for the mirror arm does not hold for these inputs: it gives an overlap of "
+                            f"{overlap:.4g}, above 1")
         pause = (f"pause {hold:g} ps" if hold >= 0.0 else
                  f"opening started {-hold:g} ps before the end of the step")
         period_ps = 1e6 / float(plan.f_rep_MHz)
