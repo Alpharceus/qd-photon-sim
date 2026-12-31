@@ -569,8 +569,8 @@ check("13. the first level that the search returns, given by hand, gives the ide
       d.contact.fill_first_meV is None and plain_run == set_run, f"{found:.2f} meV")
 # the numbers in the text of the card
 s = scalars(example(CALC))
-check("13. the card, second hole 82 meV below the edge of the hole layer: photons 0.216, overlap 0.971, g2 0.004 at 77 K",
-      abs(s["B_first_lens"] - 0.216) <= 0.003 and abs(s["hom_I"] - 0.9713) <= 0.001 and abs(s["g2_0"] - 0.004) <= 0.002,
+check("13. the card, second hole 82 meV below the edge of the hole layer: photons 0.224, overlap 0.970, g2 0.004 at 77 K",
+      abs(s["B_first_lens"] - 0.2238) <= 0.003 and abs(s["hom_I"] - 0.9700) <= 0.001 and abs(s["g2_0"] - 0.004) <= 0.002,
       f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.4f}")
 
 # ------------------------------------------------------------------ 15. holes that stand at the injector in the fill
@@ -605,8 +605,8 @@ check("14. the line shifts are unchanged, and places None with no pull is the ol
 # ------------------------------------------------------------------ 16. the InAs cards with the levels as they are now
 # the numbers that the summaries of the three cards state (half the height as the semi-axis in the shear factor)
 earlier_shear.as_now()
-for name, T, want in ((CALC, 90.0, (0.209, 0.964, 0.005)), (CALC, 100.0, (0.186, 0.955, 0.007)),
-                      (CALC, 120.0, (0.093, 0.930, 0.018)),
+for name, T, want in ((CALC, 90.0, (0.216, 0.962, 0.005)), (CALC, 100.0, (0.193, 0.953, 0.007)),
+                      (CALC, 120.0, (0.097, 0.925, 0.018)),
                       ("example-electrical-inas-narrow", 77.0, (0.330, 0.969, 0.003)),
                       ("example-electrical-inas-narrow", 90.0, (0.310, 0.962, 0.004)),
                       ("example-electrical-inas-narrow", 100.0, (0.286, 0.954, 0.006)),

@@ -205,10 +205,27 @@ for i, ref in enumerate(REF):
           abs(got.photons - ref["photons"]) <= 0.002 and abs(got.overlap - ref["overlap"]) <= 0.002,
           f"{got.photons:.4f}, {got.overlap:.4f} against {ref['photons']:.4f}, {ref['overlap']:.4f}")
 
-# the card as it is, against a separate copy of the drive of the main session (opus_t41.py, mode 3)
+# the same with the output closed again (opus_t48.py): the plain output from 90 ps on in 30 ps, the drive of the arm from
+# 116.128 ps on in its own ramp
+SHUT = replace(PLAIN, shut_ps=90.0, close_ps=30.0)
+ASHUT = replace(ARMOUT, shut_ps=116.12821733805804, close_ps=37.6)
+SEND = 353.60568927249585
+for out, src, refill, move, photons, overlap in (
+        (SHUT, PSOURCE, 1.1, -793.3146, 0.2165, 0.9685), (SHUT, PSOURCE, 5.1, -793.3146, 0.1903, 0.9988),
+        (SHUT, PSOURCE, 92.0, -793.3146, 0.1761, 0.9758), (ASHUT, ASOURCE, 1e7, -793.3146, 0.1493, 0.9227),
+        (ASHUT, ASOURCE, 1e7, 793.3146, 0.1529, 0.9627)):
+    got = mo.emission(out, replace(src, line_move_ueV=move, refill_ps=refill), 0.25, SEND)
+    check(f"9. closed again, {type(out).__name__}, refill {refill:g} ps, move {move:.0f} ueV: photons and overlap within 0.001",
+          abs(got.photons - photons) <= 0.001 and abs(got.overlap - overlap) <= 0.001,
+          f"{got.photons:.4f}, {got.overlap:.4f} against {photons:.4f}, {overlap:.4f}")
+# by hand, no partial mirror, tau -> 0, no feed: the width is G0 (1 + cos phi), its mean over the ramp half the open one
+held = mo.held_open(replace(short, ramp_ps=40.0), DT)
+check("9. by hand: a ramp of 40 ps back holds the store open for 20 ps", abs(held - 20.0) < 0.1, f"{held:.2f} ps")
+
+# the card as it is, against a separate program of the main session (opus_t47.py: closing ramp in both runs)
 FULL = yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-inas-calculated.yaml")
                       .read_text(encoding="utf-8"))["design"]["composed"]
-for T, relax, photons, overlap in ((77.0, 92.0, 0.1645, 0.924), (77.0, 5.1, 0.2158, 0.9713), (100.0, 5.1, 0.1855, 0.9548)):
+for T, relax, photons, overlap in ((77.0, 92.0, 0.1721, 0.9041), (77.0, 5.1, 0.2238, 0.9700), (100.0, 5.1, 0.1926, 0.9525)):
     sp = copy.deepcopy(FULL)
     sp["T_K"]["value"] = T
     sp["drive"]["params"]["relax_ps"]["value"] = relax

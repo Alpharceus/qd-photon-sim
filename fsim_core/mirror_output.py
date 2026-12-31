@@ -28,6 +28,9 @@ Source.line_move_ueV moves the line of the dot off the store after the step, as 
 open level: from the end of the step on it lies line_move_ueV (1 - exp(-(t - step_ps) / move_ps)) from the store [DR].
 A line that has moved takes the light in the store back less.
 
+shut_ps and close_ps of an output close it again: the drive (the width of a plain output) goes back in a ramp of close_ps
+that starts shut_ps after the opening [DR]. shut_ps = 0: it stays open.
+
 Units: ueV, ps; couplings and widths in ueV.
 """
 from __future__ import annotations
@@ -41,6 +44,7 @@ from scipy.linalg import expm
 
 HBAR = 658.2119569                       # ueV ps
 _DT_PS = 0.25                            # ps, time step
+_PASS_PS = 2.0                           # ps [A: numerical], five of them and of the feed follow a closed output
 _TAIL_PS = (100.0, 1500.0)               # [A: numerical] light is followed 10 hbar / width past the ramp, within these
 
 
@@ -80,11 +84,13 @@ class MirrorArm:
     ramp_ps: float = 50.0
     feed_ps: float = 0.0
     phase_error_deg: float = 0.0
+    shut_ps: float = 0.0
+    close_ps: float = 0.0
 
     def __post_init__(self):
         for name in ("coupling_ueV", "round_trip_ps", "chip_round_trip_ps"):
             _positive(name, getattr(self, name))
-        for name in ("loss", "swing", "chip_mirror", "ramp_ps", "feed_ps"):
+        for name in ("loss", "swing", "chip_mirror", "ramp_ps", "feed_ps", "shut_ps", "close_ps"):
             _nonneg(name, getattr(self, name))
         for name in ("chip_phase", "phase_error_deg"):
             _finite(name, getattr(self, name))
@@ -102,10 +108,12 @@ class PlainOutput:
     share: float = 1.0
     ramp_ps: float = 50.0
     feed_ps: float = 0.0
+    shut_ps: float = 0.0
+    close_ps: float = 0.0
 
     def __post_init__(self):
         _positive("width_ueV", self.width_ueV)
-        for name in ("leak_ueV", "share", "ramp_ps", "feed_ps"):
+        for name in ("leak_ueV", "share", "ramp_ps", "feed_ps", "shut_ps", "close_ps"):
             _nonneg(name, getattr(self, name))
 
 
@@ -268,12 +276,8 @@ def opened(arm: MirrorArm, dt: float = _DT_PS) -> Opened:
     return Opened(width_ueV=float(HBAR / time_ps), share=float(share))
 
 
-@lru_cache(maxsize=64)
-def opening(arm: MirrorArm, dt: float = _DT_PS) -> tuple:
-    """(delay_ps, rise_ps): the straight ramp of a width that takes as long from 10 % to 90 % of the open width as the arm
-    and holds the light back by the same time in all, the integral of 1 - width / open width. The width grows slowly at first while the phase turns, so the store opens later and faster than the drive ramps.
-    Width of the store at each phase as in opened(), the phase taken as steady [DR]."""
-    dt = _step(arm, dt)
+def _widths(arm, dt):
+    """(share of the swing, width of the store there), the phase taken as steady."""
     guide = _guide(arm, dt)
     bias = closed(arm, 0.0, dt).bias_rad
     part = np.linspace(0.0, 1.0, 41)                        # of the swing
@@ -286,6 +290,24 @@ def opening(arm: MirrorArm, dt: float = _DT_PS) -> tuple:
             E = np.zeros(M.shape)
             E[0, 0] = 1.0
             width[i] = HBAR / ((_sum_of_powers(M, E)[0, 0].real - 0.5) * dt)
+    return part, width
+
+
+@lru_cache(maxsize=64)
+def held_open(arm: MirrorArm, dt: float = _DT_PS) -> float:
+    """Time in ps that the store still counts as open once the drive goes back in the ramp and feed of the opening: the
+    integral of width / open width from the start of that ramp [DR]."""
+    part, width = _widths(arm, _step(arm, dt))
+    t = np.linspace(0.0, arm.ramp_ps + 12.0 * arm.feed_ps, 6001)
+    return float(np.trapezoid(np.interp(_closed_part(t, arm.ramp_ps, arm.feed_ps), part, width) / width[-1], t))
+
+
+@lru_cache(maxsize=64)
+def opening(arm: MirrorArm, dt: float = _DT_PS) -> tuple:
+    """(delay_ps, rise_ps): the straight ramp of a width that takes as long from 10 % to 90 % of the open width as the arm
+    and holds the light back by the same time in all, the integral of 1 - width / open width. The width grows slowly at first while the phase turns, so the store opens later and faster than the drive ramps.
+    Width of the store at each phase as in opened(), the phase taken as steady [DR]."""
+    part, width = _widths(arm, _step(arm, dt))
     if arm.ramp_ps <= 0.0 and arm.feed_ps <= 0.0:
         return 0.0, 0.0
     t = np.linspace(0.0, arm.ramp_ps + 12.0 * arm.feed_ps, 6001)
@@ -428,6 +450,9 @@ def emission(output, source: Source, dt: float = _DT_PS, end_ps: float = None) -
     N = int(round(end_ps / dt))
     t = (np.arange(N) + 0.5) * dt
     y = _closed_part(t - source.step_ps - source.start_ps, output.ramp_ps, output.feed_ps)
+    if output.shut_ps > 0.0:
+        back = _closed_part(t - source.step_ps - source.start_ps - output.shut_ps, output.close_ps, output.feed_ps)
+        y = np.clip(y + 1.0 - back, 0.0, 1.0)
     moved = source.line_move_ueV != 0.0
     A2 = _half_dot_moved(source, dt, t) if moved else _half_dot(source, dt)       # moved: one per time step
     es = math.exp(-source.loss_ueV * dt / 4.0 / HBAR)
@@ -481,27 +506,37 @@ def _rounded(x):
 
 
 @lru_cache(maxsize=64)
-def _correction(arm, source, dt):
+def _correction(arm, source, dt, open_ps, close_ps):
     dt = _step(arm, dt)                                     # the plain output runs on the same step
     c, o = closed(arm, source.loss_ueV, dt), opened(arm, dt)
     end = _end_ps(source, arm.ramp_ps, arm.feed_ps, o.width_ueV)
-    mine = emission(arm, source, dt, end)
     # the plain output is the one the cycle simulator has: a straight ramp, here the one of opening()
     delay, rise = opening(arm, dt)
     plain = PlainOutput(width_ueV=o.width_ueV, leak_ueV=c.leak_ueV, share=o.share, ramp_ps=rise)
+    if open_ps > 0.0:
+        plain = replace(plain, shut_ps=open_ps, close_ps=close_ps)
+        back = max(delay + open_ps + 0.5 * close_ps - held_open(arm, dt), 1e-3)
+        end = source.step_ps + max(source.start_ps + delay + open_ps + close_ps, 0.0) + 5.0 * (arm.feed_ps + _PASS_PS)
+        arm = replace(arm, shut_ps=back, close_ps=arm.ramp_ps)
+    mine = emission(arm, source, dt, end)
     theirs = emission(plain, replace(source, start_ps=source.start_ps + delay, g_ueV=source.g_ueV * math.sqrt(c.share),
                                      loss_ueV=source.loss_ueV + max(c.added_loss_ueV, 0.0)), dt, end)
     return Correction(photon_ratio=mine.photons / theirs.photons, overlap_ratio=mine.overlap / theirs.overlap,
                       early=mine.early)
 
 
-def correction(arm: MirrorArm, source: Source, dt: float = _DT_PS) -> Correction:
+def correction(arm: MirrorArm, source: Source, dt: float = _DT_PS, open_ps: float = 0.0,
+               close_ps: float = 0.0) -> Correction:
     """What the run time of the light in the arm and the shape of the opening change against a plain output with the
     width, leak, loss and the straight ramp of opening(). Both runs have the same move of the line of the dot
     (Source.line_move_ueV), so that the ratio does not count light that the dot takes back only because its line stays
-    on the store."""
+    on the store. open_ps, close_ps: the plain output starts to close open_ps after the start of its ramp and takes
+    close_ps; 0: it stays open. The drive of the arm then goes back in the ramp of its opening, at the time that holds
+    the store open just as long as the plain output [A]."""
     if not isinstance(arm, MirrorArm):
         raise ValueError(f"arm must be a MirrorArm, got {type(arm).__name__}")
     if not isinstance(source, Source):
         raise ValueError(f"source must be a Source, got {type(source).__name__}")
-    return _correction(_rounded(arm), _rounded(source), dt)
+    _nonneg("open_ps", open_ps)
+    _nonneg("close_ps", close_ps)
+    return _correction(_rounded(arm), _rounded(source), dt, float(open_ps), float(close_ps))

@@ -767,7 +767,7 @@ class OneHoleSolver(Solver):
                         start_ps=float(p["hold_ps"]), loss_ueV=r["cavity_loss_ueV"],
                         lifetime_ps=1000.0 / (em.gamma0_ns + em.k_nr_ns),
                         line_move_ueV=1000.0 * float(p["dipole_nm"]) * open_gain / g.distance_nm,
-                        move_ps=float(p["gate_rc_ps"])))
+                        move_ps=float(p["gate_rc_ps"])), open_ps=window, close_ps=closing)
                 except ValueError as exc:
                     _refuse(f"the light in the mirror arm cannot be followed: {exc}")
                 n_ph *= r["arm_open"].share * corr.photon_ratio
