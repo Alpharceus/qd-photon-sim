@@ -293,7 +293,7 @@ def _electron_solve(host, dot, height_nm, diameter_nm, T, m=0, index=0, *, const
     """(depth, grid, coefficients in the radial basis, order (z, radial function)) of electron_level's state."""
     R = 0.5 * diameter_nm
     hm, dm = host_material(host), dot_material(dot, T)
-    shear = M.eshelby_shear_factor(height_nm / R) if strain else None
+    shear = M.eshelby_shear_factor(height_nm / diameter_nm) if strain else None   # semi-axes: half the height, R [DR]
     a, b = _Edge(dm, T, shear), _Edge(hm, T, None)
     grid = _Grid(height_nm, R, _NB_ELECTRON, refine, pad, extra, nr, min_cells)
     f = grid.basis(m)[2]

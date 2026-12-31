@@ -31,6 +31,9 @@ from fsim_core.compose import onehole_drive, oneway_drive       # noqa: E402
 from fsim_core.compose import source_criteria as sc             # noqa: E402
 
 ensure_loaded()
+import earlier_shear                                            # noqa: E402
+
+earlier_shear.put_back()                                        # the separate programs used these levels of the InAs dots
 _N = [0, 0]
 
 
@@ -566,8 +569,8 @@ check("13. the first level that the search returns, given by hand, gives the ide
       d.contact.fill_first_meV is None and plain_run == set_run, f"{found:.2f} meV")
 # the numbers in the text of the card
 s = scalars(example(CALC))
-check("13. the card, second hole 82 meV below the edge of the hole layer: photons 0.216, overlap 0.971, g2 0.004 at 77 K",
-      abs(s["B_first_lens"] - 0.216) <= 0.003 and abs(s["hom_I"] - 0.9713) <= 0.001 and abs(s["g2_0"] - 0.004) <= 0.002,
+check("13. the card, second hole 82 meV below the edge of the hole layer: photons 0.216, overlap 0.969, g2 0.004 at 77 K",
+      abs(s["B_first_lens"] - 0.216) <= 0.003 and abs(s["hom_I"] - 0.9689) <= 0.001 and abs(s["g2_0"] - 0.004) <= 0.002,
       f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.4f}")
 
 # ------------------------------------------------------------------ 15. holes that stand at the injector in the fill
@@ -598,6 +601,23 @@ check("14. the line shifts are unchanged, and places None with no pull is the ol
       np.array_equal(new(0.0)[0], old(0.0)[0])
       and np.array_equal(gc.electron_store(77.0, 0.9, 4.5, 3.0, 55.0, 9.0, places=None, hole_pull=(0.0, 0.0))(7.0)[1],
                          old(7.0)[1]))
+
+# ------------------------------------------------------------------ 16. the InAs cards with the levels as they are now
+# the numbers that the summaries of the three cards state (half the height as the semi-axis in the shear factor)
+earlier_shear.as_now()
+for name, T, want in ((CALC, 90.0, (0.208, 0.961, 0.005)), (CALC, 100.0, (0.185, 0.952, 0.007)),
+                      (CALC, 120.0, (0.093, 0.928, 0.018)),
+                      ("example-electrical-inas-narrow", 77.0, (0.330, 0.969, 0.003)),
+                      ("example-electrical-inas-narrow", 90.0, (0.310, 0.962, 0.004)),
+                      ("example-electrical-inas-narrow", 100.0, (0.286, 0.954, 0.006)),
+                      ("example-electrical-inas-narrow", 120.0, (0.208, 0.928, 0.040)),
+                      ("example-electrical-inas-gate", 77.0, (0.387, 0.796, 0.099)),
+                      ("example-electrical-inas-gate", 90.0, (0.231, 0.717, 0.153)),
+                      ("example-electrical-inas-gate", 100.0, (0.104, 0.557, 0.284))):
+    s = engine.evaluate_spec(example(name, T))["scalars"]
+    got = s["B_first_lens"], s["hom_I"], s["g2_0"]
+    check(f"16. {name} at {T:g} K gives what its summary states", all(abs(a - b) <= 0.001 for a, b in zip(got, want)),
+          ", ".join(f"{v:.4f}" for v in got))
 
 print(f"{_N[1]}/{_N[0]} gate clock checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

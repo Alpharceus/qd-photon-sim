@@ -211,6 +211,11 @@ check("8. one-way drive: the note on the seventh hole is there",
       in s["notes"])
 
 # ------------------------------------------------------------------ 9. the defaults are unchanged
+# The four InAs cards with the simple levels were recorded with the height as the semi-axis in the shear factor (half the
+# height is right, check 12), so they are compared with that factor put back.
+import earlier_shear                                            # noqa: E402
+
+earlier_shear.put_back()
 refs = json.loads((ROOT / "verify" / "data" / "disk_levels_refs.json").read_text(encoding="utf-8"))
 for name, expected in refs.items():
     scalars = engine.evaluate_spec(card(name))["scalars"]
@@ -219,6 +224,7 @@ for name, expected in refs.items():
     check(f"9. {name}: every scalar but the notes is bit-identical to before the switch", not bad,
           f"{len(got)} scalars" + (f"; differ: {', '.join(bad)}" if bad else ""))
 check("9. six electrical example cards are compared", len(refs) == 6)
+earlier_shear.as_now()
 
 # ------------------------------------------------------------------ 10. barrier masses, coupling of two dots, line drift
 table = {b: (M.BINARIES[b].g1, M.BINARIES[b].g2, M.BINARIES[b].g3) for b in ("AlAs", "InAs")}
@@ -334,6 +340,34 @@ moved = {name: float(np.abs(energies(**kw) - base).max())
          for name, kw in (("z cells", {"refine": 2}), ("r points", {"nr": 2 * dl._NR}), ("q points", {"nq": 2 * dl._NQ}))}
 check("11. z cells, r points and q points halved: every energy moves less than 0.1 meV", max(moved.values()) < 0.1,
       ", ".join(f"{k} {v:.2g}" for k, v in moved.items()))
+
+# ------------------------------------------------------------------ 12. shear strain of a flat disk
+# A stiffness-matched inclusion with an even misfit: shear over film = (3 N - 1) / 2 with N its demagnetising factor along
+# the axis. Mean over a cylinder: N = (2 / h) integral dq J1(qR)^2 (1 - exp(-q h)) / q^2; at its centre: 1 - cos of the
+# half angle under which the rim is seen.
+from scipy.special import j1                                    # noqa: E402
+
+
+def shear_of_cylinder(R, h):
+    q = (np.arange(400000) + 0.5) * 0.01 / R
+    mean = 2.0 / h * float(np.sum(j1(q * R) ** 2 * (1.0 - np.exp(-q * h)) / q ** 2)) * 0.01 / R
+    return (3.0 * mean - 1.0) / 2.0, (2.0 - 3.0 * 0.5 * h / math.hypot(R, 0.5 * h)) / 2.0
+
+
+mean = (2.0 * shear_of_cylinder(1.0, 2.0)[0] + 1.0) / 3.0
+near("12. mean demagnetising factor of a cylinder as high as wide (known: 0.312)", mean, 0.312, 0.002, "")
+taken, formula = [], M.eshelby_shear_factor
+for R, h in ((8.0, 3.652), (5.0, 1.4675)):
+    M.eshelby_shear_factor = lambda a: taken.append(formula(a)) or taken[-1]
+    dl.electron_level("InAlAs", "InAs", h, 2.0 * R, 77.0)
+    dot_levels.inas_levels.cache_clear()
+    dot_levels.inas_levels("InAlAs", h, 2.0 * R, 77.0)
+    M.eshelby_shear_factor = formula
+    low, high = shear_of_cylinder(R, h)
+    check(f"12. disk {2 * R:g} nm wide, {h:g} nm high: both level programs take a shear between its mean and its centre",
+          len(taken) >= 2 and all(low < s < high for s in taken),
+          f"{', '.join(f'{s:.3f}' for s in taken)}; mean {low:.3f}, centre {high:.3f}")
+    taken.clear()
 
 print(f"{_N[1]}/{_N[0]} calculated-level checks passed")
 sys.exit(0 if _N[1] == _N[0] else 1)

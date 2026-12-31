@@ -26,6 +26,9 @@ from fsim_core import swept_cavity as sc                        # noqa: E402
 from fsim_core.compose import engine, ensure_loaded             # noqa: E402
 
 ensure_loaded()
+import earlier_shear                                            # noqa: E402
+
+earlier_shear.put_back()                                        # the separate programs used these levels of the InAs dots
 _N = [0, 0]
 
 

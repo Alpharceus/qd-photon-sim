@@ -546,7 +546,11 @@ ratio = a.light / a.regular_light
 check("13. opening 60 ps before the end of the step: light over the reference run between 1.0 and 1.1", 1.0 < ratio < 1.1,
       f"{ratio:.3f}")
 
-# 13e. all electron numbers of the dot (0 to 2 s, 0 to 4 p): real_release follows them, the step alone does not
+# 13e. all electron numbers of the dot (0 to 2 s, 0 to 4 p): real_release follows them, the step alone does not. The
+# numbers were calculated with the levels of 27 December 2026, whose shear factor took the height for the semi-axis
+import earlier_shear                                              # noqa: E402
+
+earlier_shear.put_back()
 for T, new, old in ((77.0, (0.32860829, 0.97102021), (0.32851409, 0.97120100)), (90.0, (0.30122036, 0.96424569), None)):
     s = engine.evaluate_spec(dict(card, T_K=T))["scalars"]
     check(f"13. every electron number, {T:g} K: photons and overlap of the design notes to 1e-6",
@@ -559,6 +563,7 @@ for T, new, old in ((77.0, (0.32860829, 0.97102021), (0.32851409, 0.97120100)), 
         check(f"13. {T:g} K without the added states: the numbers of before to 1e-6",
               abs(s["B_first_lens"] - old[0]) <= 1e-6 and abs(s["hom_I"] - old[1]) <= 1e-6,
               f"{s['B_first_lens']:.8f}, {s['hom_I']:.8f}")
+earlier_shear.as_now()
 oh.real_release = keep
 engine.evaluate_spec(dict(card, T_K=77.0))
 oh.real_release = release

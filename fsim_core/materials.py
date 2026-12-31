@@ -487,7 +487,7 @@ def band_edges(m: Material, T: float = 300.0) -> tuple[float, float]:
 
 def eshelby_shear_factor(aspect: float) -> float:
     """Shear-reduction factor s(a) of a buried oblate spheroid (semi-axes
-    a1 = a2 = R, a3 = h, aspect a = h/R) relative to the biaxial film,
+    a1 = a2 = R, a3 = half the dot height, aspect a = a3/R) relative to the biaxial film,
         s(a) = (e33 - e11)_spheroid / (e33 - e11)_film,
     from Eshelby's uniform interior strain for a dilatational eigenstrain eps*
     in an isotropic infinite matrix (Eshelby, Proc. R. Soc. A 241, 376 (1957);

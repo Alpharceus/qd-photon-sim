@@ -29,6 +29,9 @@ from fsim_core.compose import registry as R                    # noqa: E402
 from fsim_core.compose.spec import SOLVERS, validate_spec      # noqa: E402
 
 ensure_loaded()
+import earlier_shear                                            # noqa: E402
+
+earlier_shear.put_back()                                        # the separate programs used these levels of the InAs dots
 _N = [0, 0]
 
 

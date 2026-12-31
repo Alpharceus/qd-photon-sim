@@ -206,7 +206,9 @@ for kind in KINDS:
     height = R.get("material", kind).build({}, 77.0).solved.height_nm
     for label, sp in (("turnstile", spec(kind, 77.0, dp=TURN)),
                       ("one-way", spec(kind, 77.0, "electrical_one_way", structure="open_cavity")),
-                      ("one-hole", spec(kind, 77.0, "electrical_one_hole", structure="open_cavity")),
+                      # the injector of the InP dot is flatter than the default 2.5 nm, whose electron level is too low
+                      ("one-hole", spec(kind, 77.0, "electrical_one_hole", structure="open_cavity",
+                                        dp={"injector_height_nm": 2.3} if kind == "inas_inp_solved" else None)),
                       ("resonant", spec(kind, 77.0, "resonant_pulse"))):
         try:
             s = RUNS[kind, label] = engine.evaluate_spec(sp)["scalars"]

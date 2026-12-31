@@ -24,7 +24,8 @@ MODEL (tag [E]). HONEST ACCURACY: tens of meV for a dot close to the
   far and E_X comes out 50-150 meV too LOW (Chatzarakis E_X and dE_pair_WL
   are both closed by one s ~ 0.5; Gu 160 -> ~85 meV). The opt-in
   DotGeometry.strain_model = "island" scales Q by the Eshelby oblate-spheroid
-  factor s(h/R) (materials.eshelby_shear_factor, nu-independent); "film"
+  factor s(h/2R) (semi-axes: half the height, base radius;
+  materials.eshelby_shear_factor, nu-independent); "film"
   (default) is the legacy model and every legacy number is bit-identical.
   Two other limits stay documented in verify/verify_dot_levels.py's "known
   deviations" table: (i) the Gu et al. HKUST InP/GaAsP line is an ENSEMBLE
@@ -48,7 +49,7 @@ MODEL (tag [E]). HONEST ACCURACY: tens of meV for a dot close to the
     * by default the same biaxial (pseudomorphic-film) strain as
       materials.offsets is used for the dot. A true 3D island keeps tr(eps)
       but relaxes the shear; strain_model="island" applies the Eshelby
-      spheroid shear factor s(h/R) [DR] (Eshelby 1957; Mura 1987), "sphere"
+      spheroid shear factor s(h/2R) [DR] (Eshelby 1957; Mura 1987), "sphere"
       is the s = 0 limit. The WL always stays a film. Spatial distribution
       (Grundmann, Stier, Bimberg PRB 52, 11969 (1995)) needs continuum
       elasticity plus multiband k.p [E]. No relaxation fraction is fitted;
@@ -144,7 +145,7 @@ class DotGeometry:
     # Strain model of the DOT (the wetting layer always stays a biaxial film):
     #   "film"   -- pseudomorphic biaxial film shear (legacy default, bit-identical)
     #   "island" -- buried oblate spheroid, shear scaled by the Eshelby factor
-    #               s(a = h/R) of materials.eshelby_shear_factor [DR]
+    #               s(a = (h/2)/R) of materials.eshelby_shear_factor [DR]
     #   "sphere" -- full shear relaxation (s = 0), the upper bracket
     # The hydrostatic part tr(eps) is shape-invariant, so V_e is identical in all
     # three; only the HH-LH shear Q (hence E_hh, E_lh, V_h, E_X) changes.
@@ -496,7 +497,7 @@ def _shear_factor(g: "DotGeometry") -> float:
     if m == "film":
         return 1.0
     if m == "island":
-        return M.eshelby_shear_factor(g.height_nm / g.radius_nm)
+        return M.eshelby_shear_factor(0.5 * g.height_nm / g.radius_nm)   # semi-axes: half the height, base radius
     if m == "sphere":
         return 0.0
     raise ValueError(f"unknown strain_model {m!r} (film | island | sphere)")
@@ -558,7 +559,7 @@ def levels(system: DotSystem) -> DotLevels:
     om = om_film if s_shear == 1.0 else M.offsets(dot, S.matrix, sub, T, shear_factor=s_shear)
     if s_shear != 1.0:
         notes.append(f"strain_model={g.strain_model}: dot shear Q scaled by s = {s_shear:.3f} "
-                     f"(Eshelby spheroid, h/R = {g.height_nm / g.radius_nm:.3f}); WL stays a film [DR]")
+                     f"(Eshelby spheroid, h/2R = {0.5 * g.height_nm / g.radius_nm:.3f}); WL stays a film [DR]")
     ob = M.offsets(S.matrix, barrier, sub, T)      # matrix in barrier
     V_e = 1e3 * om.dE_c
     V_h = 1e3 * (om.well.E_hh - _vtop(om.barrier))
