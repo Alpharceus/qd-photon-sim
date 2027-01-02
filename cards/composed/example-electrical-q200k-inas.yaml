@@ -63,7 +63,7 @@ design:
           value: 150
           unit: ps
           tag: A
-          source: long enough at 77 K to bring g2 from 0.011 to about 0.001; costs clock rate only
+          source: long enough at 77 K to bring g2 from about 0.20 without it to about 0.001; costs clock rate only
         hold_ps:
           value: -12
           unit: ps

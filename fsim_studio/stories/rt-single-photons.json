@@ -2189,8 +2189,8 @@
       "notes": "The RT edge emitter {sc_rt.say} outright (VERDICT {sc_rt}). The planar cavity SET {sc_cav.say}: {sc_cav_hw} rows pass in hardware. The screened c-plane SET from the geometry/Stark study also {sc_geo.say}. The relaxed vertical nanowire SET {sc_nw.say} too, with {sc_nw_hw} rows hardware-qualified. No COMSOL result enters any number here."
     }
   ],
-  "baked_hash": "fc6a95f6b1e9525079949d5536d88ecb3a2f16535914a62a3a12659055e30dfd",
-  "baked_fsim_core_hash": "7121fe9f952b9b392ad45340df9199da5d374d6713b7806748b0e02d7c7d9dad",
-  "baked_at": "2026-12-31T12:06:38+00:00",
+  "baked_hash": "2d509589f129ac733be8cf379087e3d2e149a9f527c4250c4211ab9c85470ed7",
+  "baked_fsim_core_hash": "eb0c4a9bbc7f371f01c0602707b0119f63686ad00b00b47f7f58f4d9ce7ec826",
+  "baked_at": "2027-01-02T01:40:32+00:00",
   "bake_errors": []
 }

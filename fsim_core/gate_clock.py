@@ -164,13 +164,14 @@ def sink_density(width_nm, height_nm, layers, T_K, layer_sink):
     return E, J
 
 
-def hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm, extra=None, length_nm=5.0):
+def hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm, extra=None, length_nm=5.0, e14=0.045):
     """onehole_source.hole_line with a further spectral density extra = (E_meV, J_per_ps) of charge layers added
     [DR]."""
     if extra is None:
-        return oh.hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm=distance_nm, length_nm=length_nm)
+        return oh.hole_line(T_K, linewidth_ueV, extra_width_meV, distance_nm=distance_nm, length_nm=length_nm, e14=e14)
+    oh._positive("e14", e14)
     hbar, e, eps0 = 1.054571817e-34, 1.602176634e-19, 8.8541878128e-12
-    D, e14, eps, rho, cl, ct = 2.0 * e, 0.045, 14.0, 5300.0, 4400.0, 2600.0           # [E] as hole_line
+    D, eps, rho, cl, ct = 2.0 * e, 14.0, 5300.0, 4400.0, 2600.0                       # [E] as hole_line
     d, l, sz = distance_nm * 1e-9, length_nm * 1e-9, 0.5e-9
     u, wu = np.polynomial.legendre.leggauss(80)
     mu, wu = 0.5 * (u + 1.0), 0.5 * wu
@@ -541,9 +542,11 @@ class _Cycle:
         self._channels()
 
     def _channels(self):
-        """Forward hops (from, to, shift of the gain, weight) and back hops [DR]."""
+        """Forward hops (from, to, shift of the gain, weight) and back hops [DR]. Level 0 lines up the hop of the first of
+        the carriers that A holds with an ideal gate."""
         d = self.d
         L = d.U_A_meV - d.V_AB_meV
+        zero = L if d.carriers == 1 else 0.0        # with two the hop 2 -> 1 is at level 0, with one the hop 1 -> 0
         lock = d.U_BB_meV - d.V_AB_meV
         t2, t2p = d.tunnel_meV**2, d.tunnel_p_meV**2
         w_sp = SP_CHANNEL * d.tunnel_meV * d.tunnel_p_meV
@@ -553,18 +556,18 @@ class _Cycle:
                 for m in range(_NM):
                     i, j = _idx(a, b, m), _idx(a - 1, b + 1, m)
                     if a <= 2:
-                        shift = (-L if a == 1 else 0.0) - lock * b
+                        shift = zero + (-L if a == 1 else 0.0) - lock * b
                         mult = min(a, 2) if b == 0 else 1
                         F.append((i, j, shift, mult * t2))
                         F.append((i, j, shift - d.gap_B_meV, mult * w_sp))
                     else:
-                        base = -d.V_AB_meV * (1 - b) - d.U_BB_meV * b
+                        base = zero - d.V_AB_meV * (1 - b) - d.U_BB_meV * b
                         F.append((i, j, 0.81 * d.U_A_meV + base, 2 * t2))
                         F.append((i, j, d.dgap_meV + 0.62 * d.U_A_meV + base, t2p))
         for a in range(2):
             for b in range(1, _NB):
                 for m in range(_NM):
-                    shift = (-L if a + 1 == 1 else 0.0) - lock * (b - 1)
+                    shift = zero + (-L if a + 1 == 1 else 0.0) - lock * (b - 1)
                     K.append((_idx(a, b, m), _idx(a + 1, b - 1, m), shift, (b if a == 0 else 1) * t2))
         self.F, self.K = (tuple(np.array(v) for v in zip(*ch)) for ch in (F, K))
 

@@ -212,17 +212,20 @@ check("8. one-way drive: the note on the seventh hole is there",
 
 # ------------------------------------------------------------------ 9. the defaults are unchanged
 # The four InAs cards with the simple levels were recorded with the height as the semi-axis in the shear factor (half the
-# height is right, check 12), so they are compared with that factor put back.
+# height is right, check 12), so they are compared with that factor put back. The InAlAs cards were recorded with the
+# piezoelectric constant of InAs, which is put back too.
 import earlier_shear                                            # noqa: E402
+from earlier_e14 import earlier_e14                              # noqa: E402
 
 earlier_shear.put_back()
 refs = json.loads((ROOT / "verify" / "data" / "disk_levels_refs.json").read_text(encoding="utf-8"))
-for name, expected in refs.items():
-    scalars = engine.evaluate_spec(card(name))["scalars"]
-    got = {k: repr(strip(v)) for k, v in scalars.items() if k != "notes"}
-    bad = [k for k in sorted(set(got) | set(expected)) if got.get(k) != expected.get(k)]
-    check(f"9. {name}: every scalar but the notes is bit-identical to before the switch", not bad,
-          f"{len(got)} scalars" + (f"; differ: {', '.join(bad)}" if bad else ""))
+with earlier_e14():
+    for name, expected in refs.items():
+        scalars = engine.evaluate_spec(card(name))["scalars"]
+        got = {k: repr(strip(v)) for k, v in scalars.items() if k != "notes"}
+        bad = [k for k in sorted(set(got) | set(expected)) if got.get(k) != expected.get(k)]
+        check(f"9. {name}: every scalar but the notes is bit-identical to before the switch", not bad,
+              f"{len(got)} scalars" + (f"; differ: {', '.join(bad)}" if bad else ""))
 check("9. six electrical example cards are compared", len(refs) == 6)
 earlier_shear.as_now()
 

@@ -222,10 +222,12 @@ for out, src, refill, move, photons, overlap in (
 held = mo.held_open(replace(short, ramp_ps=40.0), DT)
 check("9. by hand: a ramp of 40 ps back holds the store open for 20 ps", abs(held - 20.0) < 0.1, f"{held:.2f} ps")
 
-# the card as it is, against a separate program of the main session (opus_t47.py: closing ramp in both runs)
+# the card as it is. The separate program of the main session (opus_t47.py: closing ramp in both runs) used the
+# piezoelectric constant of InAs for the hop and gave (0.1721, 0.9041), (0.2238, 0.9700), (0.1926, 0.9525); the numbers
+# here are the engine's own with that of InAlAs
 FULL = yaml.safe_load((ROOT / "cards" / "composed" / "example-electrical-inas-calculated.yaml")
                       .read_text(encoding="utf-8"))["design"]["composed"]
-for T, relax, photons, overlap in ((77.0, 92.0, 0.1721, 0.9041), (77.0, 5.1, 0.2238, 0.9700), (100.0, 5.1, 0.1926, 0.9525)):
+for T, relax, photons, overlap in ((77.0, 92.0, 0.1699, 0.9050), (77.0, 5.1, 0.2203, 0.9703), (100.0, 5.1, 0.1902, 0.9532)):
     sp = copy.deepcopy(FULL)
     sp["T_K"]["value"] = T
     sp["drive"]["params"]["relax_ps"]["value"] = relax

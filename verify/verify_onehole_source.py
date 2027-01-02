@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np                                             # noqa: E402
 from scipy.linalg import expm                                  # noqa: E402
 
+from fsim_core import gate_clock as gc                         # noqa: E402
 from fsim_core import onehole_source as oh                     # noqa: E402
 from fsim_core.disk_levels import ShellFactors                 # noqa: E402
 from fsim_core.compose import registry                         # noqa: E402
@@ -547,28 +548,31 @@ check("13. opening 60 ps before the end of the step: light over the reference ru
       f"{ratio:.3f}")
 
 # 13e. all electron numbers of the dot (0 to 2 s, 0 to 4 p): real_release follows them, the step alone does not. The
-# numbers were calculated with the levels of 27 December 2026, whose shear factor took the height for the semi-axis
+# numbers were calculated with the levels of 27 December 2026, whose shear factor took the height for the semi-axis, and
+# with the piezoelectric constant of InAs for the hop
 import earlier_shear                                              # noqa: E402
+from earlier_e14 import earlier_e14                                # noqa: E402
 
 earlier_shear.put_back()
-for T, new, old in ((77.0, (0.32860829, 0.97102021), (0.32851409, 0.97120100)), (90.0, (0.30122036, 0.96424569), None)):
-    s = engine.evaluate_spec(dict(card, T_K=T))["scalars"]
-    check(f"13. every electron number, {T:g} K: photons and overlap of the design notes to 1e-6",
-          abs(s["B_first_lens"] - new[0]) <= 1e-6 and abs(s["hom_I"] - new[1]) <= 1e-6,
-          f"{s['B_first_lens']:.8f}, {s['hom_I']:.8f}")
-    if old:
-        oh.real_release = lambda *a, **k: release(*a, **{**k, "all_states": False})
+with earlier_e14():
+    for T, new, old in ((77.0, (0.32860829, 0.97102021), (0.32851409, 0.97120100)), (90.0, (0.30122036, 0.96424569), None)):
         s = engine.evaluate_spec(dict(card, T_K=T))["scalars"]
-        oh.real_release = release
-        check(f"13. {T:g} K without the added states: the numbers of before to 1e-6",
-              abs(s["B_first_lens"] - old[0]) <= 1e-6 and abs(s["hom_I"] - old[1]) <= 1e-6,
+        check(f"13. every electron number, {T:g} K: photons and overlap of the design notes to 1e-6",
+              abs(s["B_first_lens"] - new[0]) <= 1e-6 and abs(s["hom_I"] - new[1]) <= 1e-6,
               f"{s['B_first_lens']:.8f}, {s['hom_I']:.8f}")
-earlier_shear.as_now()
-oh.real_release = keep
-engine.evaluate_spec(dict(card, T_K=77.0))
-oh.real_release = release
-dot, contact, step, storage, T_K = seen["args"][:5]
-full = oh._Model(dot, replace(contact, leak_per_ns=0.0), step, storage, T_K, True)
+        if old:
+            oh.real_release = lambda *a, **k: release(*a, **{**k, "all_states": False})
+            s = engine.evaluate_spec(dict(card, T_K=T))["scalars"]
+            oh.real_release = release
+            check(f"13. {T:g} K without the added states: the numbers of before to 1e-6",
+                  abs(s["B_first_lens"] - old[0]) <= 1e-6 and abs(s["hom_I"] - old[1]) <= 1e-6,
+                  f"{s['B_first_lens']:.8f}, {s['hom_I']:.8f}")
+    earlier_shear.as_now()
+    oh.real_release = keep
+    engine.evaluate_spec(dict(card, T_K=77.0))
+    oh.real_release = release
+    dot, contact, step, storage, T_K = seen["args"][:5]
+    full = oh._Model(dot, replace(contact, leak_per_ns=0.0), step, storage, T_K, True)
 check("13. six stored electrons: 45 configurations with every electron number, 18 without",
       len(full.configs) == 45 and len(oh._Model(dot, contact, step, storage, T_K).configs) == 18)
 # contact and relaxation alone (no hole, no light, no leak) must end in the thermal numbers of the levels
@@ -633,6 +637,63 @@ check("15. the last p electron of six costs D_e + U_ee (2 sp + 3 pp)",
 check("15. the same is D_e + 25/8 U_ee with the oscillator values", 2 * ShellFactors().sp + 3 * ShellFactors().pp == 25 / 8)
 check("15. a p electron attracts the hole in B with hole_p U_eh",
       oh._attraction_B(calc)[1] == 0.87 * calc.U_eh_meV and oh._attraction_B(calc)[2] == 19 / 32 * calc.U_eh_meV)
+
+# ------------------------------------------------------------------ 16. the piezoelectric constant of the host
+# the spectral density of the hole line written out again: deformation potential 2 eV and piezoelectric coupling of a
+# hole that moves d = 6.5 nm between two flat Gaussian orbitals of l = 5 nm, thickness 0.5 nm, by the midpoint rule
+
+
+def density(e14, d=6.5e-9, l=5.0e-9, sz=0.5e-9):
+    hbar, e, eps0 = 1.054571817e-34, 1.602176634e-19, 8.8541878128e-12
+    rho, w = 5300.0, np.linspace(0.02, 60.0, 3000) * 1e12
+    mu = (np.arange(2000) + 0.5) / 2000
+
+    def form(c):
+        out = []
+        for part in np.array_split(w / c, 30):
+            q = part[:, None]
+            out.append(np.mean(2.0 * (1.0 - np.cos(q * d * mu)) * np.exp(-(q * l) ** 2 * (1.0 - mu**2) / 2.0
+                                                                        - (q * sz * mu) ** 2), axis=1))
+        return np.concatenate(out)
+
+    fl, ft = form(4400.0), form(2600.0)
+    dp = (2.0 * e) ** 2 / (4.0 * np.pi**2 * rho * hbar * 4400.0**5) * w**3 * fl
+    pz = (e * e14 / (eps0 * 14.0)) ** 2 / (4.0 * np.pi**2 * rho * hbar) * w
+    pz = pz * (12.0 / 35.0 / 4400.0**3 * fl + 16.0 / 35.0 / 2600.0**3 * ft)
+    return hbar / e * 1e3 * w, dp, pz                     # meV, 1/s, 1/s
+
+
+E_ac, dp, pz = density(0.045)
+modes = (oh.os1.LOMode(43.0, 0.077), oh.os1.LOMode(30.0, 0.028))
+own = oh.os1.hop_rates(None, 77.0, 63.0, 0.1, 5.0, extra_density=(E_ac, (dp + 4.0 * pz) * 1e-12), lo_modes=modes)
+base = oh.hole_line(77.0, 63.0, 0.1)
+double = oh.hole_line(77.0, 63.0, 0.1, e14=0.09)
+got, want = double.rate(1.0), own.rate(1.0)
+check("16. e14 doubled: the piezoelectric part of the spectral density is four times as large (rate at 1 meV, 0.1 %)",
+      abs(got / want - 1.0) <= 1e-3 and abs(base.rate(1.0) / want - 1.0) > 0.05,
+      f"{got:.6g} vs {want:.6g}, with 0.045: {base.rate(1.0):.6g}")
+check("16. the default is e14 = 0.045 to the last bit",
+      np.array_equal(base.r, oh.hole_line(77.0, 63.0, 0.1, e14=0.045).r)
+      and np.array_equal(gc.hole_line(77.0, 63.0, 0.1, 6.5).r, oh.hole_line(77.0, 63.0, 0.1, distance_nm=6.5).r))
+zero = (np.array([1.0, 30.0]), np.zeros(2))
+for e14 in (0.045, 0.084):
+    a = gc.hole_line(77.0, 63.0, 0.1, 6.5, zero, e14=e14)
+    b = oh.hole_line(77.0, 63.0, 0.1, distance_nm=6.5, e14=e14)
+    x = np.linspace(-40.0, 40.0, 161)
+    worst = float(np.max(np.abs(a.rate(x) / b.rate(x) - 1.0)))
+    check(f"16. e14 = {e14}: both copies of hole_line agree when the extra density is zero", worst <= 1e-9, f"{worst:.1e}")
+    c = gc.hole_line(77.0, 63.0, 0.1, 6.5, e14=e14)
+    check(f"16. e14 = {e14}: gate_clock passes it on when it delegates", np.array_equal(c.r, b.r))
+for e14 in (0.0, -0.1):
+    for name, fn in (("onehole_source", lambda v: oh.hole_line(77.0, 63.0, e14=v)),
+                     ("gate_clock", lambda v: gc.hole_line(77.0, 63.0, 0.6, 6.5, zero, e14=v))):
+        try:
+            fn(e14)
+            ok, det = False, "no error"
+        except ValueError as exc:
+            ok, det = str(exc).startswith("e14 "), str(exc)
+        check(f"16. {name}.hole_line refuses e14 = {e14}", ok, det)
+check("16. InAlAs on InP: 0.52 x 0.111 + 0.48 x 0.055 C/m^2", abs(oh.HOST_E14["InAlAs"] - (0.52 * 0.111 + 0.48 * 0.055)) < 5e-4)
 
 print(f"\n{_N[1]}/{_N[0]} onehole_source checks passed")
 sys.exit(0 if _N[0] == _N[1] else 1)

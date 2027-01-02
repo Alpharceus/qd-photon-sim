@@ -13,6 +13,7 @@ import math
 import os
 import re
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +31,7 @@ from fsim_core.compose.spec import SOLVERS, validate_spec      # noqa: E402
 
 ensure_loaded()
 import earlier_shear                                            # noqa: E402
+from earlier_e14 import earlier_e14                              # noqa: E402
 
 earlier_shear.put_back()                                        # the separate programs used these levels of the InAs dots
 _N = [0, 0]
@@ -124,18 +126,20 @@ def within(name, got, ref, row):
     return d <= max(t[0] * abs(ref), t[1])
 
 
+# the rows were written with the piezoelectric constant of InAs for the host; it is put back for them
 for i, row in enumerate(REFS["rows"]):
-    s = run(row_spec(row))
-    b = s["onehole"]
-    bad = [f"{k} {b[ALIAS.get(k, k)]} (ref {row[k]})" for k in TOL if not within(k, b[ALIAS.get(k, k)], row[k], row)]
-    # the margin contains the Fermi offset, which may differ by one grid step: compare the sum
-    got = b["injector_electron_margin_meV"] + b["fermi_offset_meV"]
-    want = row["injector_electron_margin_meV"] + row["fermi_offset_meV"]
-    if abs(got - want) > 2.0:
-        bad.append(f"margin + offset {got:.3f} (ref {want:.3f})")
-    u = pair_of(row_spec(row)).U_eh_injector
-    if abs(u - row["U_eh_injector"]) > 0.005 * row["U_eh_injector"]:
-        bad.append(f"U_eh_injector {u:.3f} (ref {row['U_eh_injector']:.3f})")
+    with earlier_e14():
+        s = run(row_spec(row))
+        b = s["onehole"]
+        bad = [f"{k} {b[ALIAS.get(k, k)]} (ref {row[k]})" for k in TOL if not within(k, b[ALIAS.get(k, k)], row[k], row)]
+        # the margin contains the Fermi offset, which may differ by one grid step: compare the sum
+        got = b["injector_electron_margin_meV"] + b["fermi_offset_meV"]
+        want = row["injector_electron_margin_meV"] + row["fermi_offset_meV"]
+        if abs(got - want) > 2.0:
+            bad.append(f"margin + offset {got:.3f} (ref {want:.3f})")
+        u = pair_of(row_spec(row)).U_eh_injector
+        if abs(u - row["U_eh_injector"]) > 0.005 * row["U_eh_injector"]:
+            bad.append(f"U_eh_injector {u:.3f} (ref {row['U_eh_injector']:.3f})")
     check(f"2. row {i + 1}: {row['kind']} {row['diameter_nm']:g} nm, {row['T_K']:g} K, {row['stored']} electrons, "
           f"{row['holes']} holes", not bad and s["valid"], "; ".join(bad)[:400] or
           f"n_ph {b['n_ph']:.4f}, g2 {b['g2']:.3g}, barrier {b['barrier_nm']:.3f} nm")
@@ -361,9 +365,9 @@ s = run(card)
 r = source_criteria.evaluate(s)
 # the engine's own numbers; early light lowers the overlap and lifts g2, and the release with the gate counts the light
 # made after the step (before: 0.333, 0.887, 0.0850; photons 0.356 before they were loading times light of one loaded
-# injector)
-check("8. card at 77 K: photons behind the output 0.364, overlap 0.801, g2 0.0850 within 2 %",
-      all(math.isclose(s[k], v, rel_tol=0.02) for k, v in (("B_first_lens", 0.364), ("hom_I", 0.801), ("g2_0", 0.0850))),
+# injector). With the piezoelectric constant of InAlAs for the hop (before, with that of InAs: 0.364, 0.801, 0.0850)
+check("8. card at 77 K: photons behind the output 0.359, overlap 0.792, g2 0.0993 within 2 %",
+      all(math.isclose(s[k], v, rel_tol=0.02) for k, v in (("B_first_lens", 0.359), ("hom_I", 0.792), ("g2_0", 0.0993))),
       f"{s['B_first_lens']:.4f}, {s['hom_I']:.4f}, {s['g2_0']:.5f}")
 check("8. card at 77 K is valid and passes no row", s["valid"] and r["level"] == 0 and not r["passes_goal"],
       f"level {r['level']}")
@@ -389,7 +393,8 @@ def doped(donors, T=77.0, **kw):
     return s_
 
 
-s = run(doped(0.0))
+with earlier_e14():                 # an older card, recorded with the piezoelectric constant of InAs
+    s = run(doped(0.0))
 # recorded on this card before donors_cm2 existed; n_ph again since it is loading times light of one loaded injector
 # (0.3683071896495069 before), and n_ph and hom_I since the release follows every electron number (before:
 # 0.3667909916081414, 0.9626225533143596)
@@ -401,13 +406,15 @@ check("9. donors 0: the card's numbers are those recorded before the parameter, 
       f"{s['n_ph']:.10f}, {s['g2_0']:.10f}, {s['onehole']['overlap']:.10f}")
 # The layer numbers are those of the stack solved at the spacing of the card, 8.82 nm between the dots (before: 6.75 nm).
 # By hand from its 7.83e9 electrons per cm2 and meV and 4.5e10 at level 0: (4e11 - 4.5e10 - 5e10) / 7.83e9 = 39.0 meV.
-ok, det = refused(doped(4e11), "the lowest level this doping allows is -39 meV")
+with earlier_e14():
+    ok, det = refused(doped(4e11), "the lowest level this doping allows is -39 meV")
 check("9. donors 4e11 at -44 meV: refused, with the lowest level of this doping", ok and "runs empty" in det, det)
 s = run(doped(5e11))
 check("9. donors 5e11 at -44 meV: 1.1e11 electrons left within 5 %, too slow for the gate, not valid",
       abs(s["onehole"]["gate"]["layer_electrons_cm2"] / 1.1e11 - 1.0) <= 0.05 and not s["valid"],
       f"{s['onehole']['gate']['layer_electrons_cm2']:.3g}")
-s = run(doped(1e12, gate_rc_ps=9.0))
+with earlier_e14():
+    s = run(doped(1e12, gate_rc_ps=9.0))
 why = " | ".join(s["invalid_reasons"])
 o = s["onehole"]["gate"]
 check("9. donors 1e12 at -44 meV runs; the layer's 9.17 ps against gate_rc_ps = 9 makes it not valid",
@@ -474,14 +481,15 @@ check("10. real gate with open_ps = 0: the note says there is no removal phase a
       and "keeps the output open longer" in note)
 
 got = run(at(gate_card, wait_ps=0.0))["onehole"]["gate"]["release_overlap"]
-check("10. wait_ps = 0: the release starts from the fill level, overlap of the release 0.864 within 0.001",
-      abs(got - 0.864) <= 1e-3, f"{got:.4f}")
+check("10. wait_ps = 0: the release starts from the fill level, overlap of the release 0.870 within 0.001",
+      abs(got - 0.870) <= 1e-3, f"{got:.4f}")
 
 # 0.12 and 0.16: settings before; 0.85 and 0.78: the present card, whose contact moves 1.467 times as far as the gate level
 # (0.31 and 0.32 at 1.14). Shares of a gate that stays there; in the release few dots get that far, and it follows them
 for label, base, T, share in (("before", narrow, 77.0, 0.12), ("before", narrow, 100.0, 0.16),
                               ("present card", present, 77.0, 0.85), ("present card", present, 100.0, 0.78)):
-    x = run(at(base, T))
+    with earlier_e14() if label == "before" else nullcontext():
+        x = run(at(base, T))
     m_ = [re.search(r"at the open level ([0-9.]+) % of the dots", n_) for n_ in x["notes"]]
     got = [float(v.group(1)) / 100.0 for v in m_ if v]
     check(f"10. {label}, six stored at -44 meV, {T:g} K: a note with the share of dots below the model's states, {share} within 0.01",

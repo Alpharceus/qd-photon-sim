@@ -413,7 +413,8 @@ def pair_of(em, rt, p, T_K: float, material_kind: str) -> Geometry:
         b = _B_START_CALC_NM if calculated else _B_START_NM
         for _ in range(4):                  # the line depends on the centre distance, which depends on the barrier
             distance = 0.5 * h_B + b + 0.5 * h_A
-            line = oh.hole_line(T, linewidth_ueV, float(p["extra_width_meV"]), distance_nm=distance)
+            line = oh.hole_line(T, linewidth_ueV, float(p["extra_width_meV"]), distance_nm=distance,
+                                e14=oh.HOST_E14.get(host, 0.045))
             t = math.sqrt(1.0 / (hop_ps * line.rate(0.0) * n))                   # [DR] either hole can hop
             if calculated:                                                       # [DR] four-band holes
                 found = disk_levels.barrier_for_coupling(host, solved.dot_spec, h_B, float(solved.diameter_nm), spec_A,
@@ -559,7 +560,7 @@ def _gate_cycle(r, p, em, rt, T, z, step_ps, open_ps, removal_ps=0.0, step_gain=
         carriers=g.holes, U_A_meV=g.U_hh_injector, gap_A_meV=g.hole_gaps_injector[0], gap_B_meV=gap_B,
         dgap_meV=g.hole_gaps_injector[0] - gap_B, U_BB_meV=dot.U_hh_meV, V_AB_meV=g.V_hh,
         tunnel_meV=g.tunnel_ueV * 1e-3, tunnel_p_meV=g.tunnel_p_ueV * 1e-3,
-        line=gc.hole_line(T, width_ueV, float(p["extra_width_meV"]), d, sink),
+        line=gc.hole_line(T, width_ueV, float(p["extra_width_meV"]), d, sink, e14=oh.HOST_E14.get(g.host, 0.045)),
         optical=osm.hop_rates(em.phonon, T, width_ueV, 0.1, 5.0, phonon_factor=1.0),
         g_ueV=r["g_ueV"], line_weight=z, loss_ueV=r["loss_ueV"], distance_nm=d,
         stored=gc.electron_store(T, _lever(p, g), *(pull[k] - V[k] for k in pulls), seventh, eighth, **counted),

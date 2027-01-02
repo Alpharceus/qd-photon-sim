@@ -1018,16 +1018,23 @@ def attraction(dot, distance, U_hh_injector) -> tuple:
     return tuple(float(_COULOMB * weight @ f) for f in (np.ones_like(x), 1.0 - x, f_d))
 
 
+# piezoelectric constant e14 [C/m^2] of the host the sound waves travel in; a host not listed takes 0.045, the value of InAs
+# [E]. InAlAs lattice matched to InP (In 0.52): 0.52 x 0.111 (InAs) + 0.48 x 0.055 (AlAs), magnitudes of the calculated
+# constants of Caro, Schulz and O'Reilly, Phys. Rev. B 91, 075203 (2015) [DR]
+HOST_E14 = {"InAlAs": 0.084}
+
+
 @lru_cache(maxsize=32)
-def hole_line(T, linewidth_ueV, extra_width_meV=0.6, distance_nm=6.5, length_nm=5.0):
+def hole_line(T, linewidth_ueV, extra_width_meV=0.6, distance_nm=6.5, length_nm=5.0, e14=0.045):
     """HopRates of a hole that moves distance_nm between two flat dots: acoustic and two LO phonons [DR, E]."""
     _positive("T", T)
     _nonneg("linewidth_ueV", linewidth_ueV)
     _nonneg("extra_width_meV", extra_width_meV)
     _positive("distance_nm", distance_nm)
     _positive("length_nm", length_nm)
+    _positive("e14", e14)
     hbar, e, eps0 = 1.054571817e-34, 1.602176634e-19, 8.8541878128e-12
-    D, e14, eps, rho, cl, ct = 2.0 * e, 0.045, 14.0, 5300.0, 4400.0, 2600.0           # [E]
+    D, eps, rho, cl, ct = 2.0 * e, 14.0, 5300.0, 4400.0, 2600.0                       # [E]
     d, l, sz = distance_nm * 1e-9, length_nm * 1e-9, 0.5e-9
     u, wu = np.polynomial.legendre.leggauss(80)
     mu, wu = 0.5 * (u + 1.0), 0.5 * wu

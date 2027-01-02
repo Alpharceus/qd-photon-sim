@@ -5,10 +5,10 @@ meta:
   role: composed-example
   label: Electrical source, InAs dot, thicker barrier and real gate
   summary: 'The electrical InAs source with a calculated cavity, a thicker barrier between the two dots and a real gate voltage. About
-    0.39 photons per cycle behind the output, an overlap of 0.80 and a g2 of about 0.10 at 77 K, without a laser. With this clock it
-    passes no row of the sampler test, not even 2 photons at once. At 90 K it gives about 0.23 photons, an overlap of 0.72 and a g2 of
-    0.15, and at 100 K about 0.10, 0.56 and 0.28. With a 0.5 meV line at 77 K it gives about 0.35 photons, an overlap of 0.69 and a g2
-    of 0.11. A timing error of 2 ps rms on the opening lowers the overlap at 77 K to 0.77. A hole left in the dot after the step makes
+    0.38 photons per cycle behind the output, an overlap of 0.79 and a g2 of about 0.11 at 77 K, without a laser. With this clock it
+    passes no row of the sampler test, not even 2 photons at once. At 90 K it gives about 0.23 photons, an overlap of 0.71 and a g2 of
+    0.17, and at 100 K about 0.10, 0.54 and 0.31. With a 0.5 meV line at 77 K it gives about 0.35 photons, an overlap of 0.68 and a g2
+    of 0.12. A timing error of 2 ps rms on the opening lowers the overlap at 77 K to 0.76. A hole left in the dot after the step makes
     its photon late, while the output is open, and the overlap counts this light. Most of the g2 comes from light that leaves through
     the closed output before the step. A narrower injector with another clock does better, see the example with the narrower injector.
     A class example: the numbers are calculated, for a device nobody has made.'
@@ -67,7 +67,7 @@ design:
           value: 150
           unit: ps
           tag: A
-          source: long enough at 77 K to bring g2 from 0.011 to about 0.001; costs clock rate only
+          source: long enough at 77 K to bring g2 from about 0.15 without it to about 0.11; costs clock rate only
         hold_ps:
           value: -12
           unit: ps
@@ -82,7 +82,7 @@ design:
           value: 33
           unit: ps
           tag: A
-          source: the hop time is the input; two barrier models give 4.3 and 5.1 nm of InAlAs between the dots for it
+          source: the hop time is the input; it takes about 4.8 nm of InAlAs between the dots, or about 3.3 nm if the wells are 200 meV deeper
         f_rep_MHz:
           value: 300
           unit: MHz
